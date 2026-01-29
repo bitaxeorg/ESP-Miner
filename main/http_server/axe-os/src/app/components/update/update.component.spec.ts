@@ -13,6 +13,7 @@ import { LiveDataService } from 'src/app/services/live-data.service';
 import { SystemInfo } from 'src/app/generated/models';
 import { SystemApiService } from 'src/app/services/system.service';
 import { GithubRelease, GithubUpdateService } from 'src/app/services/github-update.service';
+import { TranslatePipe } from 'src/app/i18n/translate.pipe';
 
 describe('UpdateComponent', () => {
   let component: UpdateComponent;
@@ -22,7 +23,7 @@ describe('UpdateComponent', () => {
   beforeEach(() => {
     info = new BehaviorSubject<SystemInfo>({ version: 'test', otaButtonRequired: 1, otaUnlockRemaining: 0 } as SystemInfo);
     TestBed.configureTestingModule({
-      imports: [CheckboxComponent, ProgressbarComponent, FormsModule, UpdateComponent, ModalComponent],
+      imports: [CheckboxComponent, ProgressbarComponent, FormsModule, UpdateComponent, ModalComponent, TranslatePipe],
       providers: [provideHttpClient(), provideToastr(),
         { provide: LiveDataService, useValue: { info$: info.asObservable(), connected$: of(false) } }]
     });
