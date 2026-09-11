@@ -94,8 +94,10 @@ typedef struct sv1_conn {
 
 esp_transport_handle_t STRATUM_V1_transport_init(tls_mode tls, const char * cert);
 
+// A complete line must arrive within timeout_ms; timeout/error discards partial data.
 stratum_v1_rx_status_t STRATUM_V1_receive_message(esp_transport_handle_t transport,
                                                   stratum_rx_stream_t *stream,
+                                                  int timeout_ms,
                                                   StratumApiV1Message *message,
                                                   miner_job_t *job,
                                                   int64_t *receive_time_us);

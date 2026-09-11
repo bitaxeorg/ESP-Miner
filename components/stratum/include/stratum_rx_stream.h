@@ -20,8 +20,10 @@ typedef struct {
 bool stratum_rx_stream_init(stratum_rx_stream_t *stream);
 void stratum_rx_stream_free(stratum_rx_stream_t *stream);
 
+// A complete line must arrive within timeout_ms; timeout/error discards partial data.
 bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
                                  esp_transport_handle_t transport,
+                                 int timeout_ms,
                                  const char **out_line,
                                  size_t *out_line_len,
                                  size_t *out_raw_len);

@@ -20,6 +20,8 @@
 #include "esp_transport_ssl.h"
 #include "freertos/task.h"
 
+#define RECEIVE_TIMEOUT_MS (3 * 60 * 1000)
+
 static const char *TAG = "stratum_v1";
 
 static sv1_conn_t *s_v1_conns[MAX_POOLS] = {0};
@@ -308,7 +310,7 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             continue;
         }
 
-        stratum_v1_rx_status_t rx_status = STRATUM_V1_receive_message(conn->transport, &conn->rx_stream, &v1_msg, target_job, &receive_time_us);
+        stratum_v1_rx_status_t rx_status = STRATUM_V1_receive_message(conn->transport, &conn->rx_stream, RECEIVE_TIMEOUT_MS, &v1_msg, target_job, &receive_time_us);
         if (rx_status == STRATUM_V1_RX_TRANSPORT_ERROR) {
             if (stratum_reconnect_requested()) {
                 ESP_LOGI(TAG, "Reconnect requested during read");

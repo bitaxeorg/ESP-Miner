@@ -666,6 +666,7 @@ bool STRATUM_V1_parse(StratumApiV1Message *message, const char *stratum_json, mi
 
 stratum_v1_rx_status_t STRATUM_V1_receive_message(esp_transport_handle_t transport,
                                                   stratum_rx_stream_t *stream,
+                                                  int timeout_ms,
                                                   StratumApiV1Message *message,
                                                   miner_job_t *job,
                                                   int64_t *receive_time_us)
@@ -677,7 +678,7 @@ stratum_v1_rx_status_t STRATUM_V1_receive_message(esp_transport_handle_t transpo
     const char *line_buf = NULL;
     size_t line_len = 0;
     size_t raw_len = 0;
-    if (!stratum_rx_stream_read_line(stream, transport, &line_buf, &line_len, &raw_len)) {
+    if (!stratum_rx_stream_read_line(stream, transport, timeout_ms, &line_buf, &line_len, &raw_len)) {
         return STRATUM_V1_RX_TRANSPORT_ERROR;
     }
 

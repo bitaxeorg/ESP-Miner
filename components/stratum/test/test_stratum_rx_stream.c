@@ -2,15 +2,23 @@
 #include "stratum_rx_stream.h"
 #include "stratum_api.h"
 #include "utils.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
+
+#define STREAM_TEST_TIMEOUT_MS 5000
 
 typedef struct {
     const char *data;
     size_t length;
     size_t offset;
     size_t max_chunk;
+    unsigned read_calls;
+    unsigned stop_after;
+    unsigned delay_ms;
+    bool timeout_on_eof;
 } stream_mock_transport_t;
 
 static int stream_mock_read(esp_transport_handle_t transport, char *buffer,
@@ -19,8 +27,19 @@ static int stream_mock_read(esp_transport_handle_t transport, char *buffer,
     (void)timeout_ms;
     stream_mock_transport_t *mock =
         (stream_mock_transport_t *)esp_transport_get_context_data(transport);
+    if (mock != NULL) {
+        mock->read_calls++;
+        if (mock->stop_after && mock->read_calls >= mock->stop_after) {
+            return ERR_TCP_TRANSPORT_CONNECTION_FAILED;
+        }
+        if (mock->delay_ms) {
+            vTaskDelay(MAX(1, pdMS_TO_TICKS(mock->delay_ms)));
+        }
+    }
     if (mock == NULL || mock->offset >= mock->length) {
-        return ERR_TCP_TRANSPORT_CONNECTION_CLOSED_BY_FIN;
+        return (mock != NULL && mock->timeout_on_eof)
+                   ? ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT
+                   : ERR_TCP_TRANSPORT_CONNECTION_CLOSED_BY_FIN;
     }
 
     size_t remaining = mock->length - mock->offset;
@@ -83,7 +102,7 @@ TEST_CASE("stratum_rx_stream splices large coinb2 across odd chunk boundaries", 
     const char *line_buf = NULL;
     size_t line_len = 0;
     size_t raw_len = 0;
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, &raw_len));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, &raw_len));
     TEST_ASSERT_NOT_NULL(line_buf);
     TEST_ASSERT_EQUAL_size_t(offset - 1U, raw_len);
     TEST_ASSERT_NOT_NULL(strstr(line_buf, "\"01000000\",\"*\",[]"));
@@ -140,7 +159,7 @@ TEST_CASE("stratum_rx_stream supports params before method and discards unconsum
 
     const char *line_buf = NULL;
     size_t line_len = 0;
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     size_t c2_len = 0;
     TEST_ASSERT_TRUE(stratum_rx_stream_has_coinb2(&stream, "*", &c2_len));
     TEST_ASSERT_EQUAL_size_t(suffix_len, c2_len);
@@ -150,7 +169,7 @@ TEST_CASE("stratum_rx_stream supports params before method and discards unconsum
     TEST_ASSERT_FALSE(stratum_rx_stream_has_coinb2(&stream, "*", NULL));
     TEST_ASSERT_NULL(stratum_rx_stream_take_coinb2(&stream, NULL));
 
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     TEST_ASSERT_EQUAL_STRING("{\"id\":2,\"result\":true}", line_buf);
     stratum_rx_stream_consume_line(&stream, line_len);
     stratum_rx_stream_free(&stream);
@@ -190,7 +209,7 @@ TEST_CASE("stratum_rx_stream invalidates streamed coinb2 on odd length or invali
 
     const char *line_buf = NULL;
     size_t line_len = 0;
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     TEST_ASSERT_FALSE(stratum_rx_stream_has_coinb2(&stream, "*", NULL));
     TEST_ASSERT_NULL(stratum_rx_stream_take_coinb2(&stream, NULL));
     stratum_rx_stream_consume_line(&stream, line_len);
@@ -215,7 +234,7 @@ TEST_CASE("stratum_rx_stream invalidates streamed coinb2 on odd length or invali
     transport = create_stream_mock_transport(&mock);
     TEST_ASSERT_NOT_NULL(transport);
 
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     TEST_ASSERT_FALSE(stratum_rx_stream_has_coinb2(&stream, "*", NULL));
     TEST_ASSERT_NULL(stratum_rx_stream_take_coinb2(&stream, NULL));
     stratum_rx_stream_consume_line(&stream, line_len);
@@ -251,7 +270,7 @@ TEST_CASE("stratum_rx_stream rejects oversized non-notify method", "[stratum][rx
 
     const char *line_buf = NULL;
     size_t line_len = 0;
-    TEST_ASSERT_FALSE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_FALSE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     stratum_rx_stream_free(&stream);
 
     free(json);
@@ -329,7 +348,7 @@ TEST_CASE("stratum_rx_stream rejects coinb2 exceeding MAX_COINBASE_SUFFIX_LEN", 
 
     const char *line_buf = NULL;
     size_t line_len = 0;
-    TEST_ASSERT_FALSE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_FALSE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     TEST_ASSERT_FALSE(stratum_rx_stream_has_coinb2(&stream, "*", NULL));
     TEST_ASSERT_NULL(stratum_rx_stream_take_coinb2(&stream, NULL));
     stratum_rx_stream_free(&stream);
@@ -395,8 +414,8 @@ TEST_CASE("stratum_rx_stream isolates two concurrent streams reading in turns", 
     size_t len_b = 0;
 
     // Read line 1 from both streams before consuming either
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_a, transport_a, &line_a, &len_a, NULL));
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_b, transport_b, &line_b, &len_b, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_a, transport_a, STREAM_TEST_TIMEOUT_MS, &line_a, &len_a, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_b, transport_b, STREAM_TEST_TIMEOUT_MS, &line_b, &len_b, NULL));
     TEST_ASSERT_NOT_NULL(strstr(line_a, "\"poolA\""));
     TEST_ASSERT_NOT_NULL(strstr(line_b, "\"poolB\""));
 
@@ -418,8 +437,8 @@ TEST_CASE("stratum_rx_stream isolates two concurrent streams reading in turns", 
     stratum_rx_stream_consume_line(&stream_b, len_b);
 
     // Read second lines in interleaved order
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_b, transport_b, &line_b, &len_b, NULL));
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_a, transport_a, &line_a, &len_a, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_b, transport_b, STREAM_TEST_TIMEOUT_MS, &line_b, &len_b, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream_a, transport_a, STREAM_TEST_TIMEOUT_MS, &line_a, &len_a, NULL));
     TEST_ASSERT_EQUAL_STRING("{\"id\":22,\"result\":false}", line_b);
     TEST_ASSERT_EQUAL_STRING("{\"id\":11,\"result\":true}", line_a);
     stratum_rx_stream_consume_line(&stream_a, len_a);
@@ -461,7 +480,7 @@ TEST_CASE("stratum_rx_stream_free discards unread bytes across reconnect", "[str
 
     const char *line_buf = NULL;
     size_t line_len = 0;
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport_a, &line_buf, &line_len, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport_a, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     TEST_ASSERT_EQUAL_STRING("{\"id\":1,\"result\":true}", line_buf);
     stratum_rx_stream_consume_line(&stream, line_len);
 
@@ -469,7 +488,7 @@ TEST_CASE("stratum_rx_stream_free discards unread bytes across reconnect", "[str
     stratum_rx_stream_free(&stream);
     TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
 
-    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport_b, &line_buf, &line_len, NULL));
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport_b, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
     TEST_ASSERT_EQUAL_STRING("{\"id\":99,\"result\":false}", line_buf);
     stratum_rx_stream_consume_line(&stream, line_len);
     stratum_rx_stream_free(&stream);
@@ -510,13 +529,13 @@ TEST_CASE("stratum_rx_stream handles unclosed large coinb2 quote without losing 
 
         const char *line_buf = NULL;
         size_t line_len = 0;
-        TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+        TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
         TEST_ASSERT_NOT_NULL(line_buf);
         TEST_ASSERT_FALSE(stratum_rx_stream_has_coinb2(&stream, "*", NULL));
         stratum_rx_stream_consume_line(&stream, line_len);
 
         // Next pipelined JSON-RPC line must still be readable and intact
-        TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+        TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, STREAM_TEST_TIMEOUT_MS, &line_buf, &line_len, NULL));
         TEST_ASSERT_EQUAL_STRING("{\"id\":77,\"result\":true}", line_buf);
         stratum_rx_stream_consume_line(&stream, line_len);
 
@@ -525,4 +544,60 @@ TEST_CASE("stratum_rx_stream handles unclosed large coinb2 quote without losing 
     }
 
     free(payload);
+}
+
+TEST_CASE("stratum_rx_stream timeout discards partial streamed coinb2", "[stratum][rx_stream][timeout]")
+{
+    const size_t hex_len = 5000U;
+    size_t payload_cap = hex_len + 256U;
+    char *payload = malloc(payload_cap);
+    TEST_ASSERT_NOT_NULL(payload);
+
+    size_t off = (size_t)snprintf(
+        payload, payload_cap,
+        "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"job_stall\","
+        "\"0000000000000000000000000000000000000000000000000000000000000000\","
+        "\"01000000\",\"");
+    memset(payload + off, 'a', hex_len);
+    off += hex_len;
+
+    stream_mock_transport_t mock = {
+        .data = payload,
+        .length = off,
+        .delay_ms = 10,
+        .stop_after = 64,
+        .timeout_on_eof = true,
+    };
+    esp_transport_handle_t transport = create_stream_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+
+    const char *line_buf = NULL;
+    size_t line_len = 0;
+    bool timed_out = !stratum_rx_stream_read_line(&stream, transport, 50, &line_buf, &line_len, NULL);
+    unsigned reads_before_timeout = mock.read_calls;
+    size_t offset_before_timeout = mock.offset;
+    bool has_coinb2 = stratum_rx_stream_has_coinb2(&stream, "*", NULL);
+    uint8_t *taken = stratum_rx_stream_take_coinb2(&stream, NULL);
+
+    mock = (stream_mock_transport_t){.data = "{}\n", .length = 3, .stop_after = 64};
+    bool clean_read = stratum_rx_stream_read_line(&stream, transport, 500, &line_buf, &line_len, NULL);
+    bool clean_line = clean_read && line_buf != NULL && strcmp(line_buf, "{}") == 0;
+    if (clean_read) {
+        stratum_rx_stream_consume_line(&stream, line_len);
+    }
+
+    free(taken);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+    free(payload);
+
+    TEST_ASSERT_TRUE(timed_out);
+    TEST_ASSERT_EQUAL_size_t(off, offset_before_timeout);
+    TEST_ASSERT_LESS_THAN(64, reads_before_timeout);
+    TEST_ASSERT_FALSE(has_coinb2);
+    TEST_ASSERT_NULL(taken);
+    TEST_ASSERT_TRUE(clean_line);
 }

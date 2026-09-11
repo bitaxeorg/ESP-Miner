@@ -3,6 +3,8 @@
 #include "stratum_rx_stream.h"
 #include <string.h>
 #include <sys/param.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "coinbase_decoder.h"
 #include "mining.h"
@@ -574,6 +576,12 @@ typedef struct {
     size_t length;
     size_t offset;
     size_t max_chunk;
+    unsigned zero_reads;
+    unsigned read_calls;
+    unsigned stop_after;
+    unsigned delay_ms;
+    int largest_timeout_ms;
+    bool timeout_on_eof;
 } mock_transport_data_t;
 
 static int mock_transport_read(esp_transport_handle_t transport, char *buffer,
@@ -581,8 +589,25 @@ static int mock_transport_read(esp_transport_handle_t transport, char *buffer,
 {
     mock_transport_data_t *mock =
         (mock_transport_data_t *)esp_transport_get_context_data(transport);
+    if (mock != NULL) {
+        mock->read_calls++;
+        mock->largest_timeout_ms = MAX(mock->largest_timeout_ms, timeout_ms);
+        // Bound a broken receiver so regression failures cannot hang QEMU.
+        if (mock->stop_after && mock->read_calls >= mock->stop_after) {
+            return ERR_TCP_TRANSPORT_CONNECTION_FAILED;
+        }
+        if (mock->delay_ms) {
+            vTaskDelay(MAX(1, pdMS_TO_TICKS(mock->delay_ms)));
+        }
+        if (mock->zero_reads) {
+            mock->zero_reads--;
+            return ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT;
+        }
+    }
     if (mock == NULL || mock->offset >= mock->length) {
-        return ERR_TCP_TRANSPORT_CONNECTION_CLOSED_BY_FIN;
+        return (mock != NULL && mock->timeout_on_eof)
+                   ? ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT
+                   : ERR_TCP_TRANSPORT_CONNECTION_CLOSED_BY_FIN;
     }
 
     size_t remaining = mock->length - mock->offset;
@@ -609,16 +634,23 @@ static esp_transport_handle_t create_mock_transport(mock_transport_data_t *data)
     return transport;
 }
 
-static char *test_receive_line(stratum_rx_stream_t *stream, esp_transport_handle_t transport)
+static char *test_receive_line_timeout(stratum_rx_stream_t *stream,
+                                       esp_transport_handle_t transport,
+                                       int timeout_ms)
 {
     const char *line_buf = NULL;
     size_t line_len = 0;
-    if (!stratum_rx_stream_read_line(stream, transport, &line_buf, &line_len, NULL)) {
+    if (!stratum_rx_stream_read_line(stream, transport, timeout_ms, &line_buf, &line_len, NULL)) {
         return NULL;
     }
     char *copy = strndup(line_buf, line_len);
     stratum_rx_stream_consume_line(stream, line_len);
     return copy;
+}
+
+static char *test_receive_line(stratum_rx_stream_t *stream, esp_transport_handle_t transport)
+{
+    return test_receive_line_timeout(stream, transport, 5000);
 }
 
 TEST_CASE("Receive fragmented JSON-RPC line", "[stratum][security]")
@@ -755,6 +787,139 @@ TEST_CASE("Receive rejects embedded NUL", "[stratum][security]")
     esp_transport_destroy(transport);
 }
 
+TEST_CASE("Receive bounds repeated empty timeout reads", "[stratum][timeout]")
+{
+    mock_transport_data_t mock = {.zero_reads = 100, .delay_ms = 10, .stop_after = 64};
+    esp_transport_handle_t transport = create_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    char *line = test_receive_line_timeout(&stream, transport, 50);
+    bool timed_out = line == NULL;
+    free(line);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+
+    TEST_ASSERT_TRUE(timed_out);
+    TEST_ASSERT_GREATER_THAN(0, mock.read_calls);
+    TEST_ASSERT_LESS_THAN(mock.stop_after, mock.read_calls);
+    TEST_ASSERT_LESS_OR_EQUAL(50, mock.largest_timeout_ms);
+}
+
+TEST_CASE("Receive permits short timeout gaps before a complete line", "[stratum][timeout]")
+{
+    mock_transport_data_t mock = {
+        .data = "{}\n", .length = 3, .zero_reads = 2, .delay_ms = 10, .stop_after = 64,
+    };
+    esp_transport_handle_t transport = create_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    char *line = test_receive_line_timeout(&stream, transport, 500);
+    bool received = line != NULL && strcmp(line, "{}") == 0;
+    free(line);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+
+    TEST_ASSERT_TRUE(received);
+    TEST_ASSERT_EQUAL(3, mock.read_calls);
+}
+
+TEST_CASE("Receive timeout clears partial data before the next connection", "[stratum][timeout]")
+{
+    mock_transport_data_t mock = {
+        .data = "{", .length = 1, .delay_ms = 10, .stop_after = 64, .timeout_on_eof = true,
+    };
+    esp_transport_handle_t transport = create_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    char *line = test_receive_line_timeout(&stream, transport, 50);
+    bool timed_out = line == NULL;
+    unsigned reads_before_timeout = mock.read_calls;
+    free(line);
+
+    mock = (mock_transport_data_t){.data = "{}\n", .length = 3, .stop_after = 64};
+    line = test_receive_line_timeout(&stream, transport, 500);
+    bool clean_line = line != NULL && strcmp(line, "{}") == 0;
+    free(line);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+
+    TEST_ASSERT_TRUE(timed_out);
+    TEST_ASSERT_LESS_THAN(64, reads_before_timeout);
+    TEST_ASSERT_TRUE(clean_line);
+}
+
+TEST_CASE("Receive deadline also bounds slowly arriving incomplete frames", "[stratum][timeout]")
+{
+    char data[128];
+    memset(data, ' ', sizeof(data));
+    mock_transport_data_t mock = {
+        .data = data, .length = sizeof(data), .max_chunk = 1,
+        .delay_ms = 10, .stop_after = 64, .timeout_on_eof = true,
+    };
+    esp_transport_handle_t transport = create_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    char *line = test_receive_line_timeout(&stream, transport, 50);
+    bool timed_out = line == NULL;
+    free(line);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+
+    TEST_ASSERT_TRUE(timed_out);
+    TEST_ASSERT_GREATER_THAN(0, mock.offset);
+    TEST_ASSERT_LESS_THAN(mock.stop_after, mock.read_calls);
+}
+
+TEST_CASE("Receive rejects nonpositive time budgets without reading", "[stratum][timeout]")
+{
+    mock_transport_data_t mock = {.data = "{}\n{}\n", .length = 6, .stop_after = 64};
+    esp_transport_handle_t transport = create_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    char *zero = test_receive_line_timeout(&stream, transport, 0);
+    char *negative = test_receive_line_timeout(&stream, transport, -1);
+    StratumApiV1Message rx_msg = {0};
+    stratum_v1_rx_status_t msg_status =
+        STRATUM_V1_receive_message(transport, &stream, 0, &rx_msg, NULL, NULL);
+    bool rejected = zero == NULL && negative == NULL &&
+                    msg_status == STRATUM_V1_RX_TRANSPORT_ERROR;
+    free(zero);
+    free(negative);
+    STRATUM_V1_reset_message(&rx_msg);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+
+    TEST_ASSERT_TRUE(rejected);
+    TEST_ASSERT_EQUAL(0, mock.read_calls);
+}
+
+TEST_CASE("STRATUM_V1_receive_message returns transport error on timeout", "[stratum][timeout]")
+{
+    mock_transport_data_t mock = {.zero_reads = 100, .delay_ms = 10, .stop_after = 64};
+    esp_transport_handle_t transport = create_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+
+    StratumApiV1Message rx_msg = {0};
+    int64_t rx_time_us = 1234;
+    stratum_v1_rx_status_t status =
+        STRATUM_V1_receive_message(transport, &stream, 50, &rx_msg, NULL, &rx_time_us);
+    STRATUM_V1_reset_message(&rx_msg);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+
+    TEST_ASSERT_EQUAL(STRATUM_V1_RX_TRANSPORT_ERROR, status);
+    TEST_ASSERT_GREATER_THAN(0, mock.read_calls);
+    TEST_ASSERT_LESS_THAN(mock.stop_after, mock.read_calls);
+    TEST_ASSERT_LESS_OR_EQUAL(50, mock.largest_timeout_ms);
+}
+
 TEST_CASE("Reject invalid numeric and trailing JSON-RPC values", "[stratum][security]")
 {
     memset(&msg, 0, sizeof(msg));
@@ -850,11 +1015,11 @@ TEST_CASE("Mine fragmented jobs with 110 1800 and 10000 coinbase payouts", "[str
         TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
 
         int64_t rx_time_us = 0;
-        TEST_ASSERT_EQUAL(STRATUM_V1_RX_OK, STRATUM_V1_receive_message(transport, &stream, &message, &job, &rx_time_us));
+        TEST_ASSERT_EQUAL(STRATUM_V1_RX_OK, STRATUM_V1_receive_message(transport, &stream, 10000, &message, &job, &rx_time_us));
         TEST_ASSERT_EQUAL(MINING_NOTIFY, message.method);
         TEST_ASSERT_EQUAL_size_t(counts[n] * 43U - (counts[n] >= 253 ? 1U : 3U), job.coinbase_suffix_len);
 
-        TEST_ASSERT_EQUAL(STRATUM_V1_RX_OK, STRATUM_V1_receive_message(transport, &stream, &reply_msg, NULL, NULL));
+        TEST_ASSERT_EQUAL(STRATUM_V1_RX_OK, STRATUM_V1_receive_message(transport, &stream, 10000, &reply_msg, NULL, NULL));
         TEST_ASSERT_EQUAL(STRATUM_RESULT, reply_msg.method);
         TEST_ASSERT_EQUAL_INT(7, reply_msg.message_id);
         TEST_ASSERT_TRUE(reply_msg.response_success);

@@ -391,11 +391,16 @@ static bool try_begin_coinb2_stream(stratum_rx_stream_t *stream, rx_line_state_t
 
 bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
                                  esp_transport_handle_t transport,
+                                 int timeout_ms,
                                  const char **out_line,
                                  size_t *out_line_len,
                                  size_t *out_raw_len)
 {
     if (stream == NULL || transport == NULL) {
+        return false;
+    }
+    if (timeout_ms <= 0) {
+        reset_json_rpc_buffer(stream);
         return false;
     }
     if (stream->json_rpc_buffer == NULL || stream->rx_read_buffer == NULL) {
@@ -404,13 +409,26 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
         }
     }
     discard_coinb2(stream);
-    stream->line_start_us = (stream->json_rpc_buffer_len > 0) ? esp_timer_get_time() : 0;
+    const int64_t now_us = esp_timer_get_time();
+    stream->line_start_us = (stream->json_rpc_buffer_len > 0) ? now_us : 0;
+    // Transport poll timeouts return zero. Bound the entire line receive,
+    // including partial data, so a connected but silent pool can fail over.
+    const int64_t deadline_us = now_us + (int64_t)timeout_ms * 1000;
     rx_line_state_t line = {0};
 
     int nbytes;
 
     char *newline_pos = memchr(stream->json_rpc_buffer, '\n', stream->json_rpc_buffer_len);
     while (newline_pos == NULL) {
+        const int64_t remaining_us = deadline_us - esp_timer_get_time();
+        if (remaining_us <= 0) {
+            ESP_LOGW(TAG, "Timed out waiting for a complete JSON-RPC line");
+            reset_json_rpc_buffer(stream);
+            return false;
+        }
+        const int read_timeout_ms =
+            (int)MIN((int64_t)TRANSPORT_TIMEOUT_MS, (remaining_us + 999) / 1000);
+
         if (!line.streaming_coinb2 && !line.coinb2_checked &&
             stream->json_rpc_buffer_len >= STRATUM_V1_COINB2_STREAM_THRESHOLD) {
             if (!try_begin_coinb2_stream(stream, &line, stream->json_rpc_buffer_len)) {
@@ -424,7 +442,7 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
         size_t receive_size = MIN((size_t)RX_READ_BUFFER_SIZE, receive_capacity);
 
         nbytes = esp_transport_read(transport, stream->rx_read_buffer, receive_size,
-                                    TRANSPORT_TIMEOUT_MS);
+                                    read_timeout_ms);
         if (nbytes < 0) {
             const char *err_str;
             switch (nbytes) {
