@@ -7,7 +7,7 @@ static const char *TAG = "capnp_wire";
 
 esp_err_t capnp_parse_single_segment_header(const uint8_t *payload, size_t payload_len, size_t *out_seg_words)
 {
-    if (!payload || payload_len < 8) {
+    if (!payload || payload_len < 8 || ((uintptr_t)payload & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -61,6 +61,13 @@ bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t pt
     }
 
     uint64_t ptr = words[ptr_idx];
+    if (ptr == 0) {
+        // BIP Appendix B / Cap'n Proto: Null Data pointer resolves to empty
+        *out_data = NULL;
+        *out_len = 0;
+        return true;
+    }
+
     if (capnp_ptr_type(ptr) != CAPNP_PTR_LIST) {
         return false;
     }
@@ -124,6 +131,13 @@ bool capnp_resolve_data_list_ptr(const uint64_t *words, size_t total_words, size
     }
 
     uint64_t ptr = words[ptr_idx];
+    if (ptr == 0) {
+        // BIP Appendix B / Cap'n Proto: Null list resolves to empty list
+        *out_first_elem_ptr_idx = 0;
+        *out_count = 0;
+        return true;
+    }
+
     if (capnp_ptr_type(ptr) != CAPNP_PTR_LIST) {
         return false;
     }
@@ -182,7 +196,7 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
                            uint8_t *buf, size_t buf_cap,
                            int timeout_ms, size_t *out_len)
 {
-    if (!transport || !buf || buf_cap < 8 || !out_len) {
+    if (!transport || !buf || buf_cap < 8 || !out_len || ((uintptr_t)buf & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -192,6 +206,7 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
     if (r <= 0) return (r == 0) ? ESP_ERR_TIMEOUT : ESP_FAIL;
     if (r < 4) {
         if (capnp_read_exact(transport, len_buf + r, 4 - r, timeout_ms) < 0) {
+            ESP_LOGE(TAG, "Failed reading length prefix bytes; framing desynced");
             return ESP_FAIL;
         }
     }
@@ -202,13 +217,14 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
                          ((uint32_t)len_buf[3]);
 
     if (frame_len == 0 || frame_len > CAPNP_MAX_FRAME_SIZE || frame_len > buf_cap) {
-        ESP_LOGE(TAG, "Invalid frame length: %" PRIu32 " (cap=%zu)", frame_len, buf_cap);
+        ESP_LOGE(TAG, "Invalid frame length %" PRIu32 " (max=%u, buf_cap=%zu) - framing desynced, connection must be dropped",
+                 frame_len, CAPNP_MAX_FRAME_SIZE, buf_cap);
         return ESP_ERR_INVALID_SIZE;
     }
 
     // 2. Read exact frame payload
     if (capnp_read_exact(transport, buf, frame_len, timeout_ms) < 0) {
-        ESP_LOGE(TAG, "Failed to read frame body (len=%" PRIu32 ")", frame_len);
+        ESP_LOGE(TAG, "Failed reading complete frame body (len=%" PRIu32 ") - framing desynced, connection must be dropped", frame_len);
         return ESP_FAIL;
     }
 

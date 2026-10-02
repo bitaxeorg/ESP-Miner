@@ -11,7 +11,11 @@
 extern "C" {
 #endif
 
-#define CAPNP_MAX_FRAME_SIZE 65536
+/**
+ * Cap'n Proto Maximum Frame Size for Stratum Local.
+ * BIP Appendix B specifies that MiningJob messages MUST NOT exceed 16 KiB (16,384 bytes).
+ */
+#define CAPNP_MAX_FRAME_SIZE 16384
 
 // Cap'n Proto Pointer Types (bits 0..1 of pointer word)
 typedef enum {
@@ -149,13 +153,15 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
 /**
  * @brief Resolve a Data or Text list pointer at words[ptr_idx].
  * Validates element size (1-byte) and byte boundary.
+ * In accordance with BIP Appendix B / Cap'n Proto rules, a null pointer (ptr == 0)
+ * resolves successfully as empty data (*out_data = NULL, *out_len = 0).
  *
- * @param words Pointer to 64-bit word array.
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
  * @param total_words Total number of words in the frame.
  * @param ptr_idx Index of the pointer word.
- * @param[out] out_data Pointer to start of byte data.
+ * @param[out] out_data Pointer to start of byte data (or NULL if empty).
  * @param[out] out_len Byte length of the data.
- * @return true if pointer is a valid data/text list pointer within bounds, false otherwise.
+ * @return true if pointer is a valid data/text list pointer or null within bounds, false otherwise.
  */
 bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                             const uint8_t **out_data, size_t *out_len);
@@ -177,13 +183,15 @@ bool capnp_resolve_composite_list_ptr(const uint64_t *words, size_t total_words,
 /**
  * @brief Resolve a List(Data) pointer at words[ptr_idx].
  * Handles both pointer lists (elem_size == 6) and inline composite lists (elem_size == 7).
+ * A null pointer (ptr == 0) or count == 0 resolves successfully as an empty list
+ * (*out_first_elem_ptr_idx = 0, *out_count = 0).
  *
- * @param words Pointer to 64-bit word array.
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
  * @param total_words Total number of words in the frame.
  * @param ptr_idx Index of the list pointer word.
  * @param[out] out_first_elem_ptr_idx Index of the first Data pointer in words array.
  * @param[out] out_count Number of Data elements in the list.
- * @return true if valid List(Data) pointer, false otherwise.
+ * @return true if valid List(Data) pointer or null within bounds, false otherwise.
  */
 bool capnp_resolve_data_list_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                                  size_t *out_first_elem_ptr_idx, uint32_t *out_count);
@@ -204,9 +212,15 @@ int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len,
 /**
  * @brief Read a 4-byte BE length prefixed frame from transport.
  *
+ * Note on framing desync: Length-prefixed TCP streaming lacks delimiters or magic sync
+ * markers. If a length prefix exceeds CAPNP_MAX_FRAME_SIZE (16 KiB per BIP Appendix B),
+ * is 0, or if a partial read fails mid-frame, framing synchronization is irreversibly
+ * lost. In all such cases, this function returns an error and the caller MUST close and
+ * drop the underlying transport connection.
+ *
  * @param transport ESP transport handle.
- * @param buf Buffer to receive frame payload.
- * @param buf_cap Buffer capacity in bytes.
+ * @param buf Buffer to receive frame payload (must be 8-byte aligned).
+ * @param buf_cap Buffer capacity in bytes (must be >= 8 and >= CAPNP_MAX_FRAME_SIZE).
  * @param timeout_ms Timeout in milliseconds.
  * @param[out] out_len Output byte length of the received frame.
  * @return esp_err_t ESP_OK on success, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_SIZE, or ESP_FAIL.

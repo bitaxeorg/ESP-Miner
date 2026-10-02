@@ -27,7 +27,8 @@ typedef enum {
     STRATUM_LOCAL_MSG_SUBMIT_SHARE      = 3,
     STRATUM_LOCAL_MSG_SHARE_RESPONSE    = 4,
     STRATUM_LOCAL_MSG_SET_TARGET        = 5,
-    STRATUM_LOCAL_MSG_UNKNOWN           = 255
+    STRATUM_LOCAL_MSG_UNSUPPORTED       = 254, // Valid frame with unrecognized discriminant (future version)
+    STRATUM_LOCAL_MSG_UNKNOWN           = 255  // Malformed framing or parse failure
 } stratum_local_msg_type_t;
 
 // RegisterStatus enum
@@ -73,20 +74,23 @@ typedef struct {
     bool clean_jobs;
     uint32_t version_rolling_mask;
     uint32_t version;
-    uint8_t prev_hash[32];      // consensus wire order (LE)
+    const uint8_t *prev_hash;                   // 32-byte consensus wire order (LE) view into payload
     uint32_t nbits;
     uint32_t min_ntime;
     uint32_t height;
     uint64_t unallocated_reward_sats;
-    uint8_t script_sig_prefix[128];
+    const uint8_t *script_sig_prefix;           // view into payload
     size_t script_sig_prefix_len;
-    uint8_t witness_reserved[32];
-    uint8_t merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH][32];
+    const uint8_t *witness_reserved;            // 32-byte witness commitment reserved value view into payload
+    const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
     size_t merkle_path_count;
-    // requiredOutputs: serialized TxOuts concatenated
-    uint8_t required_outputs[1024];
-    size_t required_outputs_len;
+    // requiredOutputs: views of serialized TxOuts in payload
+    struct {
+        const uint8_t *data;
+        size_t len;
+    } required_outputs[STRATUM_LOCAL_MAX_OUTPUTS];
     size_t required_outputs_count;
+    size_t required_outputs_total_len;
 } stratum_local_job_t;
 
 typedef struct {

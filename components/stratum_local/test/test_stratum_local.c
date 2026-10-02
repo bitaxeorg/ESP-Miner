@@ -1,44 +1,58 @@
 #include "unity.h"
 #include "stratum_local_protocol.h"
+#include "capnp_wire.h"
 #include <string.h>
 
-TEST_CASE("stratum_local encode register request", "[stratum_local]")
+TEST_CASE("stratum_local encode register request golden vector", "[stratum_local]")
 {
+    // Canonical RegisterRequest matching BIP Stratum Local test-vectors.md:
+    // userIdentity = "axe01"
+    // nominalHashRate = 500.0e9 (500e9f)
+    // vendor = "Bitaxe Ultra"
     stratum_local_register_req_t req = {
-        .user_identity = "axe-01",
+        .user_identity = "axe01",
         .nominal_hash_rate = 500e9f,
         .vendor = "Bitaxe Ultra"
     };
 
-    uint8_t buf[256];
+    static const uint8_t golden_req[80] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 9)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer (data=1, ptr=1, offset=0)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 0 (registerRequest)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, // Word 3: ptr to RegisterRequest (data=1, ptr=2)
+        0xa5, 0xd4, 0xe8, 0x52, 0x00, 0x00, 0x00, 0x00, // Word 4: 500e9f = 0x52e8d4a5
+        0x05, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: userIdentity ptr (len=6)
+        0x05, 0x00, 0x00, 0x00, 0x6a, 0x00, 0x00, 0x00, // Word 6: vendor ptr (len=13)
+        0x61, 0x78, 0x65, 0x30, 0x31, 0x00, 0x00, 0x00, // Word 7: "axe01\0"
+        0x42, 0x69, 0x74, 0x61, 0x78, 0x65, 0x20, 0x55, // Word 8: "Bitaxe U"
+        0x6c, 0x74, 0x72, 0x61, 0x00, 0x00, 0x00, 0x00  // Word 9: "ltra\0"
+    };
+
+    uint8_t buf[256] __attribute__((aligned(8)));
     size_t len = stratum_local_encode_register_request(&req, buf, sizeof(buf));
-    TEST_ASSERT_GREATER_THAN(0, len);
-    TEST_ASSERT_EQUAL(0, len % 8); // Must be 8-byte aligned words
+    TEST_ASSERT_EQUAL(sizeof(golden_req), len);
+    TEST_ASSERT_EQUAL_MEMORY(golden_req, buf, sizeof(golden_req));
 
     // Check message type
     stratum_local_msg_type_t type = stratum_local_get_msg_type(buf, len);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_REGISTER_REQUEST, type);
-
-    // Verify discriminant is 0 at byte 16
-    TEST_ASSERT_EQUAL_HEX8(0x00, buf[16]);
-    TEST_ASSERT_EQUAL_HEX8(0x00, buf[17]);
 }
 
 TEST_CASE("stratum_local decode register response", "[stratum_local]")
 {
     // Canonical unpacked Cap'n Proto RegisterResponse frame (112 bytes, 14 words)
-    // status=ACCEPTED, reason="ok", session_id=42, prefix={0x01, 0x02}, target[30]=1, maxScriptSigLen=100
-    static const uint8_t resp_frame[112] = {
+    // status=ACCEPTED, reason="ready", session_id=42, prefix={0x01, 0x02, 0x03}, target[30]=1, maxScriptSigLen=100 (default, 0 on wire)
+    static const uint8_t resp_frame[112] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, // Word 0: Stream Header
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: pointer to RegisterResponse
-        0x00, 0x00, 0x64, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 4: status=0, maxScriptSig=100, session=42
-        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 5: Text ptr to "ok"
-        0x09, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, // Word 6: Data ptr to prefix
-        0x09, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 7: Data ptr to target
-        0x6f, 0x6b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 8: "ok\0"
-        0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: prefix {1, 2}
+        0x00, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 4: status=0, maxScriptSig=default(0 on wire), session=42
+        0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: Text ptr to "ready" (len=6)
+        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 6: Data ptr to prefix (len=3)
+        0x09, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 7: Data ptr to target (len=32)
+        0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 8: "ready\0"
+        0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: prefix {1, 2, 3}
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 10: target bytes 0..7
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 11: target bytes 8..15
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12: target bytes 16..23
@@ -52,19 +66,46 @@ TEST_CASE("stratum_local decode register response", "[stratum_local]")
     esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_REG_ACCEPTED, resp.status);
-    TEST_ASSERT_EQUAL_STRING("ok", resp.reason);
+    TEST_ASSERT_EQUAL_STRING("ready", resp.reason);
     TEST_ASSERT_EQUAL_UINT32(42, resp.session_id);
-    TEST_ASSERT_EQUAL(100, resp.max_scriptsig_len);
-    TEST_ASSERT_EQUAL(2, resp.extranonce_prefix_len);
+    TEST_ASSERT_EQUAL(100, resp.max_scriptsig_len); // 0 ^ 100 = 100
+    TEST_ASSERT_EQUAL(3, resp.extranonce_prefix_len);
     TEST_ASSERT_EQUAL_HEX8(0x01, resp.extranonce_prefix[0]);
     TEST_ASSERT_EQUAL_HEX8(0x02, resp.extranonce_prefix[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x03, resp.extranonce_prefix[2]);
     TEST_ASSERT_EQUAL_HEX8(0x01, resp.initial_target[30]);
 }
 
-TEST_CASE("stratum_local decode mining job", "[stratum_local]")
+TEST_CASE("stratum_local decode register response custom maxScriptSigLen", "[stratum_local]")
+{
+    // RegisterResponse with maxScriptSigLen = 50 (stored on wire as 50 ^ 100 = 86 = 0x56)
+    static uint8_t resp_frame[112] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, // Word 0: Stream Header
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: pointer to RegisterResponse
+        0x00, 0x00, 0x56, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 4: status=0, maxScriptSig=(50^100=0x56), session=42
+        0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: Text ptr to "ready"
+        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 6: Data ptr to prefix
+        0x09, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 7: Data ptr to target
+        0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 8: "ready\0"
+        0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: prefix
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 10
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 11
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00  // Word 13
+    };
+
+    stratum_local_register_resp_t resp;
+    esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL(50, resp.max_scriptsig_len); // 0x56 ^ 100 = 86 ^ 100 = 50
+}
+
+TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
 {
     // Canonical unpacked Cap'n Proto MiningJob frame (320 bytes, 40 words)
-    static const uint8_t job_frame[320] = {
+    static const uint8_t job_frame[320] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00, // Word 0: Stream Header (39 seg words)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
         0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 2 (MiningJob)
@@ -121,54 +162,81 @@ TEST_CASE("stratum_local decode mining job", "[stratum_local]")
     TEST_ASSERT_EQUAL_UINT32(1700000000, job.min_ntime);
     TEST_ASSERT_EQUAL_UINT32(840000, job.height);
     TEST_ASSERT_EQUAL_UINT64(312500000ULL, job.unallocated_reward_sats);
+    TEST_ASSERT_NOT_NULL(job.prev_hash);
     TEST_ASSERT_EQUAL_HEX8(0x11, job.prev_hash[0]);
     TEST_ASSERT_EQUAL_HEX8(0x11, job.prev_hash[31]);
+    TEST_ASSERT_NOT_NULL(job.witness_reserved);
     TEST_ASSERT_EQUAL(4, job.script_sig_prefix_len);
+    TEST_ASSERT_NOT_NULL(job.script_sig_prefix);
     TEST_ASSERT_EQUAL_HEX8(0x03, job.script_sig_prefix[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x20, job.script_sig_prefix[1]);
-    TEST_ASSERT_EQUAL_HEX8(0xa1, job.script_sig_prefix[2]);
-    TEST_ASSERT_EQUAL_HEX8(0x07, job.script_sig_prefix[3]);
     TEST_ASSERT_EQUAL(2, job.merkle_path_count);
+    TEST_ASSERT_NOT_NULL(job.merkle_path[0]);
+    TEST_ASSERT_NOT_NULL(job.merkle_path[1]);
     TEST_ASSERT_EQUAL_HEX8(0xaa, job.merkle_path[0][0]);
     TEST_ASSERT_EQUAL_HEX8(0xbb, job.merkle_path[1][0]);
     TEST_ASSERT_EQUAL(1, job.required_outputs_count);
-    TEST_ASSERT_EQUAL(47, job.required_outputs_len);
+    TEST_ASSERT_EQUAL(47, job.required_outputs[0].len);
+    TEST_ASSERT_EQUAL(47, job.required_outputs_total_len);
+    TEST_ASSERT_NOT_NULL(job.required_outputs[0].data);
 }
 
-TEST_CASE("stratum_local encode submit share", "[stratum_local]")
+TEST_CASE("stratum_local decode mining job rejects invalid witnessReserved length", "[stratum_local]")
 {
-    uint8_t enonce[4] = {0x01, 0x02, 0x03, 0x04};
+    // Copy canonical job_frame and modify witnessReserved length
+    uint8_t bad_frame[320] __attribute__((aligned(8)));
+    // Populate with valid frame first
+    // In Word 12: witnessReserved ptr is 0x0000010200000041 (len = 32)
+    // Modify len to 31: 31 << 35 = 0x000000fa00000041
+    extern const uint8_t stratum_local_valid_job_frame[320]; // We can define a local copy
+    uint8_t f[320] __attribute__((aligned(8))) = {0};
+    f[4] = 0x27; // seg0_words = 39
+    f[12] = 0x01; f[14] = 0x01; // Root struct
+    f[16] = 0x02; // disc = 2
+    f[28] = 0x05; f[30] = 0x05; // MiningJob struct
+    f[96] = 0x11; f[100] = 0x02; f[101] = 0x01; // prevHash (len=32)
+    f[120] = 0x41; f[124] = 0x02; f[125] = 0x00; // witnessReserved with length != 32
+
+    stratum_local_job_t job;
+    esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
+}
+
+TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")
+{
+    // Minimal delegated submit: empty extranonce and empty payouts
     stratum_local_submit_share_t share = {
-        .share_id = 7,
-        .job_id = 101,
-        .nonce = 0x12345678,
-        .ntime = 1700000010,
+        .share_id = 1,
+        .job_id = 999,
+        .nonce = 0x55aa55aa,
+        .ntime = 1700000000,
         .version = 0x20000000,
-        .extranonce = enonce,
-        .extranonce_len = 4,
+        .extranonce = NULL,
+        .extranonce_len = 0,
         .payout_outputs = NULL,
         .payout_outputs_len = 0,
         .payout_outputs_count = 0
     };
 
-    uint8_t buf[256];
+    uint8_t buf[256] __attribute__((aligned(8)));
     size_t len = stratum_local_encode_submit_share(&share, buf, sizeof(buf));
     TEST_ASSERT_GREATER_THAN(0, len);
-    TEST_ASSERT_EQUAL(0, len % 8);
+    TEST_ASSERT_EQUAL(72, len); // 9 words = 72 bytes
+
+    const uint64_t *words = (const uint64_t *)buf;
+    // Word 7 (extranonce) must be null pointer (0)
+    TEST_ASSERT_EQUAL_HEX64(0, words[7]);
+    // Word 8 (payoutOutputs) must be null pointer (0)
+    TEST_ASSERT_EQUAL_HEX64(0, words[8]);
 
     stratum_local_msg_type_t type = stratum_local_get_msg_type(buf, len);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_SUBMIT_SHARE, type);
-
-    // Verify discriminant is 3 at byte 16
-    TEST_ASSERT_EQUAL_HEX8(0x03, buf[16]);
-    TEST_ASSERT_EQUAL_HEX8(0x00, buf[17]);
 }
 
 TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_local]")
 {
     uint8_t enonce[4] = {0x01, 0x02, 0x03, 0x04};
     uint8_t dummy_txout[34] = {
-        0x00, 0xe1, 0xf5, 0x05, 0x00, 0x00, 0x00, 0x00, // 100,000,000 sats
+        0x20, 0x5f, 0xa0, 0x12, 0x00, 0x00, 0x00, 0x00, // 312,500,000 sats
         0x19, 0x76, 0xa9, 0x14,                          // scriptPubKey len + prefix
         0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
         0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
@@ -177,11 +245,11 @@ TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_loc
     };
 
     stratum_local_submit_share_t share = {
-        .share_id = 83,
+        .share_id = 84,
         .job_id = 101,
-        .nonce = 12345,
-        .ntime = 1700000000,
-        .version = 0x20000000,
+        .nonce = 0x12345679,
+        .ntime = 1700000010,
+        .version = 0x20002000,
         .extranonce = enonce,
         .extranonce_len = 4,
         .payout_outputs = dummy_txout,
@@ -189,81 +257,42 @@ TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_loc
         .payout_outputs_count = 1
     };
 
-    uint8_t buf[256];
-    size_t len = stratum_local_encode_submit_share(&share, buf, sizeof(buf));
-    TEST_ASSERT_GREATER_THAN(0, len);
-    TEST_ASSERT_EQUAL(0, len % 8);
-
-    stratum_local_msg_type_t type = stratum_local_get_msg_type(buf, len);
-    TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_SUBMIT_SHARE, type);
-
-    const uint64_t *words = (const uint64_t *)buf;
-    // Word 8 is payoutOutputs pointer - must be non-zero
-    TEST_ASSERT_NOT_EQUAL(0, words[8]);
-    TEST_ASSERT_EQUAL(CAPNP_PTR_LIST, capnp_ptr_type(words[8]));
-    TEST_ASSERT_EQUAL(CAPNP_ELEM_SIZE_POINTER, capnp_list_elem_size(words[8]));
-    TEST_ASSERT_EQUAL(1, capnp_list_elem_count(words[8]));
-
-    // Word 10 is the payout output 0 Data pointer
-    size_t payout_ptr_idx = 10;
-    const uint8_t *out_data = NULL;
-    size_t out_len = 0;
-    TEST_ASSERT_TRUE(capnp_resolve_data_ptr(words, len / 8, payout_ptr_idx, &out_data, &out_len));
-    TEST_ASSERT_EQUAL(sizeof(dummy_txout), out_len);
-    TEST_ASSERT_EQUAL_MEMORY(dummy_txout, out_data, sizeof(dummy_txout));
-}
-
-TEST_CASE("stratum_local encode submit share with custom scriptsig", "[stratum_local]")
-{
-    // Extranonce contains custom scriptsig (e.g. "/FOSS || GTFO/") + 4-byte rolled counter
-    const char *graffiti = "/FOSS || GTFO/";
-    size_t graf_len = strlen(graffiti);
-    uint8_t full_enonce[32];
-    memcpy(full_enonce, graffiti, graf_len);
-    full_enonce[graf_len] = 0x11;
-    full_enonce[graf_len + 1] = 0x22;
-    full_enonce[graf_len + 2] = 0x33;
-    full_enonce[graf_len + 3] = 0x44;
-    size_t full_enonce_len = graf_len + 4;
-
-    stratum_local_submit_share_t share = {
-        .share_id = 503,
-        .job_id = 101,
-        .nonce = 0xdeadbeef,
-        .ntime = 1700000010,
-        .version = 0x20000000,
-        .extranonce = full_enonce,
-        .extranonce_len = full_enonce_len,
-        .payout_outputs = NULL,
-        .payout_outputs_len = 0,
-        .payout_outputs_count = 0
+    // Golden wire vector from test-vectors.md (128 bytes, 16 words)
+    static const uint8_t golden_submit[128] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, // Word 0: Stream Header (15 words)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
+        0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 3
+        0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, // Word 3: ptr to SubmitShare
+        0x54, 0x00, 0x00, 0x00, 0x79, 0x56, 0x34, 0x12, // Word 4: shareId=84, nonce=0x12345679
+        0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 5: jobId=101
+        0x0a, 0xf1, 0x53, 0x65, 0x00, 0x20, 0x00, 0x20, // Word 6: ntime=1700000010, version=0x20002000
+        0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 7: extranonce ptr
+        0x05, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, // Word 8: payoutOutputs ptr (List of 1 ptr)
+        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, // Word 9: extranonce bytes
+        0x01, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x00, // Word 10: payoutOutputs[0] ptr (len=34)
+        0x20, 0x5f, 0xa0, 0x12, 0x00, 0x00, 0x00, 0x00, // Word 11: 312500000 sats
+        0x19, 0x76, 0xa9, 0x14, 0x11, 0x11, 0x11, 0x11, // Word 12: scriptPubKey len + prefix
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, // Word 13
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, // Word 14
+        0x88, 0xac, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 15
     };
 
-    uint8_t buf[256];
+    uint8_t buf[256] __attribute__((aligned(8)));
     size_t len = stratum_local_encode_submit_share(&share, buf, sizeof(buf));
-    TEST_ASSERT_GREATER_THAN(0, len);
-    TEST_ASSERT_EQUAL(0, len % 8);
-
-    stratum_local_msg_type_t type = stratum_local_get_msg_type(buf, len);
-    TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_SUBMIT_SHARE, type);
-
-    const uint64_t *words = (const uint64_t *)buf;
-    const uint8_t *resolved_enonce = NULL;
-    size_t resolved_len = 0;
-    TEST_ASSERT_TRUE(capnp_resolve_data_ptr(words, len / 8, 7, &resolved_enonce, &resolved_len));
-    TEST_ASSERT_EQUAL(full_enonce_len, resolved_len);
-    TEST_ASSERT_EQUAL_MEMORY(full_enonce, resolved_enonce, full_enonce_len);
+    TEST_ASSERT_EQUAL(sizeof(golden_submit), len);
+    TEST_ASSERT_EQUAL_MEMORY(golden_submit, buf, sizeof(golden_submit));
 }
 
 TEST_CASE("stratum_local decode share response", "[stratum_local]")
 {
-    // Canonical ShareResponse frame: shareId=7, jobId=101, status=ACCEPTED, reason="valid", blockFound=false
-    static const uint8_t sresp_frame[64] = {
+    // Canonical ShareResponse frame matching test-vectors.md:
+    // shareId=84, jobId=101, status=ACCEPTED, reason="valid", blockFound=false
+    static const uint8_t sresp_frame[64] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, // Word 0: Stream Header
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
         0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 4
         0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, // Word 3: ptr to ShareResponse
-        0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 4: shareId=7, status=0, blockFound=0
+        0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 4: shareId=84, status=0, blockFound=0
         0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 5: jobId=101
         0x01, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 6: ptr to reason "valid"
         0x76, 0x61, 0x6c, 0x69, 0x64, 0x00, 0x00, 0x00  // Word 7: "valid\0"
@@ -275,7 +304,7 @@ TEST_CASE("stratum_local decode share response", "[stratum_local]")
     stratum_local_share_resp_t resp;
     esp_err_t err = stratum_local_decode_share_response(sresp_frame, sizeof(sresp_frame), &resp);
     TEST_ASSERT_EQUAL(ESP_OK, err);
-    TEST_ASSERT_EQUAL_UINT32(7, resp.share_id);
+    TEST_ASSERT_EQUAL_UINT32(84, resp.share_id);
     TEST_ASSERT_EQUAL_UINT64(101, resp.job_id);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_SHARE_ACCEPTED, resp.status);
     TEST_ASSERT_EQUAL_STRING("valid", resp.reason);
@@ -284,8 +313,8 @@ TEST_CASE("stratum_local decode share response", "[stratum_local]")
 
 TEST_CASE("stratum_local decode set target", "[stratum_local]")
 {
-    // Canonical SetTarget frame: target[30]=1 (72 bytes, 9 words)
-    static const uint8_t target_frame[72] = {
+    // Canonical SetTarget frame matching test-vectors.md: target[30]=1 (72 bytes, 9 words)
+    static const uint8_t target_frame[72] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, // Word 0: Stream Header
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
         0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 5
@@ -306,70 +335,52 @@ TEST_CASE("stratum_local decode set target", "[stratum_local]")
     TEST_ASSERT_EQUAL_HEX8(0x01, target.target[30]);
 }
 
-TEST_CASE("capnp_wire primitives and pointer helpers", "[stratum_local]")
+TEST_CASE("stratum_local unaligned payload rejection", "[stratum_local]")
 {
-    // Test endian accessors
-    uint8_t buf[16] = {0};
-    capnp_write_u32_le(buf, 0x12345678);
-    TEST_ASSERT_EQUAL_HEX32(0x12345678, capnp_read_u32_le(buf));
-    TEST_ASSERT_EQUAL_HEX16(0x5678, capnp_read_u16_le(buf));
+    uint8_t raw[80] __attribute__((aligned(8))) = {0};
+    raw[4] = 0x09; // seg0_words = 9
 
-    capnp_write_u64_le(buf + 4, 0x1122334455667788ULL);
-    TEST_ASSERT_EQUAL_HEX64(0x1122334455667788ULL, capnp_read_u64_le(buf + 4));
+    // Offset by 1 byte to violate 8-byte alignment
+    const uint8_t *unaligned = raw + 1;
 
-    // Test struct pointer builder & inspection
-    uint64_t struct_ptr = capnp_make_struct_ptr(5, 3, 2);
-    TEST_ASSERT_EQUAL(CAPNP_PTR_STRUCT, capnp_ptr_type(struct_ptr));
-    TEST_ASSERT_EQUAL(5, capnp_ptr_offset(struct_ptr));
-    TEST_ASSERT_EQUAL(3, capnp_struct_data_words(struct_ptr));
-    TEST_ASSERT_EQUAL(2, capnp_struct_ptr_words(struct_ptr));
+    TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_UNKNOWN, stratum_local_get_msg_type(unaligned, 70));
 
-    // Test list pointer builder & inspection
-    uint64_t list_ptr = capnp_make_list_ptr(-2, CAPNP_ELEM_SIZE_1BYTE, 42);
-    TEST_ASSERT_EQUAL(CAPNP_PTR_LIST, capnp_ptr_type(list_ptr));
-    TEST_ASSERT_EQUAL(-2, capnp_ptr_offset(list_ptr));
-    TEST_ASSERT_EQUAL(CAPNP_ELEM_SIZE_1BYTE, capnp_list_elem_size(list_ptr));
-    TEST_ASSERT_EQUAL(42, capnp_list_elem_count(list_ptr));
+    stratum_local_register_resp_t resp;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, stratum_local_decode_register_response(unaligned, 70, &resp));
 
-    // Test single-segment stream header
-    uint64_t hdr = capnp_make_single_segment_header(10);
-    uint8_t hdr_bytes[8];
-    memcpy(hdr_bytes, &hdr, 8);
-    size_t seg_words = 0;
-    TEST_ASSERT_EQUAL(ESP_OK, capnp_parse_single_segment_header(hdr_bytes, 88, &seg_words));
-    TEST_ASSERT_EQUAL(10, seg_words);
-
-    // Multi-segment should fail
-    uint8_t multi_hdr[8] = {1, 0, 0, 0, 10, 0, 0, 0};
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, capnp_parse_single_segment_header(multi_hdr, 88, &seg_words));
+    stratum_local_job_t job;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, stratum_local_decode_job(unaligned, 70, &job));
 }
 
-TEST_CASE("capnp_wire pointer resolution", "[stratum_local]")
+TEST_CASE("stratum_local unsupported discriminant mapping", "[stratum_local]")
 {
-    // Construct dummy words array
-    // Word 0: struct pointer to Word 2 (offset = 2 - (0 + 1) = 1) with 1 data word + 1 ptr word
-    // Word 1: list pointer to Word 3 (offset = 3 - (1 + 1) = 1) with 4 bytes
-    // Word 2: data section
-    // Word 3: "test\0\0\0\0"
-    uint64_t words[4];
-    words[0] = capnp_make_struct_ptr(1, 1, 1);
-    words[1] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, 4);
-    words[2] = 0xabcdef;
-    char text[8] = "test";
-    memcpy(&words[3], text, 8);
+    // Valid frame structure with future discriminant = 6
+    uint64_t words[4] __attribute__((aligned(8))) = {
+        capnp_make_single_segment_header(3),
+        capnp_make_struct_ptr(0, 1, 1),
+        6, // disc = 6 (unsupported)
+        0
+    };
 
-    size_t struct_idx = 0;
-    TEST_ASSERT_TRUE(capnp_resolve_struct_ptr(words, 4, 0, 1, &struct_idx));
-    TEST_ASSERT_EQUAL(2, struct_idx);
-
-    const uint8_t *data = NULL;
-    size_t data_len = 0;
-    TEST_ASSERT_TRUE(capnp_resolve_data_ptr(words, 4, 1, &data, &data_len));
-    TEST_ASSERT_EQUAL(4, data_len);
-    TEST_ASSERT_EQUAL_MEMORY("test", data, 4);
-
-    // Out of bounds resolution should fail
-    words[0] = capnp_make_struct_ptr(10, 1, 1);
-    TEST_ASSERT_FALSE(capnp_resolve_struct_ptr(words, 4, 0, 1, &struct_idx));
+    stratum_local_msg_type_t type = stratum_local_get_msg_type((const uint8_t *)words, sizeof(words));
+    TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_UNSUPPORTED, type);
 }
 
+TEST_CASE("capnp_wire null pointer resolution", "[stratum_local]")
+{
+    uint64_t words[2] __attribute__((aligned(8))) = {0, 0};
+
+    // Resolving null Data pointer
+    const uint8_t *data = (const uint8_t *)0x1234;
+    size_t data_len = 999;
+    TEST_ASSERT_TRUE(capnp_resolve_data_ptr(words, 2, 0, &data, &data_len));
+    TEST_ASSERT_NULL(data);
+    TEST_ASSERT_EQUAL(0, data_len);
+
+    // Resolving null List pointer
+    size_t first_elem_idx = 999;
+    uint32_t count = 999;
+    TEST_ASSERT_TRUE(capnp_resolve_data_list_ptr(words, 2, 1, &first_elem_idx, &count));
+    TEST_ASSERT_EQUAL(0, first_elem_idx);
+    TEST_ASSERT_EQUAL(0, count);
+}

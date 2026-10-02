@@ -196,7 +196,7 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         .vendor = vendor
     };
 
-    uint8_t tx_buf[256];
+    uint8_t tx_buf[256] __attribute__((aligned(8)));
     size_t enc_len = stratum_local_encode_register_request(&req, tx_buf, sizeof(tx_buf));
     if (enc_len == 0) {
         ESP_LOGE(TAG, "Failed to encode RegisterRequest");
@@ -308,7 +308,9 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
 
     size_t bc = (job.merkle_path_count > MAX_MERKLE_BRANCHES) ? MAX_MERKLE_BRANCHES : job.merkle_path_count;
     mjob->merkle_path_count = (uint8_t)bc;
-    memcpy(mjob->merkle_path, job.merkle_path, bc * 32);
+    for (size_t i = 0; i < bc; i++) {
+        memcpy(mjob->merkle_path[i], job.merkle_path[i], 32);
+    }
 
     // Build coinbase_prefix:
     // [4B nVersion=2] || [1B vinCount=1] || [32B prevout null hash] || [4B prevout 0xFFFFFFFF] ||
@@ -359,9 +361,9 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
             memcpy(sfx + sfx_off, payout_buf, payout_len);
             sfx_off += payout_len;
         }
-        if (job.required_outputs_len > 0) {
-            memcpy(sfx + sfx_off, job.required_outputs, job.required_outputs_len);
-            sfx_off += job.required_outputs_len;
+        for (size_t i = 0; i < job.required_outputs_count; i++) {
+            memcpy(sfx + sfx_off, job.required_outputs[i].data, job.required_outputs[i].len);
+            sfx_off += job.required_outputs[i].len;
         }
 
         uint32_t nLock = 0;
@@ -499,7 +501,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const bm_job *active_j
         .payout_outputs_count = payout ? payout->payout_outputs_count : 0
     };
 
-    uint8_t tx_buf[512];
+    uint8_t tx_buf[512] __attribute__((aligned(8)));
     size_t enc_len = stratum_local_encode_submit_share(&share, tx_buf, sizeof(tx_buf));
     if (enc_len == 0) {
         pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
@@ -560,7 +562,7 @@ bool stratum_local_probe_pool(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return false;
     }
 
-    uint8_t rx_buf[256];
+    uint8_t rx_buf[256] __attribute__((aligned(8)));
     size_t rx_len = 0;
     esp_err_t err = capnp_read_frame(transport, rx_buf, sizeof(rx_buf), 3000, &rx_len);
     esp_transport_close(transport);
@@ -624,11 +626,10 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     size_t rx_buf_size = STRATUM_LOCAL_MAX_FRAME_SIZE;
     uint8_t *rx_buf = NULL;
     if (esp_psram_is_initialized()) {
-        rx_buf = heap_caps_malloc(rx_buf_size, MALLOC_CAP_SPIRAM);
+        rx_buf = heap_caps_aligned_alloc(8, rx_buf_size, MALLOC_CAP_SPIRAM);
     }
     if (!rx_buf) {
-        rx_buf_size = 16384;
-        rx_buf = malloc(rx_buf_size);
+        rx_buf = heap_caps_aligned_alloc(8, rx_buf_size, MALLOC_CAP_8BIT);
     }
     if (!rx_buf) {
         ESP_LOGE(TAG, "Failed to allocate frame RX buffer");
@@ -742,6 +743,10 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
             case STRATUM_LOCAL_MSG_SET_TARGET:
                 handle_set_target(GLOBAL_STATE, rx_buf, rx_len);
+                break;
+
+            case STRATUM_LOCAL_MSG_UNSUPPORTED:
+                ESP_LOGW(TAG, "Received message with unsupported discriminant; ignoring");
                 break;
 
             default:

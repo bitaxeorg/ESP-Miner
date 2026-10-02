@@ -1,9 +1,25 @@
 #include "stratum_local_protocol.h"
+#include "esp_log.h"
 #include <string.h>
+#include <stdio.h>
+
+static const char *TAG = "stratum_local_proto";
+
+static void log_decode_failure(const char *msg_name, const uint8_t *payload, size_t payload_len)
+{
+    if (!payload || payload_len == 0) return;
+    char hex[33] = {0};
+    size_t dump_len = (payload_len < 16) ? payload_len : 16;
+    for (size_t i = 0; i < dump_len; i++) {
+        snprintf(&hex[i * 2], 3, "%02x", payload[i]);
+    }
+    ESP_LOGW(TAG, "Decode failure for %s (len=%zu, first_%zubytes=%s)",
+             msg_name, payload_len, dump_len, hex);
+}
 
 stratum_local_msg_type_t stratum_local_get_msg_type(const uint8_t *payload, size_t payload_len)
 {
-    if (!payload || payload_len < 24) {
+    if (!payload || payload_len < 24 || ((uintptr_t)payload & 0x7) != 0) {
         return STRATUM_LOCAL_MSG_UNKNOWN;
     }
 
@@ -12,20 +28,32 @@ stratum_local_msg_type_t stratum_local_get_msg_type(const uint8_t *payload, size
         return STRATUM_LOCAL_MSG_UNKNOWN;
     }
 
-    // Root pointer is Word 1 (bytes 8..15).
-    // Word 2 (bytes 16..23) is StratumMessage union discriminant.
-    uint16_t disc = capnp_read_u16_le(payload + 16);
+    const uint64_t *words = (const uint64_t *)payload;
+    size_t total_words = payload_len / 8;
+
+    // Word 1: Root Struct Pointer (points to StratumMessage struct: data >= 1)
+    size_t root_data_idx = 0;
+    if (!capnp_resolve_struct_ptr(words, total_words, 1, 1, &root_data_idx)) {
+        return STRATUM_LOCAL_MSG_UNKNOWN;
+    }
+
+    // StratumMessage union discriminant is stored as a 16-bit integer at byte offset 0 of its data section
+    const uint8_t *root_data = (const uint8_t *)&words[root_data_idx];
+    uint16_t disc = capnp_read_u16_le(root_data);
     if (disc <= 5) {
         return (stratum_local_msg_type_t)disc;
     }
-    return STRATUM_LOCAL_MSG_UNKNOWN;
+    return STRATUM_LOCAL_MSG_UNSUPPORTED;
 }
 
 esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t payload_len,
                                                  stratum_local_register_resp_t *resp)
 {
-    if (!payload || !resp || payload_len < 32) return ESP_ERR_INVALID_ARG;
+    if (!payload || !resp || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_REGISTER_RESPONSE) {
+        log_decode_failure("RegisterResponse", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
@@ -36,37 +64,47 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     // Word 3: pointer to RegisterResponse struct (1 data word + 3 pointer words = 4 words)
     size_t struct_idx = 0;
     if (!capnp_resolve_struct_ptr(words, total_words, 3, 4, &struct_idx)) {
+        log_decode_failure("RegisterResponse (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // RegisterResponse data section (1 word)
+    // RegisterResponse data section (1 word):
+    // bytes 0..1: status (UInt16 enum)
+    // byte 2: maxScriptSigLen (UInt8, default = 100 XOR-encoded per Cap'n Proto spec)
+    // byte 3: padding (0)
+    // bytes 4..7: sessionId (UInt32)
     const uint8_t *data = (const uint8_t *)&words[struct_idx];
     resp->status = (stratum_local_reg_status_t)capnp_read_u16_le(data);
-    resp->max_scriptsig_len = data[2] ? data[2] : 100;
+    uint8_t raw_mss = data[2];
+    uint8_t mss = raw_mss ^ 100;
+    resp->max_scriptsig_len = (mss > 0) ? mss : 100;
     resp->session_id = capnp_read_u32_le(data + 4);
 
-    // RegisterResponse pointer section (3 pointers)
-    size_t ptr_base = struct_idx + 1; // 1 data word
+    // RegisterResponse pointer section (3 pointers at struct_idx + 1)
+    size_t ptr_base = struct_idx + 1;
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
 
     // ptr 0: reason (Text)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len)) {
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+        if (ptr_data[ptr_len - 1] == '\0') {
+            ptr_len--;
+        }
         size_t cpy = (ptr_len < sizeof(resp->reason) - 1) ? ptr_len : sizeof(resp->reason) - 1;
         memcpy(resp->reason, ptr_data, cpy);
         resp->reason[cpy] = '\0';
     }
 
     // ptr 1: extranoncePrefix (Data)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len)) {
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
         size_t cpy = (ptr_len < sizeof(resp->extranonce_prefix)) ? ptr_len : sizeof(resp->extranonce_prefix);
         memcpy(resp->extranonce_prefix, ptr_data, cpy);
         resp->extranonce_prefix_len = cpy;
     }
 
-    // ptr 2: initialTarget (Data)
+    // ptr 2: initialTarget (Data, 32 bytes)
     if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
-        if (ptr_len >= 32) {
+        if (ptr_len == 32 && ptr_data) {
             memcpy(resp->initial_target, ptr_data, 32);
         }
     }
@@ -77,8 +115,11 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
 esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
                                    stratum_local_job_t *job)
 {
-    if (!payload || !job || payload_len < 32) return ESP_ERR_INVALID_ARG;
+    if (!payload || !job || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_MINING_JOB) {
+        log_decode_failure("MiningJob", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
@@ -89,6 +130,7 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     // Word 3: pointer to MiningJob struct (5 data words + 5 pointer words = 10 words)
     size_t struct_idx = 0;
     if (!capnp_resolve_struct_ptr(words, total_words, 3, 10, &struct_idx)) {
+        log_decode_failure("MiningJob (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
@@ -108,60 +150,73 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
 
-    // ptr 0: prevHash (Data, 32 bytes)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len) && ptr_len >= 32) {
-        memcpy(job->prev_hash, ptr_data, 32);
+    // ptr 0: prevHash (Data, MUST be exactly 32 bytes)
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len) || ptr_len != 32 || !ptr_data) {
+        log_decode_failure("MiningJob (prevHash != 32)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
     }
+    job->prev_hash = ptr_data;
 
     // ptr 1: merklePath (List of Data)
     size_t mp_first_ptr = 0;
     uint32_t branch_count = 0;
     if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 1, &mp_first_ptr, &branch_count)) {
-        if (branch_count > STRATUM_LOCAL_MAX_MERKLE_PATH) branch_count = STRATUM_LOCAL_MAX_MERKLE_PATH;
+        if (branch_count > STRATUM_LOCAL_MAX_MERKLE_PATH) {
+            log_decode_failure("MiningJob (merklePath count exceeded)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
 
         for (uint32_t i = 0; i < branch_count; ++i) {
             size_t branch_ptr_idx = mp_first_ptr + i;
             const uint8_t *b_data = NULL;
             size_t b_len = 0;
-            if (capnp_resolve_data_ptr(words, total_words, branch_ptr_idx, &b_data, &b_len) && b_len >= 32) {
-                memcpy(job->merkle_path[i], b_data, 32);
-                job->merkle_path_count++;
+            // BIP requirement: every intermediate branch hash MUST be exactly 32 bytes!
+            if (!capnp_resolve_data_ptr(words, total_words, branch_ptr_idx, &b_data, &b_len) || b_len != 32 || !b_data) {
+                log_decode_failure("MiningJob (merkle branch != 32)", payload, payload_len);
+                return ESP_ERR_INVALID_SIZE;
             }
+            job->merkle_path[i] = b_data;
         }
+        job->merkle_path_count = branch_count;
     }
 
     // ptr 2: scriptSigPrefix (Data)
     if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
-        size_t cpy = (ptr_len < sizeof(job->script_sig_prefix)) ? ptr_len : sizeof(job->script_sig_prefix);
-        memcpy(job->script_sig_prefix, ptr_data, cpy);
-        job->script_sig_prefix_len = cpy;
+        job->script_sig_prefix = ptr_data;
+        job->script_sig_prefix_len = ptr_len;
     }
 
-    // ptr 3: witnessReserved (Data, 32 bytes)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &ptr_data, &ptr_len)) {
-        memcpy(job->witness_reserved, ptr_data, 32);
+    // ptr 3: witnessReserved (Data, MUST be exactly 32 bytes per BIP 141)
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &ptr_data, &ptr_len) || ptr_len != 32 || !ptr_data) {
+        log_decode_failure("MiningJob (witnessReserved != 32)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
     }
+    job->witness_reserved = ptr_data;
 
     // ptr 4: requiredOutputs (List of Data)
     size_t req_first_ptr = 0;
     uint32_t out_count = 0;
     if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 4, &req_first_ptr, &out_count)) {
-        if (out_count > STRATUM_LOCAL_MAX_OUTPUTS) out_count = STRATUM_LOCAL_MAX_OUTPUTS;
+        if (out_count > STRATUM_LOCAL_MAX_OUTPUTS) {
+            log_decode_failure("MiningJob (requiredOutputs count exceeded)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
 
-        size_t dest_pos = 0;
+        size_t total_out_len = 0;
         for (uint32_t i = 0; i < out_count; ++i) {
             size_t out_ptr_idx = req_first_ptr + i;
             const uint8_t *o_data = NULL;
             size_t o_len = 0;
-            if (capnp_resolve_data_ptr(words, total_words, out_ptr_idx, &o_data, &o_len)) {
-                if (dest_pos + o_len <= sizeof(job->required_outputs)) {
-                    memcpy(job->required_outputs + dest_pos, o_data, o_len);
-                    dest_pos += o_len;
-                    job->required_outputs_count++;
-                }
+            if (!capnp_resolve_data_ptr(words, total_words, out_ptr_idx, &o_data, &o_len) || !o_data) {
+                log_decode_failure("MiningJob (requiredOutputs element invalid)", payload, payload_len);
+                return ESP_ERR_INVALID_SIZE;
             }
+            job->required_outputs[i].data = o_data;
+            job->required_outputs[i].len = o_len;
+            total_out_len += o_len;
         }
-        job->required_outputs_len = dest_pos;
+        job->required_outputs_count = out_count;
+        job->required_outputs_total_len = total_out_len;
     }
 
     return ESP_OK;
@@ -170,8 +225,11 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
 esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t payload_len,
                                               stratum_local_share_resp_t *resp)
 {
-    if (!payload || !resp || payload_len < 32) return ESP_ERR_INVALID_ARG;
+    if (!payload || !resp || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_SHARE_RESPONSE) {
+        log_decode_failure("ShareResponse", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
@@ -181,6 +239,7 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
 
     size_t struct_idx = 0;
     if (!capnp_resolve_struct_ptr(words, total_words, 3, 3, &struct_idx)) {
+        log_decode_failure("ShareResponse (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE; // 2 data words + 1 pointer word
     }
 
@@ -192,7 +251,10 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
 
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
-    if (capnp_resolve_data_ptr(words, total_words, struct_idx + 2, &ptr_data, &ptr_len)) {
+    if (capnp_resolve_data_ptr(words, total_words, struct_idx + 2, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+        if (ptr_data[ptr_len - 1] == '\0') {
+            ptr_len--;
+        }
         size_t cpy = (ptr_len < sizeof(resp->reason) - 1) ? ptr_len : sizeof(resp->reason) - 1;
         memcpy(resp->reason, ptr_data, cpy);
         resp->reason[cpy] = '\0';
@@ -204,8 +266,11 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
 esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload_len,
                                           stratum_local_set_target_t *target)
 {
-    if (!payload || !target || payload_len < 32) return ESP_ERR_INVALID_ARG;
+    if (!payload || !target || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_SET_TARGET) {
+        log_decode_failure("SetTarget", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
@@ -215,24 +280,26 @@ esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload
 
     size_t struct_idx = 0;
     if (!capnp_resolve_struct_ptr(words, total_words, 3, 1, &struct_idx)) {
+        log_decode_failure("SetTarget (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
     // SetTarget: 0 data words, 1 pointer word at struct_idx
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
-    if (capnp_resolve_data_ptr(words, total_words, struct_idx, &ptr_data, &ptr_len) && ptr_len >= 32) {
+    if (capnp_resolve_data_ptr(words, total_words, struct_idx, &ptr_data, &ptr_len) && ptr_len >= 32 && ptr_data) {
         memcpy(target->target, ptr_data, 32);
         return ESP_OK;
     }
 
+    log_decode_failure("SetTarget (target len != 32)", payload, payload_len);
     return ESP_FAIL;
 }
 
 size_t stratum_local_encode_register_request(const stratum_local_register_req_t *req,
                                              uint8_t *out_buf, size_t out_cap)
 {
-    if (!req || !out_buf || out_cap < 80) return 0;
+    if (!req || !out_buf || out_cap < 80 || ((uintptr_t)out_buf & 0x7) != 0) return 0;
 
     const char *user = req->user_identity ? req->user_identity : "worker";
     const char *vendor = req->vendor ? req->vendor : "Bitaxe";
@@ -243,15 +310,12 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
     size_t user_words = (user_len + 7) / 8;
     size_t vendor_words = (vendor_len + 7) / 8;
 
-    size_t total_words = 1 + 1 + 1 + 1 + 1 + 1 + 1 + user_words + vendor_words; // stream_hdr(1) + root(1) + union_data(1) + union_ptr(1) + reg_data(1) + reg_ptr(2) + blobs
+    size_t total_words = 7 + user_words + vendor_words;
     size_t total_bytes = total_words * 8;
     if (out_cap < total_bytes) return 0;
 
     memset(out_buf, 0, total_bytes);
     uint64_t *words = (uint64_t *)out_buf;
-
-    // Word 0: Stream Header [0, seg0_words]
-    words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
 
     // Word 1: Root Struct Pointer (StratumMessage: data=1, ptr=1, offset=0)
     words[1] = capnp_make_struct_ptr(0, 1, 1);
@@ -279,13 +343,16 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
     memcpy(&words[7], user, strlen(user));
     memcpy(&words[7 + user_words], vendor, strlen(vendor));
 
+    // Word 0: Stream Header [0, seg0_words] (written last using actual word count)
+    words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
+
     return total_bytes;
 }
 
 size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *share,
                                          uint8_t *out_buf, size_t out_cap)
 {
-    if (!share || !out_buf || out_cap < 96) return 0;
+    if (!share || !out_buf || out_cap < 80 || ((uintptr_t)out_buf & 0x7) != 0) return 0;
 
     size_t enonce_len = share->extranonce_len;
     size_t enonce_words = (enonce_len + 7) / 8;
@@ -306,9 +373,6 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     memset(out_buf, 0, total_bytes);
     uint64_t *words = (uint64_t *)out_buf;
 
-    // Word 0: Stream Header
-    words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
-
     // Word 1: Root Struct Pointer (StratumMessage: data=1, ptr=1, offset=0)
     words[1] = capnp_make_struct_ptr(0, 1, 1);
 
@@ -318,18 +382,23 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 3: Pointer to SubmitShare (data=3, ptr=2, offset=0)
     words[3] = capnp_make_struct_ptr(0, 3, 2);
 
-    // Word 4: shareId (uint32) + nonce (uint32)
+    // Word 4: shareId (uint32, bytes 0..3) + nonce (uint32, bytes 4..7)
     words[4] = (uint64_t)share->share_id | ((uint64_t)share->nonce << 32);
 
-    // Word 5: jobId (uint64)
+    // Word 5: jobId (uint64, bytes 8..15)
     words[5] = share->job_id;
 
-    // Word 6: ntime (uint32) + version (uint32)
+    // Word 6: ntime (uint32, bytes 16..19) + version (uint32, bytes 20..23)
     words[6] = (uint64_t)share->ntime | ((uint64_t)share->version << 32);
 
-    // Word 7: extranonce Data Pointer -> points to Word 9
-    // offset = 9 - (7 + 1) = 1
-    words[7] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)enonce_len);
+    // Word 7: extranonce Data Pointer
+    if (enonce_len > 0) {
+        // Points to Word 9 (offset = 9 - (7 + 1) = 1)
+        words[7] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)enonce_len);
+    } else {
+        // Minimal delegated submit: empty extranonce represented as null pointer
+        words[7] = 0;
+    }
 
     // Word 8: payoutOutputs List(Data) Pointer
     if (has_payout) {
@@ -337,6 +406,7 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
         // offset = (9 + enonce_words) - (8 + 1) = enonce_words
         words[8] = capnp_make_list_ptr((int32_t)enonce_words, CAPNP_ELEM_SIZE_POINTER, (uint32_t)share->payout_outputs_count);
     } else {
+        // Minimal delegated submit: empty payoutOutputs represented as null pointer
         words[8] = 0;
     }
 
@@ -352,6 +422,9 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
         words[payout_list_idx] = capnp_make_list_ptr(0, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)payout_len);
         memcpy(&words[payout_list_idx + 1], share->payout_outputs, payout_len);
     }
+
+    // Word 0: Stream Header (written last with exact total_words)
+    words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
 
     return total_bytes;
 }
