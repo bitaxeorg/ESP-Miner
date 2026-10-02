@@ -120,7 +120,9 @@ export class SystemApiService {
             stratumShareWarning: true,
             stratumV2ChannelType: "extended" as const,
             stratumV2AuthorityPubkey: "",
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            stratumScriptsig: "",
+            payoutAddress: ""
           },
           {
             id: 1,
@@ -137,7 +139,9 @@ export class SystemApiService {
             stratumShareWarning: true,
             stratumV2ChannelType: "extended" as const,
             stratumV2AuthorityPubkey: "",
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            stratumScriptsig: "",
+            payoutAddress: ""
           }
         ],
         stratumProtocol: "SV1" as const,
@@ -150,6 +154,8 @@ export class SystemApiService {
         stratumCert: "",
         stratumV2AuthorityPubkey: "",
         stratumV2ChannelType: "extended" as const,
+        stratumScriptsig: "",
+        payoutAddress: "",
         stratumDecodeCoinbase: true,
         stratumShareWarning: true,
         fallbackStratumProtocol: "SV1" as const,
@@ -164,6 +170,8 @@ export class SystemApiService {
         fallbackStratumShareWarning: true,
         fallbackStratumV2AuthorityPubkey: "",
         fallbackStratumV2ChannelType: "extended" as const,
+        fallbackStratumScriptsig: "",
+        fallbackPayoutAddress: "",
         poolDifficulty: 1000,
         responseTime: 10,
         responseShareBatch: 1,

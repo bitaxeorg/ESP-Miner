@@ -172,7 +172,7 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
         if (p->url && strlen(p->url) > 0) {
             cJSON *p_obj = cJSON_CreateObject();
             cJSON_AddNumberToObject(p_obj, "id", i);
-            cJSON_AddStringToObject(p_obj, "stratumProtocol", p->protocol == STRATUM_PROTOCOL_V2 ? STRATUM_V2 : STRATUM_V1);
+            cJSON_AddStringToObject(p_obj, "stratumProtocol", stratum_protocol_to_string(p->protocol));
             cJSON_AddStringToObject(p_obj, "stratumURL", p->url);
             cJSON_AddNumberToObject(p_obj, "stratumPort", p->port);
             cJSON_AddStringToObject(p_obj, "stratumUser", p->user ? p->user : "");
@@ -186,6 +186,8 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
             cJSON_AddStringToObject(p_obj, "stratumV2ChannelType", sv2_channel_type_to_string(p->sv2_channel_type));
             cJSON_AddStringToObject(p_obj, "stratumV2AuthorityPubkey", p->sv2_authority_pubkey ? p->sv2_authority_pubkey : "");
             cJSON_AddBoolToObject(p_obj, "stratumV2RequireAuth", p->sv2_require_auth);
+            cJSON_AddStringToObject(p_obj, "stratumScriptsig", p->stratum_scriptsig ? p->stratum_scriptsig : "");
+            cJSON_AddStringToObject(p_obj, "payoutAddress", p->payout_address ? p->payout_address : "");
 
             cJSON_AddItemToArray(pools_arr, p_obj);
         }
@@ -204,9 +206,11 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     cJSON_AddStringToObject(root, "stratumCert", prim_pool->cert ? prim_pool->cert : "");
     cJSON_AddBoolToObject(root, "stratumDecodeCoinbase", prim_pool->decode_coinbase_tx);
     cJSON_AddBoolToObject(root, "stratumShareWarning", prim_pool->share_warning);
-    cJSON_AddStringToObject(root, "stratumProtocol", prim_pool->protocol == STRATUM_PROTOCOL_V2 ? STRATUM_V2 : STRATUM_V1);
+    cJSON_AddStringToObject(root, "stratumProtocol", stratum_protocol_to_string(prim_pool->protocol));
     cJSON_AddStringToObject(root, "stratumV2AuthorityPubkey", prim_pool->sv2_authority_pubkey ? prim_pool->sv2_authority_pubkey : "");
     cJSON_AddStringToObject(root, "stratumV2ChannelType", sv2_channel_type_to_string(prim_pool->sv2_channel_type));
+    cJSON_AddStringToObject(root, "stratumScriptsig", prim_pool->stratum_scriptsig ? prim_pool->stratum_scriptsig : "");
+    cJSON_AddStringToObject(root, "payoutAddress", prim_pool->payout_address ? prim_pool->payout_address : "");
 
     cJSON_AddStringToObject(root, "fallbackStratumURL", sec_pool->url ? sec_pool->url : "");
     cJSON_AddNumberToObject(root, "fallbackStratumPort", sec_pool->port);
@@ -217,9 +221,11 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     cJSON_AddStringToObject(root, "fallbackStratumCert", sec_pool->cert ? sec_pool->cert : "");
     cJSON_AddBoolToObject(root, "fallbackStratumDecodeCoinbase", sec_pool->decode_coinbase_tx);
     cJSON_AddBoolToObject(root, "fallbackStratumShareWarning", sec_pool->share_warning);
-    cJSON_AddStringToObject(root, "fallbackStratumProtocol", sec_pool->protocol == STRATUM_PROTOCOL_V2 ? STRATUM_V2 : STRATUM_V1);
+    cJSON_AddStringToObject(root, "fallbackStratumProtocol", stratum_protocol_to_string(sec_pool->protocol));
     cJSON_AddStringToObject(root, "fallbackStratumV2AuthorityPubkey", sec_pool->sv2_authority_pubkey ? sec_pool->sv2_authority_pubkey : "");
     cJSON_AddStringToObject(root, "fallbackStratumV2ChannelType", sv2_channel_type_to_string(sec_pool->sv2_channel_type));
+    cJSON_AddStringToObject(root, "fallbackStratumScriptsig", sec_pool->stratum_scriptsig ? sec_pool->stratum_scriptsig : "");
+    cJSON_AddStringToObject(root, "fallbackPayoutAddress", sec_pool->payout_address ? sec_pool->payout_address : "");
 
     // User Preferences
     cJSON_AddNumberToObject(root, "useCustomWWW", nvs_config_get_bool(NVS_CONFIG_USE_CUSTOM_WWW) ? 1 : 0);

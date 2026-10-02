@@ -229,6 +229,35 @@
                 </div>
               }
 
+              <!-- Stratum Local Options -->
+              @if (isPoolLocal(i)) {
+                <!-- Payout Address -->
+                <div class="flex flex-col md:flex-row md:items-center gap-2">
+                  <label [htmlFor]="'payoutAddress_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
+                    <tooltip-text-icon
+                      text="Payout Address"
+                      tooltip="Bitcoin address for mining rewards. If left empty, the stratumUser address is used if valid."
+                    />
+                  </label>
+                  <div class="w-full md:w-10/12">
+                    <input class="input-text" [id]="'payoutAddress_' + poolControl.get('id')?.value" formControlName="payoutAddress" type="text" placeholder="bc1q... or 1..." />
+                  </div>
+                </div>
+
+                <!-- Custom ScriptSig / Coinbase Tag -->
+                <div class="flex flex-col md:flex-row md:items-center gap-2">
+                  <label [htmlFor]="'stratumScriptsig_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
+                    <tooltip-text-icon
+                      text="Coinbase Tag"
+                      tooltip="Custom scriptSig string embedded in candidate coinbase transaction."
+                    />
+                  </label>
+                  <div class="w-full md:w-10/12">
+                    <input class="input-text" [id]="'stratumScriptsig_' + poolControl.get('id')?.value" formControlName="stratumScriptsig" type="text" placeholder="e.g. /Bitaxe/" maxlength="100" />
+                  </div>
+                </div>
+              }
+
               <!-- Advanced Options Border/Legend -->
               <fieldset class="m-0 p-0 mt-2 border-t border-b-0 border-l-0 border-r-0 border-surface">
                 <legend class="p-0 pr-3">
@@ -255,18 +284,20 @@
                     </div>
 
                     <!-- Extranonce Subscribe -->
-                    <div class="flex flex-col md:flex-row md:items-center gap-2">
-                      <label [htmlFor]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
-                        <tooltip-text-icon
-                          text="Enable Extranonce Subscribe"
-                          tooltip="Indicates to the server that the client supports the mining.set_extranonce method. Required by some pools, check the pool documentation."
-                        />
-                      </label>
-                      <div class="w-full md:w-10/12 flex items-center">
-                        <app-checkbox [name]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" [inputId]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" formControlName="stratumExtranonceSubscribe"
-                          [binary]="true"></app-checkbox>
+                    @if (!isPoolLocal(i)) {
+                      <div class="flex flex-col md:flex-row md:items-center gap-2">
+                        <label [htmlFor]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
+                          <tooltip-text-icon
+                            text="Enable Extranonce Subscribe"
+                            tooltip="Indicates to the server that the client supports the mining.set_extranonce method. Required by some pools, check the pool documentation."
+                          />
+                        </label>
+                        <div class="w-full md:w-10/12 flex items-center">
+                          <app-checkbox [name]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" [inputId]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" formControlName="stratumExtranonceSubscribe"
+                            [binary]="true"></app-checkbox>
+                        </div>
                       </div>
-                    </div>
+                    }
 
                     <!-- Connection Security -->
                     <div class="flex flex-col md:flex-row md:items-center gap-2">

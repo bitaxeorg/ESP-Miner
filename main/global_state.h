@@ -34,6 +34,8 @@ typedef struct PoolConfig
     uint16_t sv2_channel_type;
     char * sv2_authority_pubkey;
     bool sv2_require_auth;
+    char * stratum_scriptsig;
+    char * payout_address;
 } PoolConfig;
 
 #define DIFF_STRING_SIZE 10

@@ -42,7 +42,9 @@ describe('PoolComponent', () => {
           stratumDecodeCoinbase: true,
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
-          stratumV2RequireAuth: false
+          stratumV2RequireAuth: false,
+          stratumScriptsig: '',
+          payoutAddress: ''
         },
         {
           id: 1,
@@ -58,7 +60,9 @@ describe('PoolComponent', () => {
           stratumDecodeCoinbase: true,
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
-          stratumV2RequireAuth: false
+          stratumV2RequireAuth: false,
+          stratumScriptsig: '',
+          payoutAddress: ''
         }
       ]
     });

@@ -14,7 +14,7 @@ interface ITlsOption {
 }
 
 interface IProtocolOption {
-  value: 'SV1' | 'SV2';
+  value: 'SV1' | 'SV2' | 'LOCAL';
   label: string;
 }
 
@@ -54,7 +54,8 @@ export class PoolComponent implements OnInit {
 
   public protocolOptions: IProtocolOption[] = [
     { value: 'SV1', label: 'Stratum V1' },
-    { value: 'SV2', label: 'Stratum V2' }
+    { value: 'SV2', label: 'Stratum V2' },
+    { value: 'LOCAL', label: 'Stratum Local' }
   ];
 
   public sv2ChannelOptions: IChannelOption[] = [
@@ -99,7 +100,9 @@ export class PoolComponent implements OnInit {
             stratumShareWarning: true,
             stratumV2ChannelType: 'extended',
             stratumV2AuthorityPubkey: '',
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            stratumScriptsig: '',
+            payoutAddress: ''
           });
         }
         
@@ -120,7 +123,9 @@ export class PoolComponent implements OnInit {
             stratumShareWarning: true,
             stratumV2ChannelType: 'extended',
             stratumV2AuthorityPubkey: '',
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            stratumScriptsig: '',
+            payoutAddress: ''
           });
         }
 
@@ -154,7 +159,9 @@ export class PoolComponent implements OnInit {
             stratumShareWarning: [pool.stratumShareWarning == true, [Validators.required]],
             stratumV2ChannelType: [pool.stratumV2ChannelType || 'extended'],
             stratumV2AuthorityPubkey: [pool.stratumV2AuthorityPubkey || '', [this.base58Validator()]],
-            stratumV2RequireAuth: [pool.stratumV2RequireAuth == true]
+            stratumV2RequireAuth: [pool.stratumV2RequireAuth == true],
+            stratumScriptsig: [pool.stratumScriptsig || ''],
+            payoutAddress: [pool.payoutAddress || '']
           });
         });
 
@@ -282,7 +289,9 @@ export class PoolComponent implements OnInit {
         stratumShareWarning: [true, [Validators.required]],
         stratumV2ChannelType: ['extended'],
         stratumV2AuthorityPubkey: ['', [this.base58Validator()]],
-        stratumV2RequireAuth: [false]
+        stratumV2RequireAuth: [false],
+        stratumScriptsig: [''],
+        payoutAddress: ['']
       });
 
       this.poolsArray.push(poolGroup);
@@ -494,6 +503,12 @@ export class PoolComponent implements OnInit {
     if (!this.isPoolV2Enabled(index)) return false;
     const poolGroup = this.poolsArray.at(index);
     return poolGroup?.get('stratumV2ChannelType')?.value === 'extended';
+  }
+
+  isPoolLocal(index: number): boolean {
+    if (!this.poolsArray) return false;
+    const poolGroup = this.poolsArray.at(index);
+    return poolGroup?.get('stratumProtocol')?.value === 'LOCAL';
   }
 
   getProtocolLabel(value: string): string {
