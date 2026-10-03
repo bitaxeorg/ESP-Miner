@@ -17,7 +17,7 @@ extern "C" {
 #define STRATUM_LOCAL_MAX_FRAME_SIZE   CAPNP_MAX_FRAME_SIZE
 #define STRATUM_LOCAL_MAX_MERKLE_PATH  16
 #define STRATUM_LOCAL_MAX_OUTPUTS      16
-#define STRATUM_LOCAL_MAX_PREFIX_LEN   100
+#define STRATUM_LOCAL_MAX_BODY_LEN     100
 
 // Top-Level Discriminants (stratum.capnp union)
 typedef enum {
@@ -63,8 +63,8 @@ typedef struct {
     stratum_local_reg_status_t status;
     char reason[64];
     uint32_t session_id;
-    uint8_t extranonce_prefix[STRATUM_LOCAL_MAX_PREFIX_LEN];
-    size_t extranonce_prefix_len;
+    uint8_t scriptsig_body[STRATUM_LOCAL_MAX_BODY_LEN];
+    size_t scriptsig_body_len;
     uint8_t initial_target[32]; // 32-byte LE target
     uint8_t max_scriptsig_len;
 } stratum_local_register_resp_t;
@@ -79,8 +79,8 @@ typedef struct {
     uint32_t min_ntime;
     uint32_t height;
     uint64_t unallocated_reward_sats;
-    const uint8_t *script_sig_prefix;           // view into payload
-    size_t script_sig_prefix_len;
+    const uint8_t *scriptsig_head;              // view into payload
+    size_t scriptsig_head_len;
     const uint8_t *witness_reserved;            // 32-byte witness commitment reserved value view into payload
     const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
     size_t merkle_path_count;
@@ -99,8 +99,8 @@ typedef struct {
     uint32_t nonce;
     uint32_t ntime;
     uint32_t version;
-    const uint8_t *extranonce;
-    size_t extranonce_len;
+    const uint8_t *scriptsig_tail;
+    size_t scriptsig_tail_len;
     const uint8_t *payout_outputs;     // serialized TxOuts concatenated
     size_t payout_outputs_len;
     size_t payout_outputs_count;

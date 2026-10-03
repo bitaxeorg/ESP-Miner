@@ -41,7 +41,7 @@ TEST_CASE("stratum_local encode register request golden vector", "[stratum_local
 TEST_CASE("stratum_local decode register response", "[stratum_local]")
 {
     // Canonical unpacked Cap'n Proto RegisterResponse frame (112 bytes, 14 words)
-    // status=ACCEPTED, reason="ready", session_id=42, prefix={0x01, 0x02, 0x03}, target[30]=1, maxScriptSigLen=100 (default, 0 on wire)
+    // status=ACCEPTED, reason="ready", session_id=42, scriptSigBody={0x01, 0x02, 0x03}, target[30]=1, maxScriptSigLen=100 (default, 0 on wire)
     static const uint8_t resp_frame[112] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, // Word 0: Stream Header
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
@@ -49,10 +49,10 @@ TEST_CASE("stratum_local decode register response", "[stratum_local]")
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: pointer to RegisterResponse
         0x00, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 4: status=0, maxScriptSig=default(0 on wire), session=42
         0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: Text ptr to "ready" (len=6)
-        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 6: Data ptr to prefix (len=3)
+        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 6: Data ptr to scriptSigBody (len=3)
         0x09, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 7: Data ptr to target (len=32)
         0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 8: "ready\0"
-        0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: prefix {1, 2, 3}
+        0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: scriptSigBody {1, 2, 3}
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 10: target bytes 0..7
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 11: target bytes 8..15
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12: target bytes 16..23
@@ -69,10 +69,10 @@ TEST_CASE("stratum_local decode register response", "[stratum_local]")
     TEST_ASSERT_EQUAL_STRING("ready", resp.reason);
     TEST_ASSERT_EQUAL_UINT32(42, resp.session_id);
     TEST_ASSERT_EQUAL(100, resp.max_scriptsig_len); // 0 ^ 100 = 100
-    TEST_ASSERT_EQUAL(3, resp.extranonce_prefix_len);
-    TEST_ASSERT_EQUAL_HEX8(0x01, resp.extranonce_prefix[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x02, resp.extranonce_prefix[1]);
-    TEST_ASSERT_EQUAL_HEX8(0x03, resp.extranonce_prefix[2]);
+    TEST_ASSERT_EQUAL(3, resp.scriptsig_body_len);
+    TEST_ASSERT_EQUAL_HEX8(0x01, resp.scriptsig_body[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, resp.scriptsig_body[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x03, resp.scriptsig_body[2]);
     TEST_ASSERT_EQUAL_HEX8(0x01, resp.initial_target[30]);
 }
 
@@ -86,10 +86,10 @@ TEST_CASE("stratum_local decode register response custom maxScriptSigLen", "[str
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: pointer to RegisterResponse
         0x00, 0x00, 0x56, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 4: status=0, maxScriptSig=(50^100=0x56), session=42
         0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: Text ptr to "ready"
-        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 6: Data ptr to prefix
+        0x09, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, // Word 6: Data ptr to scriptSigBody
         0x09, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 7: Data ptr to target
         0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 8: "ready\0"
-        0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: prefix
+        0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: scriptSigBody
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 10
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 11
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12
@@ -117,7 +117,7 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
         0x20, 0x5f, 0xa0, 0x12, 0x00, 0x00, 0x00, 0x00, // Word 8: reward = 312500000 sats
         0x11, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 9: prevHash ptr
         0x1d, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00, // Word 10: merklePath ptr (List of Pointers, count=2)
-        0x41, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 11: scriptSigPrefix ptr
+        0x41, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 11: scriptSigHead ptr
         0x41, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 12: witnessReserved ptr
         0x4d, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, // Word 13: requiredOutputs ptr
         0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, // Word 14: prevHash[0..7]
@@ -134,7 +134,7 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
         0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 25: branch 1 [8..15]
         0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 26: branch 1 [16..23]
         0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 27: branch 1 [24..31]
-        0x03, 0x20, 0xa1, 0x07, 0x00, 0x00, 0x00, 0x00, // Word 28: scriptSigPrefix (4 bytes)
+        0x03, 0x20, 0xa1, 0x07, 0x00, 0x00, 0x00, 0x00, // Word 28: scriptSigHead (4 bytes)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 29: witnessReserved
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 30
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 31
@@ -166,9 +166,9 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
     TEST_ASSERT_EQUAL_HEX8(0x11, job.prev_hash[0]);
     TEST_ASSERT_EQUAL_HEX8(0x11, job.prev_hash[31]);
     TEST_ASSERT_NOT_NULL(job.witness_reserved);
-    TEST_ASSERT_EQUAL(4, job.script_sig_prefix_len);
-    TEST_ASSERT_NOT_NULL(job.script_sig_prefix);
-    TEST_ASSERT_EQUAL_HEX8(0x03, job.script_sig_prefix[0]);
+    TEST_ASSERT_EQUAL(4, job.scriptsig_head_len);
+    TEST_ASSERT_NOT_NULL(job.scriptsig_head);
+    TEST_ASSERT_EQUAL_HEX8(0x03, job.scriptsig_head[0]);
     TEST_ASSERT_EQUAL(2, job.merkle_path_count);
     TEST_ASSERT_NOT_NULL(job.merkle_path[0]);
     TEST_ASSERT_NOT_NULL(job.merkle_path[1]);
@@ -203,15 +203,15 @@ TEST_CASE("stratum_local decode mining job rejects invalid witnessReserved lengt
 
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")
 {
-    // Minimal delegated submit: empty extranonce and empty payouts
+    // Minimal delegated submit: empty scriptSigTail and empty payouts
     stratum_local_submit_share_t share = {
         .share_id = 1,
         .job_id = 999,
         .nonce = 0x55aa55aa,
         .ntime = 1700000000,
         .version = 0x20000000,
-        .extranonce = NULL,
-        .extranonce_len = 0,
+        .scriptsig_tail = NULL,
+        .scriptsig_tail_len = 0,
         .payout_outputs = NULL,
         .payout_outputs_len = 0,
         .payout_outputs_count = 0
@@ -223,7 +223,7 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
     TEST_ASSERT_EQUAL(72, len); // 9 words = 72 bytes
 
     const uint64_t *words = (const uint64_t *)buf;
-    // Word 7 (extranonce) must be null pointer (0)
+    // Word 7 (scriptSigTail) must be null pointer (0)
     TEST_ASSERT_EQUAL_HEX64(0, words[7]);
     // Word 8 (payoutOutputs) must be null pointer (0)
     TEST_ASSERT_EQUAL_HEX64(0, words[8]);
@@ -234,7 +234,7 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
 
 TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_local]")
 {
-    uint8_t enonce[4] = {0x01, 0x02, 0x03, 0x04};
+    uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
     uint8_t dummy_txout[34] = {
         0x20, 0x5f, 0xa0, 0x12, 0x00, 0x00, 0x00, 0x00, // 312,500,000 sats
         0x19, 0x76, 0xa9, 0x14,                          // scriptPubKey len + prefix
@@ -250,8 +250,8 @@ TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_loc
         .nonce = 0x12345679,
         .ntime = 1700000010,
         .version = 0x20002000,
-        .extranonce = enonce,
-        .extranonce_len = 4,
+        .scriptsig_tail = tail,
+        .scriptsig_tail_len = 4,
         .payout_outputs = dummy_txout,
         .payout_outputs_len = sizeof(dummy_txout),
         .payout_outputs_count = 1
@@ -266,9 +266,9 @@ TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_loc
         0x54, 0x00, 0x00, 0x00, 0x79, 0x56, 0x34, 0x12, // Word 4: shareId=84, nonce=0x12345679
         0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 5: jobId=101
         0x0a, 0xf1, 0x53, 0x65, 0x00, 0x20, 0x00, 0x20, // Word 6: ntime=1700000010, version=0x20002000
-        0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 7: extranonce ptr
+        0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 7: scriptSigTail ptr
         0x05, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, // Word 8: payoutOutputs ptr (List of 1 ptr)
-        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, // Word 9: extranonce bytes
+        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, // Word 9: scriptSigTail bytes
         0x01, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x00, // Word 10: payoutOutputs[0] ptr (len=34)
         0x20, 0x5f, 0xa0, 0x12, 0x00, 0x00, 0x00, 0x00, // Word 11: 312500000 sats
         0x19, 0x76, 0xa9, 0x14, 0x11, 0x11, 0x11, 0x11, // Word 12: scriptPubKey len + prefix

@@ -43,7 +43,7 @@ describe('PoolComponent', () => {
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
           stratumV2RequireAuth: false,
-          stratumScriptsig: '',
+          graffiti: '',
           payoutAddress: ''
         },
         {
@@ -61,7 +61,7 @@ describe('PoolComponent', () => {
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
           stratumV2RequireAuth: false,
-          stratumScriptsig: '',
+          graffiti: '',
           payoutAddress: ''
         }
       ]

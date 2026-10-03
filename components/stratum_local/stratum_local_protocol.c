@@ -95,11 +95,11 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
         resp->reason[cpy] = '\0';
     }
 
-    // ptr 1: extranoncePrefix (Data)
+    // ptr 1: scriptSigBody (Data)
     if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
-        size_t cpy = (ptr_len < sizeof(resp->extranonce_prefix)) ? ptr_len : sizeof(resp->extranonce_prefix);
-        memcpy(resp->extranonce_prefix, ptr_data, cpy);
-        resp->extranonce_prefix_len = cpy;
+        size_t cpy = (ptr_len < sizeof(resp->scriptsig_body)) ? ptr_len : sizeof(resp->scriptsig_body);
+        memcpy(resp->scriptsig_body, ptr_data, cpy);
+        resp->scriptsig_body_len = cpy;
     }
 
     // ptr 2: initialTarget (Data, 32 bytes)
@@ -180,10 +180,10 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         job->merkle_path_count = branch_count;
     }
 
-    // ptr 2: scriptSigPrefix (Data)
+    // ptr 2: scriptSigHead (Data)
     if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
-        job->script_sig_prefix = ptr_data;
-        job->script_sig_prefix_len = ptr_len;
+        job->scriptsig_head = ptr_data;
+        job->scriptsig_head_len = ptr_len;
     }
 
     // ptr 3: witnessReserved (Data, MUST be exactly 32 bytes per BIP 141)
@@ -354,8 +354,8 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
 {
     if (!share || !out_buf || out_cap < 80 || ((uintptr_t)out_buf & 0x7) != 0) return 0;
 
-    size_t enonce_len = share->extranonce_len;
-    size_t enonce_words = (enonce_len + 7) / 8;
+    size_t tail_len = share->scriptsig_tail_len;
+    size_t tail_words = (tail_len + 7) / 8;
 
     size_t payout_len = share->payout_outputs_len;
     size_t payout_words = (payout_len + 7) / 8;
@@ -364,9 +364,9 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Total words:
     // Header (1) + Root ptr (1) + Union disc (1) + SubmitShare ptr (1) +
     // SubmitShare data (3) + SubmitShare ptrs (2) = 9 words.
-    // + enonce_words
+    // + tail_words
     // + (has_payout ? (1 + payout_words) : 0)  // 1 pointer for List(Data) + serialized TxOut words
-    size_t total_words = 9 + enonce_words + (has_payout ? (1 + payout_words) : 0);
+    size_t total_words = 9 + tail_words + (has_payout ? (1 + payout_words) : 0);
     size_t total_bytes = total_words * 8;
     if (out_cap < total_bytes) return 0;
 
@@ -391,33 +391,33 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 6: ntime (uint32, bytes 16..19) + version (uint32, bytes 20..23)
     words[6] = (uint64_t)share->ntime | ((uint64_t)share->version << 32);
 
-    // Word 7: extranonce Data Pointer
-    if (enonce_len > 0) {
+    // Word 7: scriptSigTail Data Pointer
+    if (tail_len > 0) {
         // Points to Word 9 (offset = 9 - (7 + 1) = 1)
-        words[7] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)enonce_len);
+        words[7] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)tail_len);
     } else {
-        // Minimal delegated submit: empty extranonce represented as null pointer
+        // Minimal delegated submit: empty scriptSigTail represented as null pointer
         words[7] = 0;
     }
 
     // Word 8: payoutOutputs List(Data) Pointer
     if (has_payout) {
-        // Pointer list starts at Word (9 + enonce_words)
-        // offset = (9 + enonce_words) - (8 + 1) = enonce_words
-        words[8] = capnp_make_list_ptr((int32_t)enonce_words, CAPNP_ELEM_SIZE_POINTER, (uint32_t)share->payout_outputs_count);
+        // Pointer list starts at Word (9 + tail_words)
+        // offset = (9 + tail_words) - (8 + 1) = tail_words
+        words[8] = capnp_make_list_ptr((int32_t)tail_words, CAPNP_ELEM_SIZE_POINTER, (uint32_t)share->payout_outputs_count);
     } else {
         // Minimal delegated submit: empty payoutOutputs represented as null pointer
         words[8] = 0;
     }
 
-    // Word 9+: Copy extranonce bytes
-    if (enonce_len > 0 && share->extranonce) {
-        memcpy(&words[9], share->extranonce, enonce_len);
+    // Word 9+: Copy scriptSigTail bytes
+    if (tail_len > 0 && share->scriptsig_tail) {
+        memcpy(&words[9], share->scriptsig_tail, tail_len);
     }
 
     // Payout outputs list and payload
     if (has_payout) {
-        size_t payout_list_idx = 9 + enonce_words;
+        size_t payout_list_idx = 9 + tail_words;
         // Pointer 0 in payoutOutputs list points to the data immediately following (offset = 0)
         words[payout_list_idx] = capnp_make_list_ptr(0, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)payout_len);
         memcpy(&words[payout_list_idx + 1], share->payout_outputs, payout_len);

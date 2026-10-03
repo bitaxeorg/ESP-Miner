@@ -101,7 +101,7 @@ export class PoolComponent implements OnInit {
             stratumV2ChannelType: 'extended',
             stratumV2AuthorityPubkey: '',
             stratumV2RequireAuth: false,
-            stratumScriptsig: '',
+            graffiti: '',
             payoutAddress: ''
           });
         }
@@ -124,7 +124,7 @@ export class PoolComponent implements OnInit {
             stratumV2ChannelType: 'extended',
             stratumV2AuthorityPubkey: '',
             stratumV2RequireAuth: false,
-            stratumScriptsig: '',
+            graffiti: '',
             payoutAddress: ''
           });
         }
@@ -160,7 +160,7 @@ export class PoolComponent implements OnInit {
             stratumV2ChannelType: [pool.stratumV2ChannelType || 'extended'],
             stratumV2AuthorityPubkey: [pool.stratumV2AuthorityPubkey || '', [this.base58Validator()]],
             stratumV2RequireAuth: [pool.stratumV2RequireAuth == true],
-            stratumScriptsig: [pool.stratumScriptsig || ''],
+            graffiti: [pool.graffiti || ''],
             payoutAddress: [pool.payoutAddress || '']
           });
         });
@@ -290,7 +290,7 @@ export class PoolComponent implements OnInit {
         stratumV2ChannelType: ['extended'],
         stratumV2AuthorityPubkey: ['', [this.base58Validator()]],
         stratumV2RequireAuth: [false],
-        stratumScriptsig: [''],
+        graffiti: [''],
         payoutAddress: ['']
       });
 

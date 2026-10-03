@@ -186,7 +186,7 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
             cJSON_AddStringToObject(p_obj, "stratumV2ChannelType", sv2_channel_type_to_string(p->sv2_channel_type));
             cJSON_AddStringToObject(p_obj, "stratumV2AuthorityPubkey", p->sv2_authority_pubkey ? p->sv2_authority_pubkey : "");
             cJSON_AddBoolToObject(p_obj, "stratumV2RequireAuth", p->sv2_require_auth);
-            cJSON_AddStringToObject(p_obj, "stratumScriptsig", p->stratum_scriptsig ? p->stratum_scriptsig : "");
+            cJSON_AddStringToObject(p_obj, "graffiti", p->graffiti ? p->graffiti : "");
             cJSON_AddStringToObject(p_obj, "payoutAddress", p->payout_address ? p->payout_address : "");
 
             cJSON_AddItemToArray(pools_arr, p_obj);
@@ -209,7 +209,7 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     cJSON_AddStringToObject(root, "stratumProtocol", stratum_protocol_to_string(prim_pool->protocol));
     cJSON_AddStringToObject(root, "stratumV2AuthorityPubkey", prim_pool->sv2_authority_pubkey ? prim_pool->sv2_authority_pubkey : "");
     cJSON_AddStringToObject(root, "stratumV2ChannelType", sv2_channel_type_to_string(prim_pool->sv2_channel_type));
-    cJSON_AddStringToObject(root, "stratumScriptsig", prim_pool->stratum_scriptsig ? prim_pool->stratum_scriptsig : "");
+    cJSON_AddStringToObject(root, "graffiti", prim_pool->graffiti ? prim_pool->graffiti : "");
     cJSON_AddStringToObject(root, "payoutAddress", prim_pool->payout_address ? prim_pool->payout_address : "");
 
     cJSON_AddStringToObject(root, "fallbackStratumURL", sec_pool->url ? sec_pool->url : "");
@@ -224,7 +224,7 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     cJSON_AddStringToObject(root, "fallbackStratumProtocol", stratum_protocol_to_string(sec_pool->protocol));
     cJSON_AddStringToObject(root, "fallbackStratumV2AuthorityPubkey", sec_pool->sv2_authority_pubkey ? sec_pool->sv2_authority_pubkey : "");
     cJSON_AddStringToObject(root, "fallbackStratumV2ChannelType", sv2_channel_type_to_string(sec_pool->sv2_channel_type));
-    cJSON_AddStringToObject(root, "fallbackStratumScriptsig", sec_pool->stratum_scriptsig ? sec_pool->stratum_scriptsig : "");
+    cJSON_AddStringToObject(root, "fallbackGraffiti", sec_pool->graffiti ? sec_pool->graffiti : "");
     cJSON_AddStringToObject(root, "fallbackPayoutAddress", sec_pool->payout_address ? sec_pool->payout_address : "");
 
     // User Preferences

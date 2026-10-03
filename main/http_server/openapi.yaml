@@ -50,9 +50,9 @@ components:
           type: string
           enum: [SV1, SV2, LOCAL]
           description: Stratum protocol
-        stratumScriptsig:
+        graffiti:
           type: string
-          description: Optional custom scriptSig (coinbase tag) for Stratum Local mining
+          description: Optional custom graffiti text for Stratum Local mining
         payoutAddress:
           type: string
           description: Optional payout Bitcoin address for Stratum Local mining
@@ -421,9 +421,9 @@ components:
           type: string
           enum: [standard, extended]
           description: Configured fallback SV2 channel type
-        fallbackStratumScriptsig:
+        fallbackGraffiti:
           type: string
-          description: Custom scriptSig for fallback stratum pool
+          description: Custom graffiti for fallback stratum pool
         fallbackPayoutAddress:
           type: string
           description: Payout address for fallback stratum pool
@@ -620,9 +620,9 @@ components:
           type: string
           enum: [standard, extended]
           description: Configured SV2 channel type
-        stratumScriptsig:
+        graffiti:
           type: string
-          description: Custom scriptSig for primary stratum pool
+          description: Custom graffiti for primary stratum pool
         payoutAddress:
           type: string
           description: Payout address for primary stratum pool
@@ -954,9 +954,9 @@ components:
           examples:
             - ""
             - "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72"
-        stratumScriptsig:
+        graffiti:
           type: string
-          description: Custom scriptSig for primary stratum pool
+          description: Custom graffiti for primary stratum pool
         payoutAddress:
           type: string
           description: Payout address for primary stratum pool
@@ -986,9 +986,9 @@ components:
           maxLength: 52
           examples:
             - ""
-        fallbackStratumScriptsig:
+        fallbackGraffiti:
           type: string
-          description: Custom scriptSig for fallback stratum pool
+          description: Custom graffiti for fallback stratum pool
         fallbackPayoutAddress:
           type: string
           description: Payout address for fallback stratum pool
