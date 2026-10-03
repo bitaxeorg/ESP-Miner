@@ -42,8 +42,9 @@ static size_t s_assigned_prefix_len = 0;
 static uint8_t s_max_scriptsig_len = 100;
 static uint32_t s_session_id = 0;
 static double s_assigned_share_diff = 0.0;
+#define STRATUM_LOCAL_TIMING_SLOTS 64
 static uint32_t s_share_id = 0;
-static uint64_t s_last_submit_time_us = 0;
+static uint64_t s_submit_timings[STRATUM_LOCAL_TIMING_SLOTS] = {0};
 static size_t s_job_slot_idx = 0;
 static int64_t s_last_job_time_us = 0;
 static bool s_registered = false;
@@ -151,8 +152,6 @@ static esp_transport_handle_t stratum_local_transport_init(tls_mode tls, const c
 
 void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
 {
-    if (!GLOBAL_STATE) return;
-
     pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
     esp_transport_handle_t t = GLOBAL_STATE->transport;
     GLOBAL_STATE->transport = NULL;
@@ -167,6 +166,7 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
     s_session_id = 0;
     s_assigned_share_diff = 0.0;
     s_last_job_time_us = 0;
+    memset(s_submit_timings, 0, sizeof(s_submit_timings));
 }
 
 static esp_err_t send_registration(esp_transport_handle_t transport, const GlobalState *GLOBAL_STATE, const PoolConfig *pool)
@@ -180,14 +180,12 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         snprintf(ident, sizeof(ident), "miner_%02X%02X", mac[4], mac[5]);
     }
 
-    float hashrate = 500e9f;
-    if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.current_hashrate > 0) {
-        hashrate = GLOBAL_STATE->SYSTEM_MODULE.current_hashrate * 1e6f;
-    }
+    float expected_gh = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate;
+    float hashrate = (expected_gh > 0.0f) ? (expected_gh * 1e9f) : 500e9f;
 
-    const char *vendor = "Bitaxe";
-    if (GLOBAL_STATE && GLOBAL_STATE->DEVICE_CONFIG.family.asic.name) {
-        vendor = GLOBAL_STATE->DEVICE_CONFIG.family.asic.name;
+    const char *vendor = GLOBAL_STATE->DEVICE_CONFIG.family.name;
+    if (!vendor || vendor[0] == '\0') {
+        vendor = "Bitaxe";
     }
 
     stratum_local_register_req_t req = {
@@ -401,8 +399,13 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, const uint8_t 
     }
 
     uint64_t now_us = esp_timer_get_time();
-    if (s_last_submit_time_us > 0 && now_us > s_last_submit_time_us) {
-        GLOBAL_STATE->SYSTEM_MODULE.response_time = (float)(now_us - s_last_submit_time_us) / 1000.0f;
+    uint32_t slot = resp.share_id % STRATUM_LOCAL_TIMING_SLOTS;
+    uint64_t submit_time_us = s_submit_timings[slot];
+    float response_time_ms = -1.0f;
+    if (submit_time_us > 0 && now_us > submit_time_us) {
+        response_time_ms = (float)(now_us - submit_time_us) / 1000.0f;
+        GLOBAL_STATE->SYSTEM_MODULE.response_time = response_time_ms;
+        s_submit_timings[slot] = 0;
     }
     if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending > 0) {
         GLOBAL_STATE->SYSTEM_MODULE.shares_pending--;
@@ -410,7 +413,13 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, const uint8_t 
 
     if (resp.status == STRATUM_LOCAL_SHARE_ACCEPTED) {
         SYSTEM_notify_accepted_share(GLOBAL_STATE);
-        ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu32 ", job: %" PRIu64 ")", resp.share_id, resp.job_id);
+        if (response_time_ms >= 0) {
+            ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu32 ", job: %" PRIu64 ", %.1f ms)",
+                     resp.share_id, resp.job_id, response_time_ms);
+        } else {
+            ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu32 ", job: %" PRIu64 ")",
+                     resp.share_id, resp.job_id);
+        }
         if (resp.block_found) {
             GLOBAL_STATE->SYSTEM_MODULE.block_found++;
             GLOBAL_STATE->SYSTEM_MODULE.show_new_block = true;
@@ -424,8 +433,13 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, const uint8_t 
             strlcpy(reason, "Share rejected", sizeof(reason));
         }
         SYSTEM_notify_rejected_share(GLOBAL_STATE, reason);
-        ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu32 ", status: %u, reason: %s)",
-                 resp.share_id, resp.status, reason);
+        if (response_time_ms >= 0) {
+            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu32 ", status: %u, reason: %s, %.1f ms)",
+                     resp.share_id, resp.status, reason, response_time_ms);
+        } else {
+            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu32 ", status: %u, reason: %s)",
+                     resp.share_id, resp.status, reason);
+        }
     }
     return ESP_OK;
 }
@@ -520,7 +534,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const bm_job *active_j
     }
 
     uint64_t now_us = esp_timer_get_time();
-    s_last_submit_time_us = now_us;
+    s_submit_timings[share.share_id % STRATUM_LOCAL_TIMING_SLOTS] = now_us;
     if (sent_time_us) *sent_time_us = now_us;
 
     if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending < UINT16_MAX) {

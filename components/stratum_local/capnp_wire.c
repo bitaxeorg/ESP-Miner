@@ -236,21 +236,30 @@ esp_err_t capnp_write_frame(esp_transport_handle_t transport,
                             const uint8_t *payload, size_t payload_len,
                             int timeout_ms)
 {
-    if (!transport || !payload || payload_len == 0) {
+    if (!transport || !payload || payload_len == 0 || payload_len > CAPNP_MAX_FRAME_SIZE) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    uint8_t len_buf[4];
-    len_buf[0] = (uint8_t)(payload_len >> 24);
-    len_buf[1] = (uint8_t)(payload_len >> 16);
-    len_buf[2] = (uint8_t)(payload_len >> 8);
-    len_buf[3] = (uint8_t)(payload_len);
+    // Always combine the 4-byte length prefix and payload into a single write call.
+    // This guarantees frames are never split across separate TCP segments or separate
+    // TLS records, preventing Nagle/delayed-ACK stalls and receiver reassembly overhead.
+    size_t total = payload_len + 4;
+    uint8_t stack_buf[1024] __attribute__((aligned(4)));
+    uint8_t *frame = (total <= sizeof(stack_buf)) ? stack_buf : (uint8_t *)malloc(total);
+    if (!frame) {
+        return ESP_ERR_NO_MEM;
+    }
 
-    if (esp_transport_write(transport, (const char *)len_buf, 4, timeout_ms) != 4) {
-        return ESP_FAIL;
+    frame[0] = (uint8_t)(payload_len >> 24);
+    frame[1] = (uint8_t)(payload_len >> 16);
+    frame[2] = (uint8_t)(payload_len >> 8);
+    frame[3] = (uint8_t)(payload_len);
+    memcpy(frame + 4, payload, payload_len);
+
+    int written = esp_transport_write(transport, (const char *)frame, (int)total, timeout_ms);
+    if (frame != stack_buf) {
+        free(frame);
     }
-    if (esp_transport_write(transport, (const char *)payload, payload_len, timeout_ms) != (int)payload_len) {
-        return ESP_FAIL;
-    }
-    return ESP_OK;
+
+    return (written == (int)total) ? ESP_OK : ESP_FAIL;
 }
