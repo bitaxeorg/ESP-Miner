@@ -34,10 +34,8 @@ typedef enum {
 // RegisterStatus enum
 typedef enum {
     STRATUM_LOCAL_REG_ACCEPTED          = 0,
-    STRATUM_LOCAL_REG_REJECTED          = 1,
-    STRATUM_LOCAL_REG_UNAUTHORIZED      = 2,
-    STRATUM_LOCAL_REG_CAPACITY_EXCEEDED = 3,
-    STRATUM_LOCAL_REG_OTHER_ERROR       = 4
+    STRATUM_LOCAL_REG_UNAUTHORIZED      = 1,
+    STRATUM_LOCAL_REG_REJECTED          = 2
 } stratum_local_reg_status_t;
 
 // ShareStatus enum
@@ -56,17 +54,19 @@ typedef enum {
 typedef struct {
     const char *user_identity;
     float nominal_hash_rate;
-    const char *vendor;
+    const char *user_agent;
 } stratum_local_register_req_t;
 
 typedef struct {
     stratum_local_reg_status_t status;
-    char reason[64];
+    char server_agent[64];
     uint32_t session_id;
     uint8_t scriptsig_body[STRATUM_LOCAL_MAX_BODY_LEN];
     size_t scriptsig_body_len;
     uint8_t initial_target[32]; // 32-byte LE target
     uint8_t max_scriptsig_len;
+    char reject_reason[64];
+    uint32_t network_magic;
 } stratum_local_register_resp_t;
 
 typedef struct {
@@ -78,10 +78,12 @@ typedef struct {
     uint32_t nbits;
     uint32_t min_ntime;
     uint32_t height;
+    uint32_t tx_count;
+    uint64_t fees_sats;
+    uint64_t total_reward_sats;
     uint64_t unallocated_reward_sats;
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
-    const uint8_t *witness_reserved;            // 32-byte witness commitment reserved value view into payload
     const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
     size_t merkle_path_count;
     // requiredOutputs: views of serialized TxOuts in payload

@@ -184,15 +184,17 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
     float expected_gh = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate;
     float hashrate = (expected_gh > 0.0f) ? (expected_gh * 1e9f) : 500e9f;
 
-    const char *vendor = GLOBAL_STATE->DEVICE_CONFIG.family.name;
-    if (!vendor || vendor[0] == '\0') {
-        vendor = "Bitaxe";
-    }
+    char user_agent[96];
+    snprintf(user_agent, sizeof(user_agent), "ESP-Miner/%s (Bitaxe %s %s; %s)",
+             GLOBAL_STATE->SYSTEM_MODULE.version,
+             GLOBAL_STATE->DEVICE_CONFIG.family.name,
+             GLOBAL_STATE->DEVICE_CONFIG.board_version,
+             GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
 
     stratum_local_register_req_t req = {
         .user_identity = ident,
         .nominal_hash_rate = hashrate,
-        .vendor = vendor
+        .user_agent = user_agent
     };
 
     uint8_t tx_buf[256] __attribute__((aligned(8)));
@@ -208,8 +210,8 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         return err;
     }
 
-    ESP_LOGI(TAG, "Sent Stratum Local Registration (identity: %s, hashrate: %.0f H/s, vendor: %s)",
-             ident, hashrate, vendor);
+    ESP_LOGI(TAG, "Sent Stratum Local Registration (identity: %s, hashrate: %.0f H/s, userAgent: %s)",
+             ident, hashrate, user_agent);
     return ESP_OK;
 }
 
@@ -682,7 +684,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     stratum_local_register_resp_t reg_resp;
     err = stratum_local_decode_register_response(rx_buf, rx_len, &reg_resp);
     if (err != ESP_OK || reg_resp.status != STRATUM_LOCAL_REG_ACCEPTED) {
-        const char *reason = reg_resp.reason[0] ? reg_resp.reason : "Admission rejected";
+        const char *reason = reg_resp.reject_reason[0] ? reg_resp.reject_reason : "Admission rejected";
         ESP_LOGE(TAG, "Registration rejected: status %u (%s)", reg_resp.status, reason);
         snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
                  sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Reg rejected");
@@ -707,8 +709,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     s_last_job_time_us = esp_timer_get_time();
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connected");
-    ESP_LOGI(TAG, "Registered successfully! Session: %" PRIu32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
-             s_session_id, s_assigned_body_len, s_max_scriptsig_len, s_assigned_share_diff);
+    ESP_LOGI(TAG, "Registered successfully! Session: %" PRIu32 ", serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
+             s_session_id, reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
+             reg_resp.network_magic, s_assigned_body_len, s_max_scriptsig_len, s_assigned_share_diff);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;

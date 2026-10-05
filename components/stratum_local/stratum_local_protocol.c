@@ -61,38 +61,49 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to RegisterResponse struct (1 data word + 3 pointer words = 4 words)
+    // Word 3: pointer to RegisterResponse struct (2 data words + 4 pointer words = 6 words)
     size_t struct_idx = 0;
-    if (!capnp_resolve_struct_ptr(words, total_words, 3, 4, &struct_idx)) {
+    if (!capnp_resolve_struct_ptr(words, total_words, 3, 6, &struct_idx)) {
         log_decode_failure("RegisterResponse (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // RegisterResponse data section (1 word):
+    uint16_t data_words = capnp_struct_data_words(words[3]);
+    if (data_words < 2) {
+        log_decode_failure("RegisterResponse (data_words < 2)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    // RegisterResponse data section:
+    // Word 0:
     // bytes 0..1: status (UInt16 enum)
     // byte 2: maxScriptSigLen (UInt8, default = 100 XOR-encoded per Cap'n Proto spec)
     // byte 3: padding (0)
     // bytes 4..7: sessionId (UInt32)
+    // Word 1:
+    // bytes 8..11: networkMagic (UInt32)
     const uint8_t *data = (const uint8_t *)&words[struct_idx];
     resp->status = (stratum_local_reg_status_t)capnp_read_u16_le(data);
     uint8_t raw_mss = data[2];
     uint8_t mss = raw_mss ^ 100;
     resp->max_scriptsig_len = (mss > 0) ? mss : 100;
     resp->session_id = capnp_read_u32_le(data + 4);
+    resp->network_magic = capnp_read_u32_le(data + 8);
 
-    // RegisterResponse pointer section (3 pointers at struct_idx + 1)
-    size_t ptr_base = struct_idx + 1;
+    // RegisterResponse pointer section (starts at struct_idx + data_words)
+    size_t ptr_base = struct_idx + data_words;
+    uint16_t ptr_words = capnp_struct_ptr_words(words[3]);
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
 
-    // ptr 0: reason (Text)
+    // ptr 0: serverAgent (Text)
     if (capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
         if (ptr_data[ptr_len - 1] == '\0') {
             ptr_len--;
         }
-        size_t cpy = (ptr_len < sizeof(resp->reason) - 1) ? ptr_len : sizeof(resp->reason) - 1;
-        memcpy(resp->reason, ptr_data, cpy);
-        resp->reason[cpy] = '\0';
+        size_t cpy = (ptr_len < sizeof(resp->server_agent) - 1) ? ptr_len : sizeof(resp->server_agent) - 1;
+        memcpy(resp->server_agent, ptr_data, cpy);
+        resp->server_agent[cpy] = '\0';
     }
 
     // ptr 1: scriptSigBody (Data)
@@ -107,6 +118,16 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
         if (ptr_len == 32 && ptr_data) {
             memcpy(resp->initial_target, ptr_data, 32);
         }
+    }
+
+    // ptr 3: rejectReason (Text, optional)
+    if (ptr_words >= 4 && capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+        if (ptr_data[ptr_len - 1] == '\0') {
+            ptr_len--;
+        }
+        size_t cpy = (ptr_len < sizeof(resp->reject_reason) - 1) ? ptr_len : sizeof(resp->reject_reason) - 1;
+        memcpy(resp->reject_reason, ptr_data, cpy);
+        resp->reject_reason[cpy] = '\0';
     }
 
     return ESP_OK;
@@ -127,14 +148,20 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to MiningJob struct (5 data words + 5 pointer words = 10 words)
+    // Word 3: pointer to MiningJob struct (8 data words + 4 pointer words = 12 words)
     size_t struct_idx = 0;
-    if (!capnp_resolve_struct_ptr(words, total_words, 3, 10, &struct_idx)) {
+    if (!capnp_resolve_struct_ptr(words, total_words, 3, 12, &struct_idx)) {
         log_decode_failure("MiningJob (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // Data section (5 words at struct_idx .. struct_idx + 4)
+    uint16_t data_words = capnp_struct_data_words(words[3]);
+    if (data_words < 8) {
+        log_decode_failure("MiningJob (data_words < 8)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    // Data section
     const uint8_t *d = (const uint8_t *)&words[struct_idx];
     job->job_id = capnp_read_u64_le(d);                         // Word 0 (bytes 0..7)
     job->clean_jobs = (d[8] != 0);                              // Word 1 (byte 8)
@@ -143,10 +170,13 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     job->nbits = capnp_read_u32_le(d + 20);                     // Word 2 (bytes 20..23)
     job->min_ntime = capnp_read_u32_le(d + 24);                 // Word 3 (bytes 24..27)
     job->height = capnp_read_u32_le(d + 28);                    // Word 3 (bytes 28..31)
-    job->unallocated_reward_sats = capnp_read_u64_le(d + 32);   // Word 4 (bytes 32..39)
+    job->tx_count = capnp_read_u32_le(d + 32);                  // Word 4 (bytes 32..35)
+    job->fees_sats = capnp_read_u64_le(d + 40);                 // Word 5 (bytes 40..47)
+    job->total_reward_sats = capnp_read_u64_le(d + 48);         // Word 6 (bytes 48..55)
+    job->unallocated_reward_sats = capnp_read_u64_le(d + 56);   // Word 7 (bytes 56..63)
 
-    // Pointer section (5 pointers at struct_idx + 5 .. struct_idx + 9)
-    size_t ptr_base = struct_idx + 5;
+    // Pointer section (4 pointers at struct_idx + data_words .. struct_idx + data_words + 3)
+    size_t ptr_base = struct_idx + data_words;
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
 
@@ -186,17 +216,10 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         job->scriptsig_head_len = ptr_len;
     }
 
-    // ptr 3: witnessReserved (Data, MUST be exactly 32 bytes per BIP 141)
-    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &ptr_data, &ptr_len) || ptr_len != 32 || !ptr_data) {
-        log_decode_failure("MiningJob (witnessReserved != 32)", payload, payload_len);
-        return ESP_ERR_INVALID_SIZE;
-    }
-    job->witness_reserved = ptr_data;
-
-    // ptr 4: requiredOutputs (List of Data)
+    // ptr 3: requiredOutputs (List of Data)
     size_t req_first_ptr = 0;
     uint32_t out_count = 0;
-    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 4, &req_first_ptr, &out_count)) {
+    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 3, &req_first_ptr, &out_count)) {
         if (out_count > STRATUM_LOCAL_MAX_OUTPUTS) {
             log_decode_failure("MiningJob (requiredOutputs count exceeded)", payload, payload_len);
             return ESP_ERR_INVALID_SIZE;
@@ -302,15 +325,15 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
     if (!req || !out_buf || out_cap < 80 || ((uintptr_t)out_buf & 0x7) != 0) return 0;
 
     const char *user = req->user_identity ? req->user_identity : "worker";
-    const char *vendor = req->vendor ? req->vendor : "Bitaxe";
+    const char *agent = req->user_agent ? req->user_agent : "ESP-Miner/2.0";
 
     size_t user_len = strlen(user) + 1;     // include null byte for Cap'n Proto Text
-    size_t vendor_len = strlen(vendor) + 1;
+    size_t agent_len = strlen(agent) + 1;
 
     size_t user_words = (user_len + 7) / 8;
-    size_t vendor_words = (vendor_len + 7) / 8;
+    size_t agent_words = (agent_len + 7) / 8;
 
-    size_t total_words = 7 + user_words + vendor_words;
+    size_t total_words = 7 + user_words + agent_words;
     size_t total_bytes = total_words * 8;
     if (out_cap < total_bytes) return 0;
 
@@ -335,13 +358,13 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
     // offset = 7 - (5 + 1) = 1
     words[5] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)user_len);
 
-    // Word 6: vendor Text Pointer -> points to Word 7 + user_words
+    // Word 6: userAgent Text Pointer -> points to Word 7 + user_words
     // offset = (7 + user_words) - (6 + 1) = user_words
-    words[6] = capnp_make_list_ptr((int32_t)user_words, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)vendor_len);
+    words[6] = capnp_make_list_ptr((int32_t)user_words, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)agent_len);
 
     // Word 7+: Copy string data
     memcpy(&words[7], user, strlen(user));
-    memcpy(&words[7 + user_words], vendor, strlen(vendor));
+    memcpy(&words[7 + user_words], agent, strlen(agent));
 
     // Word 0: Stream Header [0, seg0_words] (written last using actual word count)
     words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
