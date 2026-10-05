@@ -166,6 +166,7 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
     s_session_id = 0;
     s_assigned_share_diff = 0.0;
     s_last_job_time_us = 0;
+    SYSTEM_reset_pool_session(GLOBAL_STATE);
     stratum_timing_reset(&s_local_timing);
 }
 
