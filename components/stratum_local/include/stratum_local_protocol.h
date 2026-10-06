@@ -53,8 +53,8 @@ typedef enum {
 // Data structures
 typedef struct {
     const char *user_identity;
-    float nominal_hash_rate;
     const char *user_agent;
+    uint64_t nominal_hash_rate;                 // Declared physical device hashrate in H/s (0 for proxies)
 } stratum_local_register_req_t;
 
 typedef struct {
@@ -71,28 +71,28 @@ typedef struct {
 
 typedef struct {
     uint64_t job_id;
-    bool clean_jobs;
     uint32_t version_rolling_mask;
-    uint32_t version;
-    const uint8_t *prev_hash;                   // 32-byte consensus wire order (LE) view into payload
-    uint32_t nbits;
-    uint32_t min_ntime;
-    uint32_t height;
-    uint32_t tx_count;
-    uint64_t fees_sats;
-    uint64_t total_reward_sats;
-    uint64_t unallocated_reward_sats;
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
-    const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
-    size_t merkle_path_count;
-    // requiredOutputs: views of serialized TxOuts in payload
+    uint32_t coinbase_sequence;                 // consensus wire order (LE)
     struct {
         const uint8_t *data;
         size_t len;
     } required_outputs[STRATUM_LOCAL_MAX_OUTPUTS];
     size_t required_outputs_count;
     size_t required_outputs_total_len;
+    uint32_t coinbase_locktime;                 // consensus wire order (LE)
+    const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
+    size_t merkle_path_count;
+    uint32_t version;
+    const uint8_t *prev_hash;                   // 32-byte consensus wire order (LE) view into payload
+    uint32_t ntime;                             // consensus wire order (LE)
+    uint32_t nbits;
+    uint32_t height;
+    uint64_t total_reward_sats;
+    uint64_t fees_sats;
+    uint64_t unallocated_reward_sats;
+    uint32_t tx_count;
 } stratum_local_job_t;
 
 typedef struct {

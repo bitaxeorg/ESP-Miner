@@ -77,18 +77,18 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     // RegisterResponse data section:
     // Word 0:
     // bytes 0..1: status (UInt16 enum)
-    // byte 2: maxScriptSigLen (UInt8, default = 100 XOR-encoded per Cap'n Proto spec)
+    // byte 2: maxScriptSigLen (UInt8, verbatim, no schema default)
     // byte 3: padding (0)
-    // bytes 4..7: sessionId (UInt32)
+    // bytes 4..7: networkMagic (UInt32)
     // Word 1:
-    // bytes 8..11: networkMagic (UInt32)
+    // bytes 8..11: sessionId (UInt32)
+    // bytes 12..15: padding (0)
     const uint8_t *data = (const uint8_t *)&words[struct_idx];
     resp->status = (stratum_local_reg_status_t)capnp_read_u16_le(data);
-    uint8_t raw_mss = data[2];
-    uint8_t mss = raw_mss ^ 100;
+    uint8_t mss = data[2];
     resp->max_scriptsig_len = (mss > 0) ? mss : 100;
-    resp->session_id = capnp_read_u32_le(data + 4);
-    resp->network_magic = capnp_read_u32_le(data + 8);
+    resp->network_magic = capnp_read_u32_le(data + 4);
+    resp->session_id = capnp_read_u32_le(data + 8);
 
     // RegisterResponse pointer section (starts at struct_idx + data_words)
     size_t ptr_base = struct_idx + data_words;
@@ -97,7 +97,7 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     size_t ptr_len = 0;
 
     // ptr 0: serverAgent (Text)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
         if (ptr_data[ptr_len - 1] == '\0') {
             ptr_len--;
         }
@@ -106,18 +106,18 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
         resp->server_agent[cpy] = '\0';
     }
 
-    // ptr 1: scriptSigBody (Data)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
-        size_t cpy = (ptr_len < sizeof(resp->scriptsig_body)) ? ptr_len : sizeof(resp->scriptsig_body);
-        memcpy(resp->scriptsig_body, ptr_data, cpy);
-        resp->scriptsig_body_len = cpy;
-    }
-
-    // ptr 2: initialTarget (Data, 32 bytes)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
+    // ptr 1: initialTarget (Data, 32 bytes)
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len)) {
         if (ptr_len == 32 && ptr_data) {
             memcpy(resp->initial_target, ptr_data, 32);
         }
+    }
+
+    // ptr 2: scriptSigBody (Data)
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+        size_t cpy = (ptr_len < sizeof(resp->scriptsig_body)) ? ptr_len : sizeof(resp->scriptsig_body);
+        memcpy(resp->scriptsig_body, ptr_data, cpy);
+        resp->scriptsig_body_len = cpy;
     }
 
     // ptr 3: rejectReason (Text, optional)
@@ -161,18 +161,19 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // Data section
+    // Data section (8 words = 64 bytes)
     const uint8_t *d = (const uint8_t *)&words[struct_idx];
     job->job_id = capnp_read_u64_le(d);                         // Word 0 (bytes 0..7)
-    job->clean_jobs = (d[8] != 0);                              // Word 1 (byte 8)
-    job->version_rolling_mask = capnp_read_u32_le(d + 12);      // Word 1 (bytes 12..15)
-    job->version = capnp_read_u32_le(d + 16);                   // Word 2 (bytes 16..19)
-    job->nbits = capnp_read_u32_le(d + 20);                     // Word 2 (bytes 20..23)
-    job->min_ntime = capnp_read_u32_le(d + 24);                 // Word 3 (bytes 24..27)
-    job->height = capnp_read_u32_le(d + 28);                    // Word 3 (bytes 28..31)
-    job->tx_count = capnp_read_u32_le(d + 32);                  // Word 4 (bytes 32..35)
-    job->fees_sats = capnp_read_u64_le(d + 40);                 // Word 5 (bytes 40..47)
-    job->total_reward_sats = capnp_read_u64_le(d + 48);         // Word 6 (bytes 48..55)
+    job->version_rolling_mask = capnp_read_u32_le(d + 8);      // Word 1 (bytes 8..11)
+    job->coinbase_sequence = capnp_read_u32_le(d + 12);         // Word 1 (bytes 12..15)
+    job->coinbase_locktime = capnp_read_u32_le(d + 16);         // Word 2 (bytes 16..19)
+    job->version = capnp_read_u32_le(d + 20);                   // Word 2 (bytes 20..23)
+    job->ntime = capnp_read_u32_le(d + 24);                     // Word 3 (bytes 24..27)
+    job->nbits = capnp_read_u32_le(d + 28);                     // Word 3 (bytes 28..31)
+    job->height = capnp_read_u32_le(d + 32);                    // Word 4 (bytes 32..35)
+    job->tx_count = capnp_read_u32_le(d + 36);                  // Word 4 (bytes 36..39)
+    job->total_reward_sats = capnp_read_u64_le(d + 40);         // Word 5 (bytes 40..47)
+    job->fees_sats = capnp_read_u64_le(d + 48);                 // Word 6 (bytes 48..55)
     job->unallocated_reward_sats = capnp_read_u64_le(d + 56);   // Word 7 (bytes 56..63)
 
     // Pointer section (4 pointers at struct_idx + data_words .. struct_idx + data_words + 3)
@@ -180,46 +181,16 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
 
-    // ptr 0: prevHash (Data, MUST be exactly 32 bytes)
-    if (!capnp_resolve_data_ptr(words, total_words, ptr_base, &ptr_data, &ptr_len) || ptr_len != 32 || !ptr_data) {
-        log_decode_failure("MiningJob (prevHash != 32)", payload, payload_len);
-        return ESP_ERR_INVALID_SIZE;
-    }
-    job->prev_hash = ptr_data;
-
-    // ptr 1: merklePath (List of Data)
-    size_t mp_first_ptr = 0;
-    uint32_t branch_count = 0;
-    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 1, &mp_first_ptr, &branch_count)) {
-        if (branch_count > STRATUM_LOCAL_MAX_MERKLE_PATH) {
-            log_decode_failure("MiningJob (merklePath count exceeded)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
-
-        for (uint32_t i = 0; i < branch_count; ++i) {
-            size_t branch_ptr_idx = mp_first_ptr + i;
-            const uint8_t *b_data = NULL;
-            size_t b_len = 0;
-            // BIP requirement: every intermediate branch hash MUST be exactly 32 bytes!
-            if (!capnp_resolve_data_ptr(words, total_words, branch_ptr_idx, &b_data, &b_len) || b_len != 32 || !b_data) {
-                log_decode_failure("MiningJob (merkle branch != 32)", payload, payload_len);
-                return ESP_ERR_INVALID_SIZE;
-            }
-            job->merkle_path[i] = b_data;
-        }
-        job->merkle_path_count = branch_count;
-    }
-
-    // ptr 2: scriptSigHead (Data)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
+    // ptr 0: scriptSigHead (Data)
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &ptr_data, &ptr_len)) {
         job->scriptsig_head = ptr_data;
         job->scriptsig_head_len = ptr_len;
     }
 
-    // ptr 3: requiredOutputs (List of Data)
+    // ptr 1: requiredOutputs (List of Data)
     size_t req_first_ptr = 0;
     uint32_t out_count = 0;
-    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 3, &req_first_ptr, &out_count)) {
+    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 1, &req_first_ptr, &out_count)) {
         if (out_count > STRATUM_LOCAL_MAX_OUTPUTS) {
             log_decode_failure("MiningJob (requiredOutputs count exceeded)", payload, payload_len);
             return ESP_ERR_INVALID_SIZE;
@@ -241,6 +212,36 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         job->required_outputs_count = out_count;
         job->required_outputs_total_len = total_out_len;
     }
+
+    // ptr 2: merklePath (List of Data)
+    size_t mp_first_ptr = 0;
+    uint32_t branch_count = 0;
+    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 2, &mp_first_ptr, &branch_count)) {
+        if (branch_count > STRATUM_LOCAL_MAX_MERKLE_PATH) {
+            log_decode_failure("MiningJob (merklePath count exceeded)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
+
+        for (uint32_t i = 0; i < branch_count; ++i) {
+            size_t branch_ptr_idx = mp_first_ptr + i;
+            const uint8_t *b_data = NULL;
+            size_t b_len = 0;
+            // BIP requirement: every intermediate branch hash MUST be exactly 32 bytes!
+            if (!capnp_resolve_data_ptr(words, total_words, branch_ptr_idx, &b_data, &b_len) || b_len != 32 || !b_data) {
+                log_decode_failure("MiningJob (merkle branch != 32)", payload, payload_len);
+                return ESP_ERR_INVALID_SIZE;
+            }
+            job->merkle_path[i] = b_data;
+        }
+        job->merkle_path_count = branch_count;
+    }
+
+    // ptr 3: prevHash (Data, MUST be exactly 32 bytes)
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &ptr_data, &ptr_len) || ptr_len != 32 || !ptr_data) {
+        log_decode_failure("MiningJob (prevHash != 32)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    job->prev_hash = ptr_data;
 
     return ESP_OK;
 }
@@ -349,10 +350,8 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
     // Word 3: StratumMessage Pointer Section: points to RegisterRequest (data=1, ptr=2, offset=0)
     words[3] = capnp_make_struct_ptr(0, 1, 2);
 
-    // Word 4: RegisterRequest Data Section: nominalHashRate (float32 at bytes 0..3)
-    uint32_t hr_bits;
-    memcpy(&hr_bits, &req->nominal_hash_rate, 4);
-    words[4] = hr_bits;
+    // Word 4: RegisterRequest Data Section: nominalHashRate (UInt64, 8 bytes)
+    words[4] = req->nominal_hash_rate;
 
     // Word 5: userIdentity Text Pointer -> points to Word 7
     // offset = 7 - (5 + 1) = 1

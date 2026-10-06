@@ -49,6 +49,7 @@ static size_t s_job_slot_idx = 0;
 static int64_t s_last_job_time_us = 0;
 static bool s_registered = false;
 static local_job_payout_t s_job_payouts[MINER_JOB_POOL_SIZE];
+static uint8_t s_last_prev_hash[32] = {0};
 
 static size_t write_compact_size(uint8_t *dest, uint64_t val)
 {
@@ -166,6 +167,7 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
     s_session_id = 0;
     s_assigned_share_diff = 0.0;
     s_last_job_time_us = 0;
+    memset(s_last_prev_hash, 0, sizeof(s_last_prev_hash));
     SYSTEM_reset_pool_session(GLOBAL_STATE);
     stratum_timing_reset(&s_local_timing);
 }
@@ -182,7 +184,7 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
     }
 
     float expected_gh = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate;
-    float hashrate = (expected_gh > 0.0f) ? (expected_gh * 1e9f) : 500e9f;
+    uint64_t hashrate = (expected_gh > 0.0f) ? (uint64_t)(expected_gh * 1e9f) : 500000000000ULL;
 
     char user_agent[96];
     snprintf(user_agent, sizeof(user_agent), "ESP-Miner/%s (Bitaxe %s %s; %s)",
@@ -193,8 +195,8 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
 
     stratum_local_register_req_t req = {
         .user_identity = ident,
-        .nominal_hash_rate = hashrate,
-        .user_agent = user_agent
+        .user_agent = user_agent,
+        .nominal_hash_rate = hashrate
     };
 
     uint8_t tx_buf[256] __attribute__((aligned(8)));
@@ -210,7 +212,7 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         return err;
     }
 
-    ESP_LOGI(TAG, "Sent Stratum Local Registration (identity: %s, hashrate: %.0f H/s, userAgent: %s)",
+    ESP_LOGI(TAG, "Sent Stratum Local Registration (identity: %s, hashrate: %" PRIu64 " H/s, userAgent: %s)",
              ident, hashrate, user_agent);
     return ESP_OK;
 }
@@ -287,14 +289,17 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     }
     size_t total_ss_len = head_len + body_len + graffiti_len + 4;
 
+    bool is_clean = (memcmp(s_last_prev_hash, job.prev_hash, 32) != 0);
+    memcpy(s_last_prev_hash, job.prev_hash, 32);
+
     miner_job_t *mjob = miner_job_get_slot(s_job_slot_idx);
     mjob->type = JOB_TYPE_LOCAL;
     mjob->pool_id = (uint8_t)pool_idx;
     snprintf(mjob->job_id, sizeof(mjob->job_id), "%" PRIu64, job.job_id);
-    mjob->clean_jobs = job.clean_jobs;
+    mjob->clean_jobs = is_clean;
     mjob->version = job.version;
     mjob->version_mask = job.version_rolling_mask;
-    mjob->ntime = job.min_ntime;
+    mjob->ntime = job.ntime;
     mjob->nbits = job.nbits;
     mjob->pool_diff = (s_assigned_share_diff > 0.0) ? s_assigned_share_diff :
                       (GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty > 0.0) ? GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty :
@@ -347,11 +352,11 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     }
 
     // Build coinbase_suffix:
-    // [4B nSequence=0xFFFFFFFF] || [CompactSize voutCount] || [payout_outputs] || [required_outputs] || [4B nLockTime=0]
+    // [4B coinbaseSequence] || [CompactSize voutCount] || [payout_outputs] || [required_outputs] || [4B coinbaseLockTime]
     if (mjob->coinbase_suffix) {
         uint8_t *sfx = mjob->coinbase_suffix;
         size_t sfx_off = 0;
-        uint32_t nSeq = 0xFFFFFFFF;
+        uint32_t nSeq = job.coinbase_sequence;
         memcpy(sfx + sfx_off, &nSeq, 4);
         sfx_off += 4;
 
@@ -367,7 +372,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
             sfx_off += job.required_outputs[i].len;
         }
 
-        uint32_t nLock = 0;
+        uint32_t nLock = job.coinbase_locktime;
         memcpy(sfx + sfx_off, &nLock, 4);
         sfx_off += 4;
 
@@ -380,7 +385,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     if (job.height > 0) {
         GLOBAL_STATE->block_height = (int)job.height;
     }
-    SYSTEM_notify_new_ntime(GLOBAL_STATE, job.min_ntime);
+    SYSTEM_notify_new_ntime(GLOBAL_STATE, job.ntime);
     xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, s_job_slot_idx, eSetValueWithOverwrite);
 
     ESP_LOGI(TAG, "Activated Local Job %s (diff: %.2f, clean: %d, height: %" PRIu32 ", outs: %zu)",
