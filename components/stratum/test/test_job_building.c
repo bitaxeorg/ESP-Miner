@@ -69,6 +69,7 @@ TEST_CASE("Bitmain job defaults and explicit values preserve metadata precedence
         .ntime = 0x64658bd8,
         .pool_id = 3,
         .type = JOB_TYPE_SV2_STANDARD,
+        .unallocated_reward_sats = 313071759ULL,
     };
     uint8_t merkle[32] = {0};
     bm_job result = {0};
@@ -82,6 +83,7 @@ TEST_CASE("Bitmain job defaults and explicit values preserve metadata precedence
     TEST_ASSERT_EQUAL_UINT8(source.pool_id, result.pool_id);
     TEST_ASSERT_EQUAL_INT(source.type, result.job_type);
     TEST_ASSERT_EQUAL_UINT32(0, result.starting_nonce);
+    TEST_ASSERT_TRUE(result.unallocated_reward_sats == 313071759ULL);
 
     source.version_mask = 0x1fffe000;
     source.pool_diff = 512.0;

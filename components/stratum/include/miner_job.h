@@ -50,6 +50,9 @@ typedef struct {
 
     // Pre-computed Merkle root (for SV2 Standard)
     uint8_t          merkle_root[32];
+
+    // Stratum Local unallocated block reward in satoshis
+    uint64_t         unallocated_reward_sats;
 } miner_job_t;
 
 // Pre-allocated ring buffer pool helpers

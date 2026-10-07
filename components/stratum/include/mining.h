@@ -24,6 +24,7 @@ typedef struct bm_job
     miner_job_type_t job_type;
     char *jobid;
     char *extranonce2;
+    uint64_t unallocated_reward_sats;
 } bm_job;
 
 void free_bm_job(bm_job *job);

@@ -64,6 +64,7 @@ void construct_bm_job_from_miner_job(const miner_job_t *job, const uint32_t vers
     new_job->pool_diff = (job->pool_diff > 0) ? job->pool_diff : difficulty;
     new_job->pool_id = job->pool_id;
     new_job->job_type = job->type;
+    new_job->unallocated_reward_sats = job->unallocated_reward_sats;
     uint32_t effective_mask = (job->version_mask != 0) ? job->version_mask : version_mask;
     new_job->version_mask = effective_mask;
     new_job->num_midstates = 0;
