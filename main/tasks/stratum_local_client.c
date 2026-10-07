@@ -432,10 +432,10 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, const uint8_t *rx_
     return ESP_OK;
 }
 
-int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const bm_job *active_job,
+int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job,
                                uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us)
 {
-    if (!GLOBAL_STATE || !active_job || !active_job->jobid || !active_job->extranonce2) {
+    if (!GLOBAL_STATE || !active_job || !active_job->job_id[0] || !active_job->extranonce2[0]) {
         return -1;
     }
 
@@ -446,7 +446,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const bm_job *active_j
         return -1;
     }
 
-    uint64_t job_id = strtoull(active_job->jobid, NULL, 10);
+    uint64_t job_id = strtoull(active_job->job_id, NULL, 10);
     uint8_t rolled_counter_bin[32] = {0};
     size_t rolled_counter_hex_len = strlen(active_job->extranonce2);
     size_t rolled_counter_bin_len = rolled_counter_hex_len / 2;

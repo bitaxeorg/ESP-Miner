@@ -14,7 +14,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
 void stratum_local_close_connection(GlobalState *GLOBAL_STATE);
 
 // Submit a solved ASIC share to the active Stratum Local pool connection
-int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const bm_job *active_job, uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us);
+int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job, uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us);
 
 // Probe a Stratum Local pool to check reachability and registration handshake
 bool stratum_local_probe_pool(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
