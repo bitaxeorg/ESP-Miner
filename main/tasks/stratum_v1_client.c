@@ -172,7 +172,9 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     }
     s_v1_conn->send_uid = 1;
     strlcpy(s_v1_conn->user, username, sizeof(s_v1_conn->user));
-    s_v1_conn->pool_difficulty = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+    double initial_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+    diff_to_target(initial_diff, s_v1_conn->pool_target);
+    GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = initial_diff;
     s_v1_conn->version_mask = 0;
 
     stratum_connection_info_t conn_info;
@@ -307,9 +309,9 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                     SYSTEM_notify_new_ntime(GLOBAL_STATE, target_job->ntime);
                     
                     target_job->pool_id = (uint8_t)pool_idx;
-                    target_job->pool_diff = s_v1_conn->pool_difficulty;
+                    memcpy(target_job->pool_target, s_v1_conn->pool_target, 32);
                     if (GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty == 0.0) {
-                        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = s_v1_conn->pool_difficulty;
+                        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = target_to_diff(s_v1_conn->pool_target);
                     }
                     target_job->version_mask = s_v1_conn->version_mask;
                     target_job->extranonce1_len = s_v1_conn->extranonce1_len;
@@ -327,11 +329,12 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
             case MINING_SET_DIFFICULTY: {
                 double requested_diff = s_v1_msg->new_difficulty;
-                double asic_diff = GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
-                s_v1_conn->pool_difficulty = (requested_diff < asic_diff) ? asic_diff : requested_diff;
+                double asic_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+                double effective_diff = (requested_diff < asic_diff) ? asic_diff : requested_diff;
+                diff_to_target(effective_diff, s_v1_conn->pool_target);
                 ESP_LOGI(TAG, "Set effective pool difficulty: %.2f (requested: %.2f)",
-                         s_v1_conn->pool_difficulty, requested_diff);
-                GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = s_v1_conn->pool_difficulty;
+                         effective_diff, requested_diff);
+                GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = effective_diff;
                 break;
             }
 

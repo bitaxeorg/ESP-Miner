@@ -34,6 +34,7 @@ static uint8_t s_max_scriptsig_len = 100;
 static size_t s_scriptsig_head_len = 4;
 static uint32_t s_session_id = 0;
 static double s_assigned_share_diff = 0.0;
+static uint8_t s_assigned_target[32] = {0};
 static uint32_t s_share_id = 0;
 static stratum_timing_tracker_t s_local_timing = {0};
 static size_t s_job_slot_idx = 0;
@@ -146,6 +147,7 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
     s_assigned_body_len = 0;
     s_session_id = 0;
     s_assigned_share_diff = 0.0;
+    memset(s_assigned_target, 0, sizeof(s_assigned_target));
     s_last_job_time_us = 0;
     s_scriptsig_head_len = 4;
     memset(s_last_prev_hash, 0, sizeof(s_last_prev_hash));
@@ -267,11 +269,16 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     mjob->version_mask = job.version_rolling_mask;
     mjob->ntime = job.ntime;
     mjob->nbits = job.nbits;
-    mjob->pool_diff = (s_assigned_share_diff > 0.0) ? s_assigned_share_diff :
-                      (GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty > 0.0) ? GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty :
-                      (GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty > 0) ? (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty :
-                      256.0;
-    GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = mjob->pool_diff;
+    if (s_assigned_share_diff > 0.0) {
+        memcpy(mjob->pool_target, s_assigned_target, 32);
+        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = s_assigned_share_diff;
+    } else {
+        double d = (GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty > 0.0) ? GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty :
+                   (GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty > 0) ? (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty :
+                   256.0;
+        diff_to_target(d, mjob->pool_target);
+        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = d;
+    }
     mjob->unallocated_reward_sats = job.unallocated_reward_sats;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
@@ -356,7 +363,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, s_job_slot_idx, eSetValueWithOverwrite);
 
     ESP_LOGI(TAG, "Activated Local Job %s (diff: %.2f, clean: %d, height: %" PRIu32 ", outs: %zu)",
-             mjob->job_id, mjob->pool_diff, mjob->clean_jobs, job.height,
+             mjob->job_id, target_to_diff(mjob->pool_target), mjob->clean_jobs, job.height,
              payout_count + job.required_outputs_count);
 
     s_job_slot_idx = (s_job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
@@ -423,9 +430,10 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, const uint8_t *rx_
         return ESP_FAIL;
     }
 
-    double diff = hash_to_pdiff(target_msg.target);
+    double diff = target_to_diff(target_msg.target);
     if (diff > 0.0 && diff != (double)UINT32_MAX) {
         s_assigned_share_diff = diff;
+        memcpy(s_assigned_target, target_msg.target, 32);
         GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = diff;
         ESP_LOGI(TAG, "Updated share target difficulty to %.4f", diff);
     }
@@ -705,9 +713,10 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (s_assigned_body_len > 0) {
         memcpy(s_assigned_body, reg_resp.scriptsig_body, s_assigned_body_len);
     }
-    double initial_diff = hash_to_pdiff(reg_resp.initial_target);
+    double initial_diff = target_to_diff(reg_resp.initial_target);
     if (initial_diff > 0.0 && initial_diff != (double)UINT32_MAX) {
         s_assigned_share_diff = initial_diff;
+        memcpy(s_assigned_target, reg_resp.initial_target, 32);
         GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = initial_diff;
     }
 
