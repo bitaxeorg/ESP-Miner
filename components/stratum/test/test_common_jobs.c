@@ -1,6 +1,7 @@
 #include "unity.h"
 #include "mining_test_bindings.h"
 #include "mining.h"
+#include "utils.h"
 #include <string.h>
 
 TEST_CASE("job rolling requires a job extranonce and coinbase prefix together",
@@ -108,3 +109,37 @@ TEST_CASE("coinbase allocation failure produces a zero merkle root",
     TEST_ASSERT_EQUAL_MEMORY(zero, job.merkle_root, 32);
     mining_allocator_fault_injector_reset(0);
 }
+
+TEST_CASE("stratum local jobs preserve unallocated reward and source type",
+          "[mining][asic-job]")
+{
+    miner_job_t source = {
+        .type = JOB_TYPE_LOCAL, .job_id = "12345",
+        .version = 0x20000004, .version_mask = 0x1fffe000,
+        .ntime = 0x64658bd8, .nbits = 0x1705dd01,
+        .pool_diff = 16384.0, .pool_id = 1, .extranonce2_len = 4,
+        .unallocated_reward_sats = 313071759ULL,
+    };
+    memset(source.prev_hash, 0x42, sizeof(source.prev_hash));
+    memset(source.merkle_root, 0x99, sizeof(source.merkle_root));
+
+    uint8_t expected_coinbase[4] = {0x04, 0x03, 0x02, 0x01};
+    uint8_t expected_merkle[32];
+    double_sha256_bin(expected_coinbase, sizeof(expected_coinbase), expected_merkle);
+
+    asic_job_t job;
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x01020304ULL, 0, &job));
+    TEST_ASSERT_EQUAL(JOB_TYPE_LOCAL, job.source_type);
+    TEST_ASSERT_EQUAL_STRING("12345", job.job_id);
+    TEST_ASSERT_EQUAL_STRING("04030201", job.extranonce2);
+    TEST_ASSERT_TRUE(job.unallocated_reward_sats == 313071759ULL);
+    TEST_ASSERT_EQUAL_DOUBLE(16384.0, job.pool_diff);
+    TEST_ASSERT_EQUAL_UINT8(1, job.pool_id);
+    TEST_ASSERT_EQUAL_HEX32(source.version, job.version);
+    TEST_ASSERT_EQUAL_HEX32(source.version_mask, job.version_mask);
+    TEST_ASSERT_EQUAL_HEX32(source.ntime, job.ntime);
+    TEST_ASSERT_EQUAL_HEX32(source.nbits, job.nbits);
+    TEST_ASSERT_EQUAL_MEMORY(source.prev_hash, job.prev_hash, 32);
+    TEST_ASSERT_EQUAL_MEMORY(expected_merkle, job.merkle_root, 32);
+}
+

@@ -87,7 +87,7 @@ TEST_CASE("ASIC results preserve complete matched jobs across slot reuse for eve
         uint8_t wire_job_id = bm1397 ? 0x13 : bm13xx_harness_drivers[d].response_job_id;
         TEST_ASSERT_EQUAL_UINT8(2, init(state));
 
-        for (int type = JOB_TYPE_V1; type <= JOB_TYPE_SV2_EXTENDED; ++type) {
+        for (int type = JOB_TYPE_V1; type <= JOB_TYPE_LOCAL; ++type) {
             asic_job_t *job = make_job((mining_job_source_t)type);
             asic_job_t original = *job;
             if (bm1397) {
