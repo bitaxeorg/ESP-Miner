@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "miner_job.h"
 
-#define STRATUM_LOCAL_MAX_MERKLE_PATH  16
 #define STRATUM_LOCAL_MAX_BODY_LEN     100
 #define STRATUM_LOCAL_EXTRANONCE2_LEN  sizeof(uint32_t) // Miner's 32-bit rolled counter in scriptSigTail
 #define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte

@@ -228,6 +228,23 @@ TEST_CASE("stratum_local decode mining job rejects non-multiple-of-32 merklePath
     TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
 }
 
+TEST_CASE("stratum_local decode mining job rejects merklePath exceeding max branches", "[stratum_local]")
+{
+    uint8_t f[288] __attribute__((aligned(8))) = {0};
+    f[4] = 0x23;
+    f[12] = 0x01; f[14] = 0x01;
+    f[16] = 0x02;
+    f[28] = 0x09; f[30] = 0x04;
+    // Word 15 (offset 120): merklePath ptr with len = 33 * 32 = 1056 bytes (> 32 branches)
+    // 1056 = 0x0420 -> encoded as length in Cap'n Proto 1-byte elements: 1056 << 3 = 8448 = 0x2100
+    // so byte 124 = 0x00, byte 125 = 0x21
+    f[120] = 0x21; f[124] = 0x00; f[125] = 0x21;
+
+    stratum_local_job_t job;
+    esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
+}
+
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")
 {
     // Minimal delegated submit: empty scriptSigTail and empty payouts

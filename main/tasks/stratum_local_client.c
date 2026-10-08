@@ -292,10 +292,14 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     memset(mjob->extranonce1, 0, sizeof(mjob->extranonce1));
     mjob->extranonce2_len = (uint8_t)STRATUM_LOCAL_EXTRANONCE2_LEN; // rolled extranonce2
 
-    size_t bc = (job.merkle_path_count > MAX_MERKLE_BRANCHES) ? MAX_MERKLE_BRANCHES : job.merkle_path_count;
-    mjob->merkle_path_count = (uint8_t)bc;
-    if (job.merkle_path && bc > 0) {
-        memcpy(mjob->merkle_path, job.merkle_path, bc * 32);
+    if (job.merkle_path_count > MAX_MERKLE_BRANCHES) {
+        ESP_LOGE(TAG, "Merkle path count %zu exceeds MAX_MERKLE_BRANCHES (%d); rejecting job",
+                 job.merkle_path_count, MAX_MERKLE_BRANCHES);
+        return ESP_OK;
+    }
+    mjob->merkle_path_count = (uint8_t)job.merkle_path_count;
+    if (job.merkle_path && job.merkle_path_count > 0) {
+        memcpy(mjob->merkle_path, job.merkle_path, job.merkle_path_count * 32);
     }
 
     // Build coinbase_prefix:

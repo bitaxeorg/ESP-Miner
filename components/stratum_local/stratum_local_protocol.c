@@ -194,7 +194,7 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
 
     // ptr 2: merklePath (Data, concatenated 32-byte hashes)
     if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
-        if ((ptr_len % 32) != 0 || (ptr_len / 32) > STRATUM_LOCAL_MAX_MERKLE_PATH) {
+        if ((ptr_len % 32) != 0 || (ptr_len / 32) > MAX_MERKLE_BRANCHES) {
             log_decode_failure("MiningJob (merklePath invalid len)", payload, payload_len);
             return ESP_ERR_INVALID_SIZE;
         }
