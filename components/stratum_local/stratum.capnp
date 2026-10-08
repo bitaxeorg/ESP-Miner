@@ -86,6 +86,7 @@ struct MiningJob {
                                            # If 0: server manages payouts; miner submits empty payoutOutputs
                                            # If > 0: miner specifies payoutOutputs up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
+    coinbaseWeightBudget  @16 :UInt32;     # BIP 141 Weight Units remaining budget for miner's additions (scriptSigTail + payoutOutputs)
 }
 
 # ==============================================================================

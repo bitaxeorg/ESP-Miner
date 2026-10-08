@@ -1,4 +1,5 @@
 #include "stratum_local_protocol.h"
+#include "capnp_wire.h"
 #include "esp_log.h"
 #include <string.h>
 #include <stdio.h>
@@ -175,8 +176,7 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     job->total_reward_sats = capnp_read_u64_le(d + 40);         // Word 5 (bytes 40..47)
     job->fees_sats = capnp_read_u64_le(d + 48);                 // Word 6 (bytes 48..55)
     job->unallocated_reward_sats = capnp_read_u64_le(d + 56);   // Word 7 (bytes 56..63)
-    uint32_t cwb = capnp_read_u32_le(d + 64);                   // Word 8 (bytes 64..67)
-    job->coinbase_weight_budget = (cwb > 0) ? cwb : STRATUM_LOCAL_DEFAULT_COINBASE_WEIGHT_BUDGET;
+    job->coinbase_weight_budget = capnp_read_u32_le(d + 64);    // Word 8 (bytes 64..67)
 
     // Pointer section (4 pointers at struct_idx + data_words .. struct_idx + data_words + 3)
     size_t ptr_base = struct_idx + data_words;

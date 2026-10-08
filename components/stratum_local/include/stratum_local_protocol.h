@@ -5,22 +5,12 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "esp_err.h"
-#include "esp_transport.h"
-#include "capnp_wire.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#define STRATUM_LOCAL_DEFAULT_PORT     8336
-#define STRATUM_LOCAL_DEFAULT_TLS_PORT 8337
-#define STRATUM_LOCAL_MAX_FRAME_SIZE   CAPNP_MAX_FRAME_SIZE
 #define STRATUM_LOCAL_MAX_MERKLE_PATH  16
 #define STRATUM_LOCAL_MAX_OUTPUTS      16
 #define STRATUM_LOCAL_MAX_BODY_LEN     100
-#define STRATUM_LOCAL_DEFAULT_COINBASE_WEIGHT_BUDGET 4000
-#define STRATUM_LOCAL_COINBASE_WITNESS_LEN 36 // BIP 141 SegWit witness overhead: marker(1) + flag(1) + stackCount(1) + compactSize(1) + witnessReserved(32)
 #define STRATUM_LOCAL_EXTRANONCE2_LEN  sizeof(uint32_t) // Miner's 32-bit rolled counter in scriptSigTail
+#define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte
 
 // Top-Level Discriminants (stratum.capnp union)
 typedef enum {
@@ -96,26 +86,8 @@ typedef struct {
     uint64_t fees_sats;
     uint64_t unallocated_reward_sats;
     uint32_t tx_count;
-    uint32_t coinbase_weight_budget;            // @16 :UInt32 (BIP 141 Weight Units remaining budget; default 4000 WU)
+    uint32_t coinbase_weight_budget;            // @16 :UInt32 (BIP 141 Weight Units remaining budget)
 } stratum_local_job_t;
-
-/**
- * @brief Calculate BIP 141 weight units added by miner additions (scriptSigTail + payoutOutputs).
- * AddedWeight(WU) = (len(scriptSigTail) + len(payoutOutputs)) * 4
- */
-static inline size_t stratum_local_miner_added_weight(size_t scriptsig_tail_len, size_t payout_outputs_len)
-{
-    return (scriptsig_tail_len + payout_outputs_len) * 4;
-}
-
-/**
- * @brief Calculate BIP 141 weight units for a candidate coinbase transaction.
- * Weight(CoinbaseTx) = len(LegacyCoinbase) * 4 + 36 (SegWit witness overhead)
- */
-static inline size_t stratum_local_coinbase_weight(size_t legacy_coinbase_len)
-{
-    return (legacy_coinbase_len * 4) + STRATUM_LOCAL_COINBASE_WITNESS_LEN;
-}
 
 typedef struct {
     uint32_t share_id;
@@ -184,9 +156,5 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
  */
 size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *share,
                                          uint8_t *out_buf, size_t out_cap);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* STRATUM_LOCAL_PROTOCOL_H */

@@ -124,7 +124,7 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
         0xa0, 0x4f, 0x9b, 0x15, 0x00, 0x00, 0x00, 0x00, // Word 9: totalRewardSats = 362500000 sats
         0x80, 0xf0, 0xfa, 0x02, 0x00, 0x00, 0x00, 0x00, // Word 10: feesSats = 50000000 sats
         0xa0, 0x4f, 0x9b, 0x15, 0x00, 0x00, 0x00, 0x00, // Word 11: unallocatedRewardSats = 362500000 sats
-        0x40, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12: maxCoinbaseWeight = 8000 WU
+        0x40, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12: coinbaseWeightBudget = 8000 WU
         0x0d, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 13: scriptSigHead ptr -> Word 17 (len=4)
         0x0d, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, // Word 14: requiredOutputs ptr -> Word 18 (count=1)
         0x25, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00, // Word 15: merklePath ptr -> Word 25 (count=2)
@@ -217,12 +217,6 @@ TEST_CASE("stratum_local decode mining job rejects insufficient data words", "[s
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
     TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
-}
-
-TEST_CASE("stratum_local coinbase weight calculation", "[stratum_local]")
-{
-    TEST_ASSERT_EQUAL(436, stratum_local_coinbase_weight(100)); // 100 * 4 + 36 = 436
-    TEST_ASSERT_EQUAL(200, stratum_local_miner_added_weight(16, 34)); // (16 + 34) * 4 = 200 WU
 }
 
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")

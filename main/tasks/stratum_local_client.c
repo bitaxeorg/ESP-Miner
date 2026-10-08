@@ -43,7 +43,6 @@ typedef struct stratum_local_conn {
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
-    uint32_t coinbase_weight_budget;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
@@ -241,7 +240,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     // Headroom and scriptSig calculation
-    size_t max_ss = (conn->max_scriptsig_len > 0) ? conn->max_scriptsig_len : 100;
+    size_t max_ss = conn->max_scriptsig_len;
     size_t head_len = job.scriptsig_head_len;
     size_t body_len = conn->assigned_body_len;
     if (head_len + body_len + STRATUM_LOCAL_EXTRANONCE2_LEN > max_ss) {
@@ -261,14 +260,12 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     size_t total_ss_len = head_len + body_len + graffiti_len + STRATUM_LOCAL_EXTRANONCE2_LEN;
 
-    conn->coinbase_weight_budget = job.coinbase_weight_budget;
-
     // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 1.2):
-    // Invariant: added_weight = (len(scriptSigTail) + len(payoutOutputs)) * 4 <= coinbaseWeightBudget
+    // Invariant: added_weight = (len(scriptSigTail) + len(payoutOutputs)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
     // Minimal extranonce2: STRATUM_LOCAL_EXTRANONCE2_LEN bytes. Local graffiti: graffiti_len bytes.
     size_t added_tail_len = STRATUM_LOCAL_EXTRANONCE2_LEN + graffiti_len;
     size_t added_payout_len = payout_count ? payout_len : 0;
-    size_t added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
+    size_t added_wu = (added_tail_len + added_payout_len) * BIP141_WITNESS_SCALE_FACTOR;
 
     if (added_wu > job.coinbase_weight_budget) {
         ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
@@ -363,14 +360,6 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         mjob->coinbase_suffix_len = (uint16_t)sfx_off;
     } else {
         mjob->coinbase_suffix_len = 0;
-    }
-
-    size_t actual_additions_bytes = 4 + graffiti_len + payout_len;
-    size_t actual_additions_weight = stratum_local_miner_added_weight(actual_additions_bytes, 0);
-    if (actual_additions_weight > job.coinbase_weight_budget) {
-        ESP_LOGE(TAG, "Assembled coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
-                 actual_additions_weight, job.coinbase_weight_budget);
-        return ESP_OK;
     }
 
     GLOBAL_STATE->SYSTEM_MODULE.work_received++;
@@ -523,8 +512,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
-    size_t max_ss = (conn->max_scriptsig_len > 0) ? conn->max_scriptsig_len : 100;
-    size_t head_len = (conn->scriptsig_head_len > 0) ? conn->scriptsig_head_len : 4;
+    size_t max_ss = conn->max_scriptsig_len;
+    size_t head_len = conn->scriptsig_head_len;
     size_t body_len = conn->assigned_body_len;
     size_t headroom = (max_ss > head_len + body_len + STRATUM_LOCAL_EXTRANONCE2_LEN)
         ? (max_ss - head_len - body_len - STRATUM_LOCAL_EXTRANONCE2_LEN)
@@ -550,18 +539,10 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .version = rolled_version,
         .scriptsig_tail = scriptsig_tail,
         .scriptsig_tail_len = scriptsig_tail_len,
-        .payout_outputs = (payout_count > 0 && payout_len > 0) ? payout_buf : NULL,
+        .payout_outputs = (payout_count > 0) ? payout_buf : NULL,
         .payout_outputs_len = payout_len,
         .payout_outputs_count = payout_count
     };
-
-    size_t share_added_weight = stratum_local_miner_added_weight(share.scriptsig_tail_len, share.payout_outputs_len);
-    if (conn && conn->coinbase_weight_budget > 0 && share_added_weight > conn->coinbase_weight_budget) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
-        ESP_LOGE(TAG, "SubmitShare additions weight %zu exceeds budget %" PRIu32 "; aborting submit",
-                 share_added_weight, conn->coinbase_weight_budget);
-        return -1;
-    }
 
     uint8_t tx_buf[512] __attribute__((aligned(8)));
     size_t enc_len = stratum_local_encode_submit_share(&share, tx_buf, sizeof(tx_buf));
@@ -704,7 +685,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     s_local_conn = conn;
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
 
-    size_t rx_buf_size = STRATUM_LOCAL_MAX_FRAME_SIZE;
+    size_t rx_buf_size = CAPNP_MAX_FRAME_SIZE;
     uint8_t *rx_buf = NULL;
     if (esp_psram_is_initialized()) {
         rx_buf = heap_caps_aligned_alloc(8, rx_buf_size, MALLOC_CAP_SPIRAM);
