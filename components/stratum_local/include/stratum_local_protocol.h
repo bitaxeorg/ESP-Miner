@@ -18,7 +18,7 @@ extern "C" {
 #define STRATUM_LOCAL_MAX_MERKLE_PATH  16
 #define STRATUM_LOCAL_MAX_OUTPUTS      16
 #define STRATUM_LOCAL_MAX_BODY_LEN     100
-#define STRATUM_LOCAL_DEFAULT_MAX_COINBASE_WEIGHT 8000
+#define STRATUM_LOCAL_DEFAULT_COINBASE_WEIGHT_BUDGET 4000
 #define STRATUM_LOCAL_COINBASE_WITNESS_LEN 36 // BIP 141 SegWit witness overhead: marker(1) + flag(1) + stackCount(1) + compactSize(1) + witnessReserved(32)
 
 // Top-Level Discriminants (stratum.capnp union)
@@ -95,8 +95,17 @@ typedef struct {
     uint64_t fees_sats;
     uint64_t unallocated_reward_sats;
     uint32_t tx_count;
-    uint32_t max_coinbase_weight;               // @16 :UInt32 (BIP 141 Weight Units; default 8000 WU)
+    uint32_t coinbase_weight_budget;            // @16 :UInt32 (BIP 141 Weight Units remaining budget; default 4000 WU)
 } stratum_local_job_t;
+
+/**
+ * @brief Calculate BIP 141 weight units added by miner additions (scriptSigTail + payoutOutputs).
+ * AddedWeight(WU) = (len(scriptSigTail) + len(payoutOutputs)) * 4
+ */
+static inline size_t stratum_local_miner_added_weight(size_t scriptsig_tail_len, size_t payout_outputs_len)
+{
+    return (scriptsig_tail_len + payout_outputs_len) * 4;
+}
 
 /**
  * @brief Calculate BIP 141 weight units for a candidate coinbase transaction.

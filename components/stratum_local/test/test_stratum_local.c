@@ -171,7 +171,7 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
     TEST_ASSERT_TRUE(job.total_reward_sats == 362500000ULL);
     TEST_ASSERT_TRUE(job.fees_sats == 50000000ULL);
     TEST_ASSERT_TRUE(job.unallocated_reward_sats == 362500000ULL);
-    TEST_ASSERT_EQUAL_UINT32(8000, job.max_coinbase_weight);
+    TEST_ASSERT_EQUAL_UINT32(8000, job.coinbase_weight_budget);
     TEST_ASSERT_NOT_NULL(job.prev_hash);
     TEST_ASSERT_EQUAL_HEX8(0xab, job.prev_hash[0]);
     TEST_ASSERT_EQUAL_HEX8(0x00, job.prev_hash[31]);
@@ -222,6 +222,7 @@ TEST_CASE("stratum_local decode mining job rejects insufficient data words", "[s
 TEST_CASE("stratum_local coinbase weight calculation", "[stratum_local]")
 {
     TEST_ASSERT_EQUAL(436, stratum_local_coinbase_weight(100)); // 100 * 4 + 36 = 436
+    TEST_ASSERT_EQUAL(200, stratum_local_miner_added_weight(16, 34)); // (16 + 34) * 4 = 200 WU
 }
 
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")

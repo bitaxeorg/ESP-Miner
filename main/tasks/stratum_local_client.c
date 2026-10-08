@@ -44,7 +44,7 @@ typedef struct stratum_local_conn {
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
     size_t graffiti_len;
-    uint32_t max_coinbase_weight;
+    uint32_t coinbase_weight_budget;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
@@ -262,22 +262,17 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     size_t total_ss_len = head_len + body_len + graffiti_len + 4;
 
-    conn->max_coinbase_weight = job.max_coinbase_weight;
+    conn->coinbase_weight_budget = job.coinbase_weight_budget;
 
-    // Safeguard candidate coinbase against max_coinbase_weight:
-    // Base legacy coinbase length:
-    // Prefix: 4 (nVersion) + 1 (vinCount) + 32 (prevout hash) + 4 (prevout n) +
-    //         write_compact_size(total_ss_len) + total_ss_len
-    // Extranonce2: 4
-    // Suffix: 4 (nSequence) + write_compact_size(total_outs) +
-    //         (payout_count * payout_len) + job.required_outputs_total_len + 4 (nLockTime)
-    // Weight = legacy_len * 4 + 36 (SegWit witness overhead)
-    size_t est_legacy = 4 + 1 + 32 + 4 + 1 + total_ss_len + 4 +
-                        4 + 1 + (payout_count ? payout_len : 0) + job.required_outputs_total_len + 4;
-    size_t est_weight = stratum_local_coinbase_weight(est_legacy);
+    // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 1.2):
+    // Invariant: added_weight = (len(scriptSigTail) + len(payoutOutputs)) * 4 <= coinbaseWeightBudget
+    // Minimal extranonce2: 4 bytes. Local graffiti: graffiti_len bytes.
+    size_t added_tail_len = 4 + graffiti_len;
+    size_t added_payout_len = payout_count ? payout_len : 0;
+    size_t added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
 
-    if (est_weight > job.max_coinbase_weight && graffiti_len > 0) {
-        size_t over_wu = est_weight - job.max_coinbase_weight;
+    if (added_wu > job.coinbase_weight_budget && graffiti_len > 0) {
+        size_t over_wu = added_wu - job.coinbase_weight_budget;
         size_t trim_bytes = (over_wu + 3) / 4;
         if (graffiti_len > trim_bytes) {
             graffiti_len -= trim_bytes;
@@ -285,24 +280,22 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
             graffiti_len = 0;
         }
         total_ss_len = head_len + body_len + graffiti_len + 4;
-        est_legacy = 4 + 1 + 32 + 4 + 1 + total_ss_len + 4 +
-                     4 + 1 + (payout_count ? payout_len : 0) + job.required_outputs_total_len + 4;
-        est_weight = stratum_local_coinbase_weight(est_legacy);
+        added_tail_len = 4 + graffiti_len;
+        added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
     }
 
-    if (est_weight > job.max_coinbase_weight && payout_count > 0) {
-        ESP_LOGW(TAG, "Coinbase weight %zu exceeds max %" PRIu32 "; dropping optional payout output",
-                 est_weight, job.max_coinbase_weight);
+    if (added_wu > job.coinbase_weight_budget && payout_count > 0) {
+        ESP_LOGW(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; dropping optional payout output",
+                 added_wu, job.coinbase_weight_budget);
         payout_count = 0;
         payout_len = 0;
-        est_legacy = 4 + 1 + 32 + 4 + 1 + total_ss_len + 4 +
-                     4 + 1 + job.required_outputs_total_len + 4;
-        est_weight = stratum_local_coinbase_weight(est_legacy);
+        added_payout_len = 0;
+        added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
     }
 
-    if (est_weight > job.max_coinbase_weight) {
-        ESP_LOGE(TAG, "Coinbase weight %zu exceeds max %" PRIu32 " even without optional outputs; rejecting job",
-                 est_weight, job.max_coinbase_weight);
+    if (added_wu > job.coinbase_weight_budget) {
+        ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 " even without optional outputs; rejecting job",
+                 added_wu, job.coinbase_weight_budget);
         return ESP_OK;
     }
     conn->graffiti_len = graffiti_len;
@@ -396,11 +389,11 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         mjob->coinbase_suffix_len = 0;
     }
 
-    size_t actual_legacy_len = mjob->coinbase_prefix_len + 4 + mjob->coinbase_suffix_len;
-    size_t actual_weight = stratum_local_coinbase_weight(actual_legacy_len);
-    if (actual_weight > job.max_coinbase_weight) {
-        ESP_LOGE(TAG, "Assembled coinbase weight %zu exceeds max %" PRIu32 "; rejecting job",
-                 actual_weight, job.max_coinbase_weight);
+    size_t actual_additions_bytes = 4 + conn->graffiti_len + payout_len;
+    size_t actual_additions_weight = stratum_local_miner_added_weight(actual_additions_bytes, 0);
+    if (actual_additions_weight > job.coinbase_weight_budget) {
+        ESP_LOGE(TAG, "Assembled coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
+                 actual_additions_weight, job.coinbase_weight_budget);
         return ESP_OK;
     }
 
@@ -586,6 +579,14 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .payout_outputs_len = payout_len,
         .payout_outputs_count = payout_count
     };
+
+    size_t share_added_weight = stratum_local_miner_added_weight(share.scriptsig_tail_len, share.payout_outputs_len);
+    if (conn && conn->coinbase_weight_budget > 0 && share_added_weight > conn->coinbase_weight_budget) {
+        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        ESP_LOGE(TAG, "SubmitShare additions weight %zu exceeds budget %" PRIu32 "; aborting submit",
+                 share_added_weight, conn->coinbase_weight_budget);
+        return -1;
+    }
 
     uint8_t tx_buf[512] __attribute__((aligned(8)));
     size_t enc_len = stratum_local_encode_submit_share(&share, tx_buf, sizeof(tx_buf));
