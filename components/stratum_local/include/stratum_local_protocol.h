@@ -7,7 +7,6 @@
 #include "esp_err.h"
 
 #define STRATUM_LOCAL_MAX_MERKLE_PATH  16
-#define STRATUM_LOCAL_MAX_OUTPUTS      16
 #define STRATUM_LOCAL_MAX_BODY_LEN     100
 #define STRATUM_LOCAL_EXTRANONCE2_LEN  sizeof(uint32_t) // Miner's 32-bit rolled counter in scriptSigTail
 #define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte
@@ -71,7 +70,7 @@ typedef struct {
     size_t template_vouts_len;
     uint16_t template_vout_count;
     uint32_t coinbase_locktime;                 // consensus wire order (LE)
-    const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
+    const uint8_t *merkle_path;                 // view into contiguous (count * 32) bytes in payload
     size_t merkle_path_count;
     uint32_t version;
     const uint8_t *prev_hash;                   // 32-byte consensus wire order (LE) view into payload

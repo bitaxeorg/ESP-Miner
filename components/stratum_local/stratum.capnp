@@ -67,8 +67,8 @@ struct MiningJob {
     coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @6 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
-                                           # (Ordered from deepest leaf to Merkle root)
+    merklePath            @6 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
+                                           # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
     version               @7 :UInt32;      # Base block version (little-endian)

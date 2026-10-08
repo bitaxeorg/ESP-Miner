@@ -107,9 +107,9 @@ TEST_CASE("stratum_local decode register response custom maxScriptSigLen", "[str
 
 TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
 {
-    // Canonical unpacked Cap'n Proto MiningJob frame from BIP Stratum Local test-vectors.md (304 bytes, 38 words)
-    static const uint8_t job_frame[304] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 37)
+    // Canonical unpacked Cap'n Proto MiningJob frame from BIP Stratum Local test-vectors.md (288 bytes, 36 words)
+    static const uint8_t job_frame[288] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 35)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
         0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 2 (MiningJob)
         0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x04, 0x00, // Word 3: ptr to MiningJob (data=9, ptr=4)
@@ -124,8 +124,8 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
         0x40, 0x1f, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // Word 12: coinbaseWeightBudget = 8000 WU, templateVoutCount = 1
         0x0d, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 13: scriptSigHead ptr -> Word 17 (len=4)
         0x0d, 0x00, 0x00, 0x00, 0x7a, 0x01, 0x00, 0x00, // Word 14: templateVouts ptr -> Word 18 (len=47)
-        0x21, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00, // Word 15: merklePath ptr -> Word 24 (count=2)
-        0x45, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 16: prevHash ptr -> Word 34 (len=32)
+        0x21, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00, // Word 15: merklePath ptr -> Word 24 (len=64)
+        0x3d, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 16: prevHash ptr -> Word 32 (len=32)
         0x03, 0x20, 0xa1, 0x07, 0x00, 0x00, 0x00, 0x00, // Word 17: scriptSigHead (4 bytes)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 18: templateVouts bytes 0..7 (0 sats)
         0x26, 0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed, 0x00, // Word 19: templateVouts bytes 8..15 (SegWit header)
@@ -133,20 +133,18 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 21: templateVouts bytes 24..31
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 22: templateVouts bytes 32..39
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 23: templateVouts bytes 40..46 (padded)
-        0x05, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 24: merklePath[0] ptr -> Word 26
-        0x11, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 25: merklePath[1] ptr -> Word 30
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 26: branch 0 [0..7]
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 27: branch 0 [8..15]
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 28: branch 0 [16..23]
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 29: branch 0 [24..31]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 30: branch 1 [0..7]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 31: branch 1 [8..15]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 32: branch 1 [16..23]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 33: branch 1 [24..31]
-        0xab, 0x94, 0x84, 0x91, 0x07, 0x12, 0x65, 0xad, // Word 34: prevHash[0..7]
-        0x55, 0x23, 0x51, 0xd0, 0xad, 0x62, 0x57, 0x45, // Word 35: prevHash[8..15]
-        0x66, 0x8d, 0xa5, 0x4b, 0x01, 0x72, 0x01, 0x00, // Word 36: prevHash[16..23]
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 37: prevHash[24..31]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 24: merklePath[0] [0..7]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 25: merklePath[0] [8..15]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 26: merklePath[0] [16..23]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 27: merklePath[0] [24..31]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 28: merklePath[1] [0..7]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 29: merklePath[1] [8..15]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 30: merklePath[1] [16..23]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 31: merklePath[1] [24..31]
+        0xab, 0x94, 0x84, 0x91, 0x07, 0x12, 0x65, 0xad, // Word 32: prevHash[0..7]
+        0x55, 0x23, 0x51, 0xd0, 0xad, 0x62, 0x57, 0x45, // Word 33: prevHash[8..15]
+        0x66, 0x8d, 0xa5, 0x4b, 0x01, 0x72, 0x01, 0x00, // Word 34: prevHash[16..23]
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 35: prevHash[24..31]
     };
 
     stratum_local_msg_type_t type = stratum_local_get_msg_type(job_frame, sizeof(job_frame));
@@ -175,10 +173,9 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
     TEST_ASSERT_NOT_NULL(job.scriptsig_head);
     TEST_ASSERT_EQUAL_HEX8(0x03, job.scriptsig_head[0]);
     TEST_ASSERT_EQUAL(2, job.merkle_path_count);
-    TEST_ASSERT_NOT_NULL(job.merkle_path[0]);
-    TEST_ASSERT_NOT_NULL(job.merkle_path[1]);
-    TEST_ASSERT_EQUAL_HEX8(0xaa, job.merkle_path[0][0]);
-    TEST_ASSERT_EQUAL_HEX8(0xbb, job.merkle_path[1][0]);
+    TEST_ASSERT_NOT_NULL(job.merkle_path);
+    TEST_ASSERT_EQUAL_HEX8(0xaa, job.merkle_path[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xbb, job.merkle_path[32]);
     TEST_ASSERT_EQUAL_UINT16(1, job.template_vout_count);
     TEST_ASSERT_EQUAL(47, job.template_vouts_len);
     TEST_ASSERT_NOT_NULL(job.template_vouts);
@@ -189,13 +186,13 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
 TEST_CASE("stratum_local decode mining job rejects invalid prevHash length", "[stratum_local]")
 {
     // Copy canonical job_frame and modify prevHash length
-    uint8_t f[304] __attribute__((aligned(8))) = {0};
-    f[4] = 0x25; // seg0_words = 37
+    uint8_t f[288] __attribute__((aligned(8))) = {0};
+    f[4] = 0x23; // seg0_words = 35
     f[12] = 0x01; f[14] = 0x01; // Root struct
     f[16] = 0x02; // disc = 2
     f[28] = 0x09; f[30] = 0x04; // MiningJob struct (data=9, ptr=4)
-    // Word 16 (offset 128): prevHash ptr (offset=17 -> Word 34, len != 32)
-    f[128] = 0x45; f[132] = 0xfa; f[133] = 0x00;
+    // Word 16 (offset 128): prevHash ptr (offset=15 -> Word 32, len != 32)
+    f[128] = 0x3d; f[132] = 0xfa; f[133] = 0x00;
 
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
@@ -205,11 +202,26 @@ TEST_CASE("stratum_local decode mining job rejects invalid prevHash length", "[s
 TEST_CASE("stratum_local decode mining job rejects insufficient data words", "[stratum_local]")
 {
     // Frame with only 8 data words (< 9) must be rejected in greenfield protocol
-    uint8_t f[304] __attribute__((aligned(8))) = {0};
-    f[4] = 0x25;
+    uint8_t f[288] __attribute__((aligned(8))) = {0};
+    f[4] = 0x23;
     f[12] = 0x01; f[14] = 0x01;
     f[16] = 0x02;
     f[28] = 0x08; f[30] = 0x04; // data=8 (< 9)
+
+    stratum_local_job_t job;
+    esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
+}
+
+TEST_CASE("stratum_local decode mining job rejects non-multiple-of-32 merklePath length", "[stratum_local]")
+{
+    uint8_t f[288] __attribute__((aligned(8))) = {0};
+    f[4] = 0x23;
+    f[12] = 0x01; f[14] = 0x01;
+    f[16] = 0x02;
+    f[28] = 0x09; f[30] = 0x04;
+    // Word 15 (offset 120): merklePath ptr with len = 33 (not a multiple of 32)
+    f[120] = 0x21; f[124] = 0x0a; f[125] = 0x01;
 
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);

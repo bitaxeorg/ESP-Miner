@@ -192,27 +192,14 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         job->template_vouts_len = ptr_len;
     }
 
-    // ptr 2: merklePath (List of Data)
-    size_t mp_first_ptr = 0;
-    uint32_t branch_count = 0;
-    if (capnp_resolve_data_list_ptr(words, total_words, ptr_base + 2, &mp_first_ptr, &branch_count)) {
-        if (branch_count > STRATUM_LOCAL_MAX_MERKLE_PATH) {
-            log_decode_failure("MiningJob (merklePath count exceeded)", payload, payload_len);
+    // ptr 2: merklePath (Data, concatenated 32-byte hashes)
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
+        if ((ptr_len % 32) != 0 || (ptr_len / 32) > STRATUM_LOCAL_MAX_MERKLE_PATH) {
+            log_decode_failure("MiningJob (merklePath invalid len)", payload, payload_len);
             return ESP_ERR_INVALID_SIZE;
         }
-
-        for (uint32_t i = 0; i < branch_count; ++i) {
-            size_t branch_ptr_idx = mp_first_ptr + i;
-            const uint8_t *b_data = NULL;
-            size_t b_len = 0;
-            // BIP requirement: every intermediate branch hash MUST be exactly 32 bytes!
-            if (!capnp_resolve_data_ptr(words, total_words, branch_ptr_idx, &b_data, &b_len) || b_len != 32 || !b_data) {
-                log_decode_failure("MiningJob (merkle branch != 32)", payload, payload_len);
-                return ESP_ERR_INVALID_SIZE;
-            }
-            job->merkle_path[i] = b_data;
-        }
-        job->merkle_path_count = branch_count;
+        job->merkle_path = ptr_data;
+        job->merkle_path_count = ptr_len / 32;
     }
 
     // ptr 3: prevHash (Data, MUST be exactly 32 bytes)

@@ -294,8 +294,8 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     size_t bc = (job.merkle_path_count > MAX_MERKLE_BRANCHES) ? MAX_MERKLE_BRANCHES : job.merkle_path_count;
     mjob->merkle_path_count = (uint8_t)bc;
-    for (size_t i = 0; i < bc; i++) {
-        memcpy(mjob->merkle_path[i], job.merkle_path[i], 32);
+    if (job.merkle_path && bc > 0) {
+        memcpy(mjob->merkle_path, job.merkle_path, bc * 32);
     }
 
     // Build coinbase_prefix:
