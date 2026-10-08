@@ -30,7 +30,6 @@ static const char *TAG = "stratum_local";
 #define STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US (60ULL * 1000000ULL)
 
 typedef struct stratum_local_conn {
-    uint32_t session_id;
     bool registered;
     uint8_t pool_target[32];
     double share_diff;
@@ -333,7 +332,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     // Build coinbase_suffix:
-    // [4B coinbaseSequence] || [CompactSize voutCount] || [payout_outputs] || [required_outputs] || [4B coinbaseLockTime]
+    // [4B coinbaseSequence] || [CompactSize voutCount] || [miner_vouts] || [template_vouts] || [4B coinbaseLockTime]
     if (mjob->coinbase_suffix) {
         uint8_t *sfx = mjob->coinbase_suffix;
         size_t sfx_off = 0;
@@ -341,16 +340,16 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         memcpy(sfx + sfx_off, &nSeq, 4);
         sfx_off += 4;
 
-        size_t total_outs = payout_count + job.required_outputs_count;
+        size_t total_outs = payout_count + job.template_vout_count;
         sfx_off += write_compact_size(sfx + sfx_off, total_outs);
 
         if (payout_count > 0 && payout_len > 0) {
             memcpy(sfx + sfx_off, payout_buf, payout_len);
             sfx_off += payout_len;
         }
-        for (size_t i = 0; i < job.required_outputs_count; i++) {
-            memcpy(sfx + sfx_off, job.required_outputs[i].data, job.required_outputs[i].len);
-            sfx_off += job.required_outputs[i].len;
+        if (job.template_vouts && job.template_vouts_len > 0) {
+            memcpy(sfx + sfx_off, job.template_vouts, job.template_vouts_len);
+            sfx_off += job.template_vouts_len;
         }
 
         uint32_t nLock = job.coinbase_locktime;
@@ -371,7 +370,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     ESP_LOGI(TAG, "Activated Local Job %s (diff: %.2f, clean: %d, height: %" PRIu32 ", outs: %zu)",
              mjob->job_id, target_to_diff(mjob->pool_target), mjob->clean_jobs, job.height,
-             payout_count + job.required_outputs_count);
+             payout_count + job.template_vout_count);
 
     conn->job_slot_idx = (conn->job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
     conn->last_job_time_us = esp_timer_get_time();
@@ -537,11 +536,11 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .nonce = nonce,
         .ntime = active_job->ntime,
         .version = rolled_version,
+        .miner_vout_count = (uint16_t)payout_count,
         .scriptsig_tail = scriptsig_tail,
         .scriptsig_tail_len = scriptsig_tail_len,
-        .payout_outputs = (payout_count > 0) ? payout_buf : NULL,
-        .payout_outputs_len = payout_len,
-        .payout_outputs_count = payout_count
+        .miner_vouts = (payout_count > 0) ? payout_buf : NULL,
+        .miner_vouts_len = payout_len
     };
 
     uint8_t tx_buf[512] __attribute__((aligned(8)));
@@ -552,9 +551,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu32 " for job %" PRIu64 " (reward: %" PRIu64 " sats, payout outs: %zu, %zu bytes, scriptSigTail: %zu bytes)",
+    ESP_LOGI(TAG, "Submitting share %" PRIu32 " for job %" PRIu64 " (reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, scriptSigTail: %zu bytes)",
              share.share_id, share.job_id, active_job->unallocated_reward_sats,
-             share.payout_outputs_count, share.payout_outputs_len, share.scriptsig_tail_len);
+             share.miner_vout_count, share.miner_vouts_len, share.scriptsig_tail_len);
 
     esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 2000);
     if (err != ESP_OK) {
@@ -743,7 +742,6 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_FAIL;
     }
 
-    conn->session_id = reg_resp.session_id;
     conn->max_scriptsig_len = (reg_resp.max_scriptsig_len > 0) ? reg_resp.max_scriptsig_len : 100;
     conn->assigned_body_len = reg_resp.scriptsig_body_len;
     if (conn->assigned_body_len > 0) {
@@ -760,8 +758,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     conn->last_job_time_us = esp_timer_get_time();
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connected");
-    ESP_LOGI(TAG, "Registered successfully! Session: %" PRIu32 ", serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
-             conn->session_id, reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
+    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
+             reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
              reg_resp.network_magic, conn->assigned_body_len, conn->max_scriptsig_len, conn->share_diff);
 
     // Main frame loop

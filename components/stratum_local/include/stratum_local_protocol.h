@@ -53,7 +53,6 @@ typedef struct {
 typedef struct {
     stratum_local_reg_status_t status;
     char server_agent[64];
-    uint32_t session_id;
     uint8_t scriptsig_body[STRATUM_LOCAL_MAX_BODY_LEN];
     size_t scriptsig_body_len;
     uint8_t initial_target[32]; // 32-byte LE target
@@ -68,12 +67,9 @@ typedef struct {
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
     uint32_t coinbase_sequence;                 // consensus wire order (LE)
-    struct {
-        const uint8_t *data;
-        size_t len;
-    } required_outputs[STRATUM_LOCAL_MAX_OUTPUTS];
-    size_t required_outputs_count;
-    size_t required_outputs_total_len;
+    const uint8_t *template_vouts;              // view into contiguous serialized TxOuts in payload
+    size_t template_vouts_len;
+    uint16_t template_vout_count;
     uint32_t coinbase_locktime;                 // consensus wire order (LE)
     const uint8_t *merkle_path[STRATUM_LOCAL_MAX_MERKLE_PATH]; // array of 32-byte branch views into payload
     size_t merkle_path_count;
@@ -95,11 +91,11 @@ typedef struct {
     uint32_t nonce;
     uint32_t ntime;
     uint32_t version;
+    uint16_t miner_vout_count;
     const uint8_t *scriptsig_tail;
     size_t scriptsig_tail_len;
-    const uint8_t *payout_outputs;     // serialized TxOuts concatenated
-    size_t payout_outputs_len;
-    size_t payout_outputs_count;
+    const uint8_t *miner_vouts;                 // serialized TxOuts concatenated
+    size_t miner_vouts_len;
 } stratum_local_submit_share_t;
 
 typedef struct {
