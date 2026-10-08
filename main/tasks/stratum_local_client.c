@@ -648,10 +648,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     stratum_socket_set_options(transport);
 
-    stratum_local_conn_t *conn = heap_caps_calloc(1, sizeof(stratum_local_conn_t), MALLOC_CAP_SPIRAM);
-    if (!conn) {
-        conn = calloc(1, sizeof(stratum_local_conn_t));
-    }
+    stratum_local_conn_t *conn = calloc(1, sizeof(stratum_local_conn_t));
     if (!conn) {
         ESP_LOGE(TAG, "Failed to allocate stratum_local_conn");
         snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
