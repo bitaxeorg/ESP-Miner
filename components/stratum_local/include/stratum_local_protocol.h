@@ -20,6 +20,7 @@ extern "C" {
 #define STRATUM_LOCAL_MAX_BODY_LEN     100
 #define STRATUM_LOCAL_DEFAULT_COINBASE_WEIGHT_BUDGET 4000
 #define STRATUM_LOCAL_COINBASE_WITNESS_LEN 36 // BIP 141 SegWit witness overhead: marker(1) + flag(1) + stackCount(1) + compactSize(1) + witnessReserved(32)
+#define STRATUM_LOCAL_EXTRANONCE2_LEN  sizeof(uint32_t) // Miner's 32-bit rolled counter in scriptSigTail
 
 // Top-Level Discriminants (stratum.capnp union)
 typedef enum {

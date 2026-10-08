@@ -43,7 +43,6 @@ typedef struct stratum_local_conn {
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
-    size_t graffiti_len;
     uint32_t coinbase_weight_budget;
 } stratum_local_conn_t;
 
@@ -245,7 +244,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     size_t max_ss = (conn->max_scriptsig_len > 0) ? conn->max_scriptsig_len : 100;
     size_t head_len = job.scriptsig_head_len;
     size_t body_len = conn->assigned_body_len;
-    if (head_len + body_len + 4 > max_ss) {
+    if (head_len + body_len + STRATUM_LOCAL_EXTRANONCE2_LEN > max_ss) {
         ESP_LOGE(TAG, "Insufficient scriptSig headroom: max=%zu, head=%zu, body=%zu",
                  max_ss, head_len, body_len);
         return ESP_OK;
@@ -253,52 +252,29 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     conn->scriptsig_head_len = head_len;
 
-    size_t headroom = max_ss - head_len - body_len - 4;
+    size_t headroom = max_ss - head_len - body_len - STRATUM_LOCAL_EXTRANONCE2_LEN;
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
     if (graffiti_len > headroom) {
         graffiti_len = headroom;
     }
 
-    size_t total_ss_len = head_len + body_len + graffiti_len + 4;
+    size_t total_ss_len = head_len + body_len + graffiti_len + STRATUM_LOCAL_EXTRANONCE2_LEN;
 
     conn->coinbase_weight_budget = job.coinbase_weight_budget;
 
     // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 1.2):
     // Invariant: added_weight = (len(scriptSigTail) + len(payoutOutputs)) * 4 <= coinbaseWeightBudget
-    // Minimal extranonce2: 4 bytes. Local graffiti: graffiti_len bytes.
-    size_t added_tail_len = 4 + graffiti_len;
+    // Minimal extranonce2: STRATUM_LOCAL_EXTRANONCE2_LEN bytes. Local graffiti: graffiti_len bytes.
+    size_t added_tail_len = STRATUM_LOCAL_EXTRANONCE2_LEN + graffiti_len;
     size_t added_payout_len = payout_count ? payout_len : 0;
     size_t added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
 
-    if (added_wu > job.coinbase_weight_budget && graffiti_len > 0) {
-        size_t over_wu = added_wu - job.coinbase_weight_budget;
-        size_t trim_bytes = (over_wu + 3) / 4;
-        if (graffiti_len > trim_bytes) {
-            graffiti_len -= trim_bytes;
-        } else {
-            graffiti_len = 0;
-        }
-        total_ss_len = head_len + body_len + graffiti_len + 4;
-        added_tail_len = 4 + graffiti_len;
-        added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
-    }
-
-    if (added_wu > job.coinbase_weight_budget && payout_count > 0) {
-        ESP_LOGW(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; dropping optional payout output",
-                 added_wu, job.coinbase_weight_budget);
-        payout_count = 0;
-        payout_len = 0;
-        added_payout_len = 0;
-        added_wu = stratum_local_miner_added_weight(added_tail_len, added_payout_len);
-    }
-
     if (added_wu > job.coinbase_weight_budget) {
-        ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 " even without optional outputs; rejecting job",
+        ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
                  added_wu, job.coinbase_weight_budget);
         return ESP_OK;
     }
-    conn->graffiti_len = graffiti_len;
 
     bool is_clean = (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
@@ -318,7 +294,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     mjob->extranonce1_len = 0;
     memset(mjob->extranonce1, 0, sizeof(mjob->extranonce1));
-    mjob->extranonce2_len = 4; // 4-byte rolled extranonce2
+    mjob->extranonce2_len = (uint8_t)STRATUM_LOCAL_EXTRANONCE2_LEN; // rolled extranonce2
 
     size_t bc = (job.merkle_path_count > MAX_MERKLE_BRANCHES) ? MAX_MERKLE_BRANCHES : job.merkle_path_count;
     mjob->merkle_path_count = (uint8_t)bc;
@@ -389,7 +365,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         mjob->coinbase_suffix_len = 0;
     }
 
-    size_t actual_additions_bytes = 4 + conn->graffiti_len + payout_len;
+    size_t actual_additions_bytes = 4 + graffiti_len + payout_len;
     size_t actual_additions_weight = stratum_local_miner_added_weight(actual_additions_bytes, 0);
     if (actual_additions_weight > job.coinbase_weight_budget) {
         ESP_LOGE(TAG, "Assembled coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
@@ -541,7 +517,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     // Assemble scriptSigTail payload for SubmitShare:
     // Per Stratum Local spec (Sections 3.1 & 7.1), coinbase scriptSig is:
     // [scriptSigHead] || [scriptSigBody] || [SubmitShare.scriptSigTail]
-    // scriptSigTail is composed of miner graffiti + 4-byte rolled counter.
+    // scriptSigTail is composed of miner graffiti + rolled counter.
     uint8_t scriptsig_tail[128] = {0};
     size_t scriptsig_tail_len = 0;
 
@@ -550,12 +526,11 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     size_t max_ss = (conn->max_scriptsig_len > 0) ? conn->max_scriptsig_len : 100;
     size_t head_len = (conn->scriptsig_head_len > 0) ? conn->scriptsig_head_len : 4;
     size_t body_len = conn->assigned_body_len;
-    size_t headroom = (max_ss > head_len + body_len + 4) ? (max_ss - head_len - body_len - 4) : 0;
+    size_t headroom = (max_ss > head_len + body_len + STRATUM_LOCAL_EXTRANONCE2_LEN)
+        ? (max_ss - head_len - body_len - STRATUM_LOCAL_EXTRANONCE2_LEN)
+        : 0;
     if (graffiti_len > headroom) {
         graffiti_len = headroom;
-    }
-    if (conn && conn->graffiti_len < graffiti_len) {
-        graffiti_len = conn->graffiti_len;
     }
     if (graffiti_len > sizeof(scriptsig_tail) - rolled_counter_bin_len) {
         graffiti_len = sizeof(scriptsig_tail) - rolled_counter_bin_len;
