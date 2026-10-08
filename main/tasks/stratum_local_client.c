@@ -28,19 +28,24 @@ static const char *TAG = "stratum_local";
 
 #define STRATUM_LOCAL_REGISTRATION_TIMEOUT_US (10ULL * 1000000ULL)
 #define STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US (60ULL * 1000000ULL)
-static uint8_t s_assigned_body[STRATUM_LOCAL_MAX_BODY_LEN] = {0};
-static size_t s_assigned_body_len = 0;
-static uint8_t s_max_scriptsig_len = 100;
-static size_t s_scriptsig_head_len = 4;
-static uint32_t s_session_id = 0;
-static double s_assigned_share_diff = 0.0;
-static uint8_t s_assigned_target[32] = {0};
-static uint32_t s_share_id = 0;
-static stratum_timing_tracker_t s_local_timing = {0};
-static size_t s_job_slot_idx = 0;
-static int64_t s_last_job_time_us = 0;
-static bool s_registered = false;
-static uint8_t s_last_prev_hash[32] = {0};
+
+typedef struct stratum_local_conn {
+    uint32_t session_id;
+    bool registered;
+    uint8_t pool_target[32];
+    double share_diff;
+    uint8_t assigned_body[STRATUM_LOCAL_MAX_BODY_LEN];
+    size_t assigned_body_len;
+    uint8_t max_scriptsig_len;
+    size_t scriptsig_head_len;
+    uint32_t share_id;
+    stratum_timing_tracker_t timing;
+    size_t job_slot_idx;
+    int64_t last_job_time_us;
+    uint8_t last_prev_hash[32];
+} stratum_local_conn_t;
+
+static stratum_local_conn_t *s_local_conn = NULL;
 
 static size_t write_compact_size(uint8_t *dest, uint64_t val)
 {
@@ -141,18 +146,11 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
         esp_transport_close(t);
         esp_transport_destroy(t);
     }
+    free(s_local_conn);
+    s_local_conn = NULL;
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
 
-    s_registered = false;
-    s_assigned_body_len = 0;
-    s_session_id = 0;
-    s_assigned_share_diff = 0.0;
-    memset(s_assigned_target, 0, sizeof(s_assigned_target));
-    s_last_job_time_us = 0;
-    s_scriptsig_head_len = 4;
-    memset(s_last_prev_hash, 0, sizeof(s_last_prev_hash));
     SYSTEM_reset_pool_session(GLOBAL_STATE);
-    stratum_timing_reset(&s_local_timing);
 }
 
 static esp_err_t send_registration(esp_transport_handle_t transport, const GlobalState *GLOBAL_STATE, const PoolConfig *pool)
@@ -200,9 +198,9 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
     return ESP_OK;
 }
 
-static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
 {
-    if (!s_registered) {
+    if (!conn || !conn->registered) {
         ESP_LOGW(TAG, "Ignoring MiningJob: miner not yet registered");
         return ESP_OK;
     }
@@ -212,6 +210,11 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to decode MiningJob: %s", esp_err_to_name(err));
         return ESP_FAIL;
+    }
+
+    if (job.nbits == 0) {
+        ESP_LOGW(TAG, "Rejecting MiningJob with zero nbits");
+        return ESP_OK;
     }
 
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
@@ -237,16 +240,16 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     }
 
     // Headroom and scriptSig calculation
-    size_t max_ss = (s_max_scriptsig_len > 0) ? s_max_scriptsig_len : 100;
+    size_t max_ss = (conn->max_scriptsig_len > 0) ? conn->max_scriptsig_len : 100;
     size_t head_len = job.scriptsig_head_len;
-    size_t body_len = s_assigned_body_len;
+    size_t body_len = conn->assigned_body_len;
     if (head_len + body_len + 4 > max_ss) {
         ESP_LOGE(TAG, "Insufficient scriptSig headroom: max=%zu, head=%zu, body=%zu",
                  max_ss, head_len, body_len);
         return ESP_OK;
     }
 
-    s_scriptsig_head_len = head_len;
+    conn->scriptsig_head_len = head_len;
 
     size_t headroom = max_ss - head_len - body_len - 4;
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
@@ -257,10 +260,10 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
 
     size_t total_ss_len = head_len + body_len + graffiti_len + 4;
 
-    bool is_clean = (memcmp(s_last_prev_hash, job.prev_hash, 32) != 0);
-    memcpy(s_last_prev_hash, job.prev_hash, 32);
+    bool is_clean = (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
+    memcpy(conn->last_prev_hash, job.prev_hash, 32);
 
-    miner_job_t *mjob = miner_job_get_slot(s_job_slot_idx);
+    miner_job_t *mjob = miner_job_get_slot(conn->job_slot_idx);
     mjob->type = JOB_TYPE_LOCAL;
     mjob->pool_id = (uint8_t)pool_idx;
     snprintf(mjob->job_id, sizeof(mjob->job_id), "%" PRIu64, job.job_id);
@@ -269,16 +272,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
     mjob->version_mask = job.version_rolling_mask;
     mjob->ntime = job.ntime;
     mjob->nbits = job.nbits;
-    if (s_assigned_share_diff > 0.0) {
-        memcpy(mjob->pool_target, s_assigned_target, 32);
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = s_assigned_share_diff;
-    } else {
-        double d = (GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty > 0.0) ? GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty :
-                   (GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty > 0) ? (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty :
-                   256.0;
-        diff_to_target(d, mjob->pool_target);
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = d;
-    }
+    memcpy(mjob->pool_target, conn->pool_target, 32);
     mjob->unallocated_reward_sats = job.unallocated_reward_sats;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
@@ -313,7 +307,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
             pfx_off += head_len;
         }
         if (body_len > 0) {
-            memcpy(pfx + pfx_off, s_assigned_body, body_len);
+            memcpy(pfx + pfx_off, conn->assigned_body, body_len);
             pfx_off += body_len;
         }
         if (graffiti_len > 0) {
@@ -360,18 +354,18 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
         GLOBAL_STATE->block_height = (int)job.height;
     }
     SYSTEM_notify_new_ntime(GLOBAL_STATE, job.ntime);
-    xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, s_job_slot_idx, eSetValueWithOverwrite);
+    xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, conn->job_slot_idx, eSetValueWithOverwrite);
 
     ESP_LOGI(TAG, "Activated Local Job %s (diff: %.2f, clean: %d, height: %" PRIu32 ", outs: %zu)",
              mjob->job_id, target_to_diff(mjob->pool_target), mjob->clean_jobs, job.height,
              payout_count + job.required_outputs_count);
 
-    s_job_slot_idx = (s_job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
-    s_last_job_time_us = esp_timer_get_time();
+    conn->job_slot_idx = (conn->job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
+    conn->last_job_time_us = esp_timer_get_time();
     return ESP_OK;
 }
 
-static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, const uint8_t *rx_buf, size_t rx_len)
 {
     stratum_local_share_resp_t resp;
     esp_err_t err = stratum_local_decode_share_response(rx_buf, rx_len, &resp);
@@ -380,7 +374,10 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, const uint8_t 
         return ESP_FAIL;
     }
 
-    float response_time_ms = stratum_timing_calculate_ms(&s_local_timing, resp.share_id, esp_timer_get_time());
+    float response_time_ms = -1.0f;
+    if (conn) {
+        response_time_ms = stratum_timing_calculate_ms(&conn->timing, resp.share_id, esp_timer_get_time());
+    }
     if (response_time_ms >= 0) {
         GLOBAL_STATE->SYSTEM_MODULE.response_time = response_time_ms;
     }
@@ -421,7 +418,7 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, const uint8_t 
     return ESP_OK;
 }
 
-static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, const uint8_t *rx_buf, size_t rx_len)
 {
     stratum_local_set_target_t target_msg;
     esp_err_t err = stratum_local_decode_set_target(rx_buf, rx_len, &target_msg);
@@ -431,12 +428,17 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, const uint8_t *rx_
     }
 
     double diff = target_to_diff(target_msg.target);
-    if (diff > 0.0 && diff != (double)UINT32_MAX) {
-        s_assigned_share_diff = diff;
-        memcpy(s_assigned_target, target_msg.target, 32);
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = diff;
-        ESP_LOGI(TAG, "Updated share target difficulty to %.4f", diff);
+    if (diff < 0.0001 || diff >= (double)UINT32_MAX) {
+        ESP_LOGW(TAG, "Ignoring out-of-range Stratum Local target diff: %g", diff);
+        return ESP_OK;
     }
+
+    if (conn) {
+        conn->share_diff = diff;
+        memcpy(conn->pool_target, target_msg.target, 32);
+    }
+    GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = diff;
+    ESP_LOGI(TAG, "Updated share target difficulty to %.4f", diff);
     return ESP_OK;
 }
 
@@ -449,7 +451,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
     esp_transport_handle_t transport = GLOBAL_STATE->transport;
-    if (!transport || !s_registered) {
+    stratum_local_conn_t *conn = s_local_conn;
+    if (!transport || !conn || !conn->registered) {
         pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
         return -1;
     }
@@ -496,9 +499,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
-    size_t max_ss = (s_max_scriptsig_len > 0) ? s_max_scriptsig_len : 100;
-    size_t head_len = (s_scriptsig_head_len > 0) ? s_scriptsig_head_len : 4;
-    size_t body_len = s_assigned_body_len;
+    size_t max_ss = (conn->max_scriptsig_len > 0) ? conn->max_scriptsig_len : 100;
+    size_t head_len = (conn->scriptsig_head_len > 0) ? conn->scriptsig_head_len : 4;
+    size_t body_len = conn->assigned_body_len;
     size_t headroom = (max_ss > head_len + body_len + 4) ? (max_ss - head_len - body_len - 4) : 0;
     if (graffiti_len > headroom) {
         graffiti_len = headroom;
@@ -514,7 +517,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     scriptsig_tail_len += rolled_counter_bin_len;
 
     stratum_local_submit_share_t share = {
-        .share_id = ++s_share_id,
+        .share_id = ++conn->share_id,
         .job_id = job_id,
         .nonce = nonce,
         .ntime = active_job->ntime,
@@ -546,7 +549,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     }
 
     uint64_t now_us = esp_timer_get_time();
-    stratum_timing_record(&s_local_timing, share.share_id, now_us);
+    stratum_timing_record(&conn->timing, share.share_id, now_us);
     if (sent_time_us) *sent_time_us = now_us;
 
     if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending < UINT16_MAX) {
@@ -645,8 +648,29 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     stratum_socket_set_options(transport);
 
+    stratum_local_conn_t *conn = heap_caps_calloc(1, sizeof(stratum_local_conn_t), MALLOC_CAP_SPIRAM);
+    if (!conn) {
+        conn = calloc(1, sizeof(stratum_local_conn_t));
+    }
+    if (!conn) {
+        ESP_LOGE(TAG, "Failed to allocate stratum_local_conn");
+        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
+                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "No memory");
+        esp_transport_close(transport);
+        esp_transport_destroy(transport);
+        return ESP_ERR_NO_MEM;
+    }
+    conn->max_scriptsig_len = 100;
+    conn->scriptsig_head_len = 4;
+    double initial_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+    if (initial_diff <= 0.0) initial_diff = 256.0;
+    diff_to_target(initial_diff, conn->pool_target);
+    conn->share_diff = initial_diff;
+    GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = initial_diff;
+
     pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
     GLOBAL_STATE->transport = transport;
+    s_local_conn = conn;
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
 
     size_t rx_buf_size = STRATUM_LOCAL_MAX_FRAME_SIZE;
@@ -707,26 +731,26 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_FAIL;
     }
 
-    s_session_id = reg_resp.session_id;
-    s_max_scriptsig_len = (reg_resp.max_scriptsig_len > 0) ? reg_resp.max_scriptsig_len : 100;
-    s_assigned_body_len = reg_resp.scriptsig_body_len;
-    if (s_assigned_body_len > 0) {
-        memcpy(s_assigned_body, reg_resp.scriptsig_body, s_assigned_body_len);
+    conn->session_id = reg_resp.session_id;
+    conn->max_scriptsig_len = (reg_resp.max_scriptsig_len > 0) ? reg_resp.max_scriptsig_len : 100;
+    conn->assigned_body_len = reg_resp.scriptsig_body_len;
+    if (conn->assigned_body_len > 0) {
+        memcpy(conn->assigned_body, reg_resp.scriptsig_body, conn->assigned_body_len);
     }
-    double initial_diff = target_to_diff(reg_resp.initial_target);
-    if (initial_diff > 0.0 && initial_diff != (double)UINT32_MAX) {
-        s_assigned_share_diff = initial_diff;
-        memcpy(s_assigned_target, reg_resp.initial_target, 32);
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = initial_diff;
+    double reg_diff = target_to_diff(reg_resp.initial_target);
+    if (reg_diff >= 0.0001 && reg_diff < (double)UINT32_MAX) {
+        conn->share_diff = reg_diff;
+        memcpy(conn->pool_target, reg_resp.initial_target, 32);
+        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = reg_diff;
     }
 
-    s_registered = true;
-    s_last_job_time_us = esp_timer_get_time();
+    conn->registered = true;
+    conn->last_job_time_us = esp_timer_get_time();
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connected");
     ESP_LOGI(TAG, "Registered successfully! Session: %" PRIu32 ", serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
-             s_session_id, reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
-             reg_resp.network_magic, s_assigned_body_len, s_max_scriptsig_len, s_assigned_share_diff);
+             conn->session_id, reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
+             reg_resp.network_magic, conn->assigned_body_len, conn->max_scriptsig_len, conn->share_diff);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;
@@ -743,8 +767,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         rx_len = 0;
         err = capnp_read_frame(transport, rx_buf, rx_buf_size, 5000, &rx_len);
         if (err == ESP_ERR_TIMEOUT) {
-            if (s_last_job_time_us > 0 &&
-                (esp_timer_get_time() - s_last_job_time_us) > STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US) {
+            if (conn->last_job_time_us > 0 &&
+                (esp_timer_get_time() - conn->last_job_time_us) > STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US) {
                 ESP_LOGW(TAG, "Job watchdog timeout (no new jobs in 60s), reconnecting...");
                 run_result = ESP_FAIL;
                 break;
@@ -761,16 +785,16 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         stratum_local_msg_type_t msg_type = stratum_local_get_msg_type(rx_buf, rx_len);
         switch (msg_type) {
             case STRATUM_LOCAL_MSG_MINING_JOB:
-                err = handle_mining_job(GLOBAL_STATE, pool_idx, rx_buf, rx_len);
+                err = handle_mining_job(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len);
                 if (err != ESP_OK) run_result = err;
                 break;
 
             case STRATUM_LOCAL_MSG_SHARE_RESPONSE:
-                handle_share_response(GLOBAL_STATE, rx_buf, rx_len);
+                handle_share_response(GLOBAL_STATE, conn, rx_buf, rx_len);
                 break;
 
             case STRATUM_LOCAL_MSG_SET_TARGET:
-                handle_set_target(GLOBAL_STATE, rx_buf, rx_len);
+                handle_set_target(GLOBAL_STATE, conn, rx_buf, rx_len);
                 break;
 
             case STRATUM_LOCAL_MSG_UNSUPPORTED:
