@@ -148,20 +148,20 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to MiningJob struct (8 data words + 4 pointer words = 12 words)
+    // Word 3: pointer to MiningJob struct (9 data words + 4 pointer words = 13 words)
     size_t struct_idx = 0;
-    if (!capnp_resolve_struct_ptr(words, total_words, 3, 12, &struct_idx)) {
+    if (!capnp_resolve_struct_ptr(words, total_words, 3, 13, &struct_idx)) {
         log_decode_failure("MiningJob (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
     uint16_t data_words = capnp_struct_data_words(words[3]);
-    if (data_words < 8) {
-        log_decode_failure("MiningJob (data_words < 8)", payload, payload_len);
+    if (data_words < 9) {
+        log_decode_failure("MiningJob (data_words < 9)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // Data section (8 words = 64 bytes)
+    // Data section (9 words = 72 bytes)
     const uint8_t *d = (const uint8_t *)&words[struct_idx];
     job->job_id = capnp_read_u64_le(d);                         // Word 0 (bytes 0..7)
     job->version_rolling_mask = capnp_read_u32_le(d + 8);      // Word 1 (bytes 8..11)
@@ -175,6 +175,8 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     job->total_reward_sats = capnp_read_u64_le(d + 40);         // Word 5 (bytes 40..47)
     job->fees_sats = capnp_read_u64_le(d + 48);                 // Word 6 (bytes 48..55)
     job->unallocated_reward_sats = capnp_read_u64_le(d + 56);   // Word 7 (bytes 56..63)
+    uint32_t mcw = capnp_read_u32_le(d + 64);                   // Word 8 (bytes 64..67)
+    job->max_coinbase_weight = (mcw > 0) ? mcw : STRATUM_LOCAL_DEFAULT_MAX_COINBASE_WEIGHT;
 
     // Pointer section (4 pointers at struct_idx + data_words .. struct_idx + data_words + 3)
     size_t ptr_base = struct_idx + data_words;

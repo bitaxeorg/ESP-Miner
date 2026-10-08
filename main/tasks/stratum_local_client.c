@@ -43,6 +43,8 @@ typedef struct stratum_local_conn {
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
+    size_t graffiti_len;
+    uint32_t max_coinbase_weight;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
@@ -260,6 +262,51 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     size_t total_ss_len = head_len + body_len + graffiti_len + 4;
 
+    conn->max_coinbase_weight = job.max_coinbase_weight;
+
+    // Safeguard candidate coinbase against max_coinbase_weight:
+    // Base legacy coinbase length:
+    // Prefix: 4 (nVersion) + 1 (vinCount) + 32 (prevout hash) + 4 (prevout n) +
+    //         write_compact_size(total_ss_len) + total_ss_len
+    // Extranonce2: 4
+    // Suffix: 4 (nSequence) + write_compact_size(total_outs) +
+    //         (payout_count * payout_len) + job.required_outputs_total_len + 4 (nLockTime)
+    // Weight = legacy_len * 4 + 36 (SegWit witness overhead)
+    size_t est_legacy = 4 + 1 + 32 + 4 + 1 + total_ss_len + 4 +
+                        4 + 1 + (payout_count ? payout_len : 0) + job.required_outputs_total_len + 4;
+    size_t est_weight = stratum_local_coinbase_weight(est_legacy);
+
+    if (est_weight > job.max_coinbase_weight && graffiti_len > 0) {
+        size_t over_wu = est_weight - job.max_coinbase_weight;
+        size_t trim_bytes = (over_wu + 3) / 4;
+        if (graffiti_len > trim_bytes) {
+            graffiti_len -= trim_bytes;
+        } else {
+            graffiti_len = 0;
+        }
+        total_ss_len = head_len + body_len + graffiti_len + 4;
+        est_legacy = 4 + 1 + 32 + 4 + 1 + total_ss_len + 4 +
+                     4 + 1 + (payout_count ? payout_len : 0) + job.required_outputs_total_len + 4;
+        est_weight = stratum_local_coinbase_weight(est_legacy);
+    }
+
+    if (est_weight > job.max_coinbase_weight && payout_count > 0) {
+        ESP_LOGW(TAG, "Coinbase weight %zu exceeds max %" PRIu32 "; dropping optional payout output",
+                 est_weight, job.max_coinbase_weight);
+        payout_count = 0;
+        payout_len = 0;
+        est_legacy = 4 + 1 + 32 + 4 + 1 + total_ss_len + 4 +
+                     4 + 1 + job.required_outputs_total_len + 4;
+        est_weight = stratum_local_coinbase_weight(est_legacy);
+    }
+
+    if (est_weight > job.max_coinbase_weight) {
+        ESP_LOGE(TAG, "Coinbase weight %zu exceeds max %" PRIu32 " even without optional outputs; rejecting job",
+                 est_weight, job.max_coinbase_weight);
+        return ESP_OK;
+    }
+    conn->graffiti_len = graffiti_len;
+
     bool is_clean = (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
 
@@ -273,7 +320,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->ntime = job.ntime;
     mjob->nbits = job.nbits;
     memcpy(mjob->pool_target, conn->pool_target, 32);
-    mjob->unallocated_reward_sats = job.unallocated_reward_sats;
+    mjob->unallocated_reward_sats = (payout_count > 0) ? job.unallocated_reward_sats : 0;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
     mjob->extranonce1_len = 0;
@@ -347,6 +394,14 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         mjob->coinbase_suffix_len = (uint16_t)sfx_off;
     } else {
         mjob->coinbase_suffix_len = 0;
+    }
+
+    size_t actual_legacy_len = mjob->coinbase_prefix_len + 4 + mjob->coinbase_suffix_len;
+    size_t actual_weight = stratum_local_coinbase_weight(actual_legacy_len);
+    if (actual_weight > job.max_coinbase_weight) {
+        ESP_LOGE(TAG, "Assembled coinbase weight %zu exceeds max %" PRIu32 "; rejecting job",
+                 actual_weight, job.max_coinbase_weight);
+        return ESP_OK;
     }
 
     GLOBAL_STATE->SYSTEM_MODULE.work_received++;
@@ -505,6 +560,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     size_t headroom = (max_ss > head_len + body_len + 4) ? (max_ss - head_len - body_len - 4) : 0;
     if (graffiti_len > headroom) {
         graffiti_len = headroom;
+    }
+    if (conn && conn->graffiti_len < graffiti_len) {
+        graffiti_len = conn->graffiti_len;
     }
     if (graffiti_len > sizeof(scriptsig_tail) - rolled_counter_bin_len) {
         graffiti_len = sizeof(scriptsig_tail) - rolled_counter_bin_len;
