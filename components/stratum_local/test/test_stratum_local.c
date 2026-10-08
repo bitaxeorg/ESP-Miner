@@ -260,7 +260,7 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
 
 TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_local]")
 {
-    uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
+    uint8_t tail[STRATUM_LOCAL_EXTRANONCE2_LEN] = {0x01, 0x02, 0x03, 0x04};
     uint8_t dummy_txout[34] = {
         0x20, 0x5f, 0xa0, 0x12, 0x00, 0x00, 0x00, 0x00, // 312,500,000 sats
         0x19, 0x76, 0xa9, 0x14,                          // scriptPubKey len + prefix
@@ -277,7 +277,7 @@ TEST_CASE("stratum_local encode submit share with payout outputs", "[stratum_loc
         .ntime = 1700000010,
         .version = 0x20002000,
         .scriptsig_tail = tail,
-        .scriptsig_tail_len = 4,
+        .scriptsig_tail_len = sizeof(tail),
         .payout_outputs = dummy_txout,
         .payout_outputs_len = sizeof(dummy_txout),
         .payout_outputs_count = 1
