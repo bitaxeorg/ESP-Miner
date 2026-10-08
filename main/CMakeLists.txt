@@ -84,6 +84,7 @@ REQUIRES
     "stratum"
     "stratum_v2"
     "stratum_local"
+    "yyjson"
 
 PRIV_REQUIRES
     "app_update"
