@@ -38,13 +38,13 @@ typedef struct stratum_local_conn {
     uint8_t max_scriptsig_len;
     size_t scriptsig_head_len;
     uint32_t share_id;
-    stratum_timing_tracker_t timing;
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
+static stratum_timing_tracker_t s_local_timing = {0};
 
 static size_t write_compact_size(uint8_t *dest, uint64_t val)
 {
@@ -139,17 +139,22 @@ static esp_transport_handle_t stratum_local_transport_init(tls_mode tls, const c
 void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
 {
     pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
-    esp_transport_handle_t t = GLOBAL_STATE->transport;
+    esp_transport_handle_t transport = GLOBAL_STATE->transport;
     GLOBAL_STATE->transport = NULL;
-    if (t) {
-        esp_transport_close(t);
-        esp_transport_destroy(t);
-    }
-    free(s_local_conn);
+    stratum_local_conn_t *conn = s_local_conn;
     s_local_conn = NULL;
+
+    if (transport != NULL) {
+        esp_transport_close(transport);
+        esp_transport_destroy(transport);
+    }
+    if (conn != NULL) {
+        free(conn);
+    }
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
 
     SYSTEM_reset_pool_session(GLOBAL_STATE);
+    stratum_timing_reset(&s_local_timing);
 }
 
 static esp_err_t send_registration(esp_transport_handle_t transport, const GlobalState *GLOBAL_STATE, const PoolConfig *pool)
@@ -186,7 +191,7 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         return ESP_FAIL;
     }
 
-    esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 5000);
+    esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, TRANSPORT_TIMEOUT_MS);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to write RegisterRequest frame: %s", esp_err_to_name(err));
         return err;
@@ -390,15 +395,12 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
         return ESP_FAIL;
     }
 
-    float response_time_ms = -1.0f;
-    if (conn) {
-        response_time_ms = stratum_timing_calculate_ms(&conn->timing, resp.share_id, esp_timer_get_time());
-    }
+    float response_time_ms = stratum_timing_calculate_ms(&s_local_timing, resp.share_id, esp_timer_get_time());
     if (response_time_ms >= 0) {
         GLOBAL_STATE->SYSTEM_MODULE.response_time = response_time_ms;
-    }
-    if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending > 0) {
-        GLOBAL_STATE->SYSTEM_MODULE.shares_pending--;
+        if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending > 0) {
+            GLOBAL_STATE->SYSTEM_MODULE.shares_pending--;
+        }
     }
 
     if (resp.status == STRATUM_LOCAL_SHARE_ACCEPTED) {
@@ -443,18 +445,20 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_FAIL;
     }
 
-    double diff = target_to_diff(target_msg.target);
-    if (diff < 0.0001 || diff >= (double)UINT32_MAX) {
-        ESP_LOGW(TAG, "Ignoring out-of-range Stratum Local target diff: %g", diff);
+    double requested_diff = target_to_diff(target_msg.target);
+    if (requested_diff < MIN_POOL_DIFFICULTY || requested_diff > MAX_POOL_DIFFICULTY) {
+        ESP_LOGW(TAG, "Ignoring out-of-range Stratum Local target diff: %g", requested_diff);
         return ESP_OK;
     }
 
     if (conn) {
-        conn->share_diff = diff;
-        memcpy(conn->pool_target, target_msg.target, 32);
+        double asic_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+        double effective_diff = (requested_diff < asic_diff) ? asic_diff : requested_diff;
+        diff_to_target(effective_diff, conn->pool_target);
+        conn->share_diff = effective_diff;
+        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = effective_diff;
+        ESP_LOGI(TAG, "Set pool difficulty: %f (effective: %f)", requested_diff, effective_diff);
     }
-    GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = diff;
-    ESP_LOGI(TAG, "Updated share target difficulty to %.4f", diff);
     return ESP_OK;
 }
 
@@ -567,7 +571,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     }
 
     uint64_t now_us = esp_timer_get_time();
-    stratum_timing_record(&conn->timing, share.share_id, now_us);
+    stratum_timing_record(&s_local_timing, share.share_id, now_us);
     if (sent_time_us) *sent_time_us = now_us;
 
     if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending < UINT16_MAX) {
@@ -656,7 +660,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connecting...");
 
-    if (esp_transport_connect(transport, conn_info.host_ip, pool->port, 5000) != ESP_OK) {
+    if (esp_transport_connect(transport, conn_info.host_ip, pool->port, TRANSPORT_TIMEOUT_MS) != ESP_OK) {
         snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
                  sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connection failed");
         esp_transport_close(transport);
@@ -714,7 +718,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     // Await RegisterResponse
     size_t rx_len = 0;
-    err = capnp_read_frame(transport, rx_buf, rx_buf_size, 5000, &rx_len);
+    err = capnp_read_frame(transport, rx_buf, rx_buf_size, TRANSPORT_TIMEOUT_MS, &rx_len);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to receive RegisterResponse: %s", esp_err_to_name(err));
         snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
@@ -752,16 +756,22 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         memcpy(conn->assigned_body, reg_resp.scriptsig_body, conn->assigned_body_len);
     }
     double reg_diff = target_to_diff(reg_resp.initial_target);
-    if (reg_diff >= 0.0001 && reg_diff < (double)UINT32_MAX) {
-        conn->share_diff = reg_diff;
-        memcpy(conn->pool_target, reg_resp.initial_target, 32);
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = reg_diff;
+    if (reg_diff >= MIN_POOL_DIFFICULTY && reg_diff <= MAX_POOL_DIFFICULTY) {
+        double asic_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+        double effective_diff = (reg_diff < asic_diff) ? asic_diff : reg_diff;
+        diff_to_target(effective_diff, conn->pool_target);
+        conn->share_diff = effective_diff;
+        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = effective_diff;
+        ESP_LOGI(TAG, "Set initial pool difficulty: %f (effective: %f)", reg_diff, effective_diff);
     }
 
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
+    const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
+    const char *tls_status = (tls == BUNDLED_CRT) ? " (TLS)" : (tls == CUSTOM_CRT) ? " (TLS Cert)" : "";
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-             sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connected");
+             sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
+             "%s%s", protocol, tls_status);
     ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
              reg_resp.network_magic, conn->assigned_body_len, conn->max_scriptsig_len, conn->share_diff);
@@ -769,17 +779,26 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     // Main frame loop
     esp_err_t run_result = ESP_OK;
     while (1) {
-        if (stratum_reconnect_requested() ||
-            GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
-            GLOBAL_STATE->SYSTEM_MODULE.hardware_fault ||
-            !wifi_is_connected()) {
-            ESP_LOGI(TAG, "Exiting Stratum Local loop (reconnect/paused/wifi)");
+        if (stratum_reconnect_requested()) {
+            ESP_LOGI(TAG, "Reconnect requested");
             run_result = ESP_OK;
             break;
         }
 
+        if (GLOBAL_STATE->SYSTEM_MODULE.mining_paused || GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+            ESP_LOGI(TAG, "Mining paused, disconnecting from Stratum Local pool");
+            run_result = ESP_OK;
+            break;
+        }
+
+        if (!wifi_is_connected()) {
+            ESP_LOGI(TAG, "WiFi disconnected");
+            run_result = ESP_FAIL;
+            break;
+        }
+
         rx_len = 0;
-        err = capnp_read_frame(transport, rx_buf, rx_buf_size, 5000, &rx_len);
+        err = capnp_read_frame(transport, rx_buf, rx_buf_size, TRANSPORT_TIMEOUT_MS, &rx_len);
         if (err == ESP_ERR_TIMEOUT) {
             if (conn->last_job_time_us > 0 &&
                 (esp_timer_get_time() - conn->last_job_time_us) > STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US) {
