@@ -61,7 +61,7 @@ typedef struct {
 } stratum_local_register_resp_t;
 
 typedef struct {
-    uint64_t job_id;
+    uint32_t job_id;
     uint32_t version_rolling_mask;
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
@@ -80,13 +80,13 @@ typedef struct {
     uint64_t total_reward_sats;
     uint64_t fees_sats;
     uint64_t unallocated_reward_sats;
-    uint32_t tx_count;
+    uint16_t tx_count;
     uint32_t coinbase_weight_budget;            // @16 :UInt32 (BIP 141 Weight Units remaining budget)
 } stratum_local_job_t;
 
 typedef struct {
-    uint32_t share_id;
-    uint64_t job_id;
+    uint8_t share_id;
+    uint32_t job_id;
     uint32_t nonce;
     uint32_t ntime;
     uint32_t version;
@@ -98,8 +98,8 @@ typedef struct {
 } stratum_local_submit_share_t;
 
 typedef struct {
-    uint32_t share_id;
-    uint64_t job_id;
+    uint8_t share_id;
+    uint32_t job_id;
     stratum_local_share_status_t status;
     char reason[64];
     bool block_found;

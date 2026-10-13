@@ -37,7 +37,7 @@ typedef struct stratum_local_conn {
     size_t assigned_body_len;
     uint8_t max_scriptsig_len;
     size_t scriptsig_head_len;
-    uint32_t share_id;
+    uint8_t share_id;
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
@@ -283,7 +283,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     miner_job_t *mjob = miner_job_get_slot(conn->job_slot_idx);
     mjob->type = JOB_TYPE_LOCAL;
     mjob->pool_id = (uint8_t)pool_idx;
-    snprintf(mjob->job_id, sizeof(mjob->job_id), "%" PRIu64, job.job_id);
+    snprintf(mjob->job_id, sizeof(mjob->job_id), "%" PRIu32, job.job_id);
     mjob->clean_jobs = is_clean;
     mjob->version = job.version;
     mjob->version_mask = job.version_rolling_mask;
@@ -406,10 +406,10 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
     if (resp.status == STRATUM_LOCAL_SHARE_ACCEPTED) {
         SYSTEM_notify_accepted_share(GLOBAL_STATE);
         if (response_time_ms >= 0) {
-            ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu32 ", job: %" PRIu64 ", %.1f ms)",
+            ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu8 ", job: %" PRIu32 ", %.1f ms)",
                      resp.share_id, resp.job_id, response_time_ms);
         } else {
-            ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu32 ", job: %" PRIu64 ")",
+            ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu8 ", job: %" PRIu32 ")",
                      resp.share_id, resp.job_id);
         }
         if (resp.block_found) {
@@ -426,10 +426,10 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
         }
         SYSTEM_notify_rejected_share(GLOBAL_STATE, reason);
         if (response_time_ms >= 0) {
-            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu32 ", status: %u, reason: %s, %.1f ms)",
+            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu8 ", status: %u, reason: %s, %.1f ms)",
                      resp.share_id, resp.status, reason, response_time_ms);
         } else {
-            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu32 ", status: %u, reason: %s)",
+            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu8 ", status: %u, reason: %s)",
                      resp.share_id, resp.status, reason);
         }
     }
@@ -477,7 +477,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    uint64_t job_id = strtoull(active_job->job_id, NULL, 10);
+    uint32_t job_id = (uint32_t)strtoul(active_job->job_id, NULL, 10);
     uint8_t rolled_counter_bin[32] = {0};
     size_t rolled_counter_hex_len = strlen(active_job->extranonce2);
     size_t rolled_counter_bin_len = rolled_counter_hex_len / 2;
@@ -498,7 +498,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         size_t script_len = 0;
         if (get_payout_script(pool, script, &script_len)) {
             payout_len = build_coinbase_output(payout_buf, sizeof(payout_buf),
-                                               active_job->unallocated_reward_sats, script, script_len);
+                                                active_job->unallocated_reward_sats, script, script_len);
             if (payout_len > 0) {
                 payout_count = 1;
             } else {
@@ -559,7 +559,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu32 " for job %" PRIu64 " (reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, scriptSigTail: %zu bytes)",
+    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, scriptSigTail: %zu bytes)",
              share.share_id, share.job_id, active_job->unallocated_reward_sats,
              share.miner_vout_count, share.miner_vouts_len, share.scriptsig_tail_len);
 

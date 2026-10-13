@@ -56,7 +56,7 @@ enum RegisterStatus {
 
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
-    jobId                 @0 :UInt64;      # Monotonic job sequence ID
+    jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
     # --- 2. Candidate Coinbase Assembly (Leaf 0) ---
@@ -84,9 +84,9 @@ struct MiningJob {
                                            # (Invariant: unallocatedRewardSats = totalRewardSats - sum(templateVouts[i].nValue))
                                            # If 0: server manages payouts; miner submits empty minerVouts
                                            # If > 0: miner specifies minerVouts up to this budget
-    txCount               @15 :UInt32;     # Total transactions included in candidate block
+    txCount               @15 :UInt16;     # Total transactions included in candidate block
     coinbaseWeightBudget  @16 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget; 0 defaults to 4000 WU)
+                                           # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     templateVoutCount     @17 :UInt16;     # Number of serialized TxOuts in templateVouts
 }
 
@@ -95,8 +95,8 @@ struct MiningJob {
 # ==============================================================================
 
 struct SubmitShare {
-    shareId           @0 :UInt32;      # Client sequence ID for ACK correlation
-    jobId             @1 :UInt64;      # References MiningJob.jobId this solve was built upon
+    shareId           @0 :UInt8;       # Client sequence ID for ACK correlation
+    jobId             @1 :UInt32;      # References MiningJob.jobId this solve was built upon
     
     # --- Solved Block Header Fields ---
     nonce             @2 :UInt32;      # Winning 32-bit nonce discovered by ASIC (LE)
@@ -115,8 +115,8 @@ struct SubmitShare {
 # ==============================================================================
 
 struct ShareResponse {
-    shareId           @0 :UInt32;      # Echoes SubmitShare.shareId
-    jobId             @1 :UInt64;      # Echoes SubmitShare.jobId
+    shareId           @0 :UInt8;       # Echoes SubmitShare.shareId
+    jobId             @1 :UInt32;      # Echoes SubmitShare.jobId
     status            @2 :ShareStatus;
     blockFound        @3 :Bool;        # True if share met network nBits and was relayed as a block!
     reason            @4 :Text;        # Human-readable diagnostic description (e.g. "stale-prevhash")
