@@ -32,7 +32,6 @@ typedef struct stratum_local_conn {
     bool registered;
     bool has_target;
     uint8_t pool_target[32];
-    double share_diff;
     uint8_t assigned_body[STRATUM_LOCAL_MAX_BODY_LEN];
     size_t assigned_body_len;
     uint8_t max_scriptsig_len;
@@ -445,20 +444,17 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_FAIL;
     }
 
-    double requested_diff = target_to_diff(target_msg.target);
-    if (requested_diff < MIN_POOL_DIFFICULTY || requested_diff > MAX_POOL_DIFFICULTY) {
-        ESP_LOGW(TAG, "Ignoring out-of-range Stratum Local target diff: %g", requested_diff);
+    double pdiff = target_to_diff(target_msg.target);
+    if (pdiff < MIN_POOL_DIFFICULTY || pdiff > MAX_POOL_DIFFICULTY) {
+        ESP_LOGW(TAG, "Ignoring out-of-range Stratum Local target diff: %g", pdiff);
         return ESP_OK;
     }
 
     if (conn) {
-        double asic_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
-        double effective_diff = (requested_diff < asic_diff) ? asic_diff : requested_diff;
-        diff_to_target(effective_diff, conn->pool_target);
-        conn->share_diff = effective_diff;
+        memcpy(conn->pool_target, target_msg.target, 32);
         conn->has_target = true;
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = effective_diff;
-        ESP_LOGI(TAG, "Set pool difficulty: %f (effective: %f)", requested_diff, effective_diff);
+        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = pdiff;
+        ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
     }
     return ESP_OK;
 }
@@ -682,11 +678,6 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     }
     conn->max_scriptsig_len = 100;
     conn->scriptsig_head_len = 4;
-    double initial_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
-    if (initial_diff <= 0.0) initial_diff = 256.0;
-    diff_to_target(initial_diff, conn->pool_target);
-    conn->share_diff = initial_diff;
-    GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = initial_diff;
 
     pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
     GLOBAL_STATE->transport = transport;
