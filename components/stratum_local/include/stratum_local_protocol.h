@@ -54,7 +54,6 @@ typedef struct {
     char server_agent[64];
     uint8_t scriptsig_body[STRATUM_LOCAL_MAX_BODY_LEN];
     size_t scriptsig_body_len;
-    uint8_t initial_target[32]; // 32-byte LE target
     uint8_t max_scriptsig_len;
     char reject_reason[64];
     uint32_t network_magic;

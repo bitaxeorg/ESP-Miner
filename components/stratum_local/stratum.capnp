@@ -37,11 +37,10 @@ struct RegisterResponse {
     status            @0 :RegisterStatus;
     serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    initialTarget     @3 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
-    scriptSigBody     @4 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
+    scriptSigBody     @3 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
                                     # (Opaque binary; guarantees zero work collision across fleet)
-    maxScriptSigLen   @5 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
-    rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    maxScriptSigLen   @4 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
+    rejectReason      @5 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {

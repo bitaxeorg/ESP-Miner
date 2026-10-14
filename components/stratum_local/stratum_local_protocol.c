@@ -62,9 +62,9 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to RegisterResponse struct (1 data word + 4 pointer words = 5 words)
+    // Word 3: pointer to RegisterResponse struct (1 data word + 3 pointer words = 4 words)
     size_t struct_idx = 0;
-    if (!capnp_resolve_struct_ptr(words, total_words, 3, 5, &struct_idx)) {
+    if (!capnp_resolve_struct_ptr(words, total_words, 3, 4, &struct_idx)) {
         log_decode_failure("RegisterResponse (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -103,22 +103,15 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
         resp->server_agent[cpy] = '\0';
     }
 
-    // ptr 1: initialTarget (Data, 32 bytes)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len)) {
-        if (ptr_len == 32 && ptr_data) {
-            memcpy(resp->initial_target, ptr_data, 32);
-        }
-    }
-
-    // ptr 2: scriptSigBody (Data)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+    // ptr 1: scriptSigBody (Data)
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
         size_t cpy = (ptr_len < sizeof(resp->scriptsig_body)) ? ptr_len : sizeof(resp->scriptsig_body);
         memcpy(resp->scriptsig_body, ptr_data, cpy);
         resp->scriptsig_body_len = cpy;
     }
 
-    // ptr 3: rejectReason (Text, optional)
-    if (ptr_words >= 4 && capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+    // ptr 2: rejectReason (Text, optional)
+    if (ptr_words >= 3 && capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
         if (ptr_data[ptr_len - 1] == '\0') {
             ptr_len--;
         }

@@ -4,7 +4,6 @@
 #include "script_builder.h"
 #include "global_state.h"
 #include "miner_job.h"
-#include "mining.h"
 #include "system.h"
 #include "utils.h"
 #include "stratum_task.h"
@@ -31,6 +30,7 @@ static const char *TAG = "stratum_local";
 
 typedef struct stratum_local_conn {
     bool registered;
+    bool has_target;
     uint8_t pool_target[32];
     double share_diff;
     uint8_t assigned_body[STRATUM_LOCAL_MAX_BODY_LEN];
@@ -204,8 +204,8 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
 
 static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
 {
-    if (!conn || !conn->registered) {
-        ESP_LOGW(TAG, "Ignoring MiningJob: miner not yet registered");
+    if (!conn || !conn->registered || !conn->has_target) {
+        ESP_LOGW(TAG, "Ignoring MiningJob: miner not yet registered or target not yet set");
         return ESP_OK;
     }
 
@@ -456,6 +456,7 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
         double effective_diff = (requested_diff < asic_diff) ? asic_diff : requested_diff;
         diff_to_target(effective_diff, conn->pool_target);
         conn->share_diff = effective_diff;
+        conn->has_target = true;
         GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = effective_diff;
         ESP_LOGI(TAG, "Set pool difficulty: %f (effective: %f)", requested_diff, effective_diff);
     }
@@ -755,15 +756,6 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (conn->assigned_body_len > 0) {
         memcpy(conn->assigned_body, reg_resp.scriptsig_body, conn->assigned_body_len);
     }
-    double reg_diff = target_to_diff(reg_resp.initial_target);
-    if (reg_diff >= MIN_POOL_DIFFICULTY && reg_diff <= MAX_POOL_DIFFICULTY) {
-        double asic_diff = (double)GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
-        double effective_diff = (reg_diff < asic_diff) ? asic_diff : reg_diff;
-        diff_to_target(effective_diff, conn->pool_target);
-        conn->share_diff = effective_diff;
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = effective_diff;
-        ESP_LOGI(TAG, "Set initial pool difficulty: %f (effective: %f)", reg_diff, effective_diff);
-    }
 
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
@@ -772,9 +764,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
              "%s%s", protocol, tls_status);
-    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u, diff: %.4f",
+    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
-             reg_resp.network_magic, conn->assigned_body_len, conn->max_scriptsig_len, conn->share_diff);
+             reg_resp.network_magic, conn->assigned_body_len, conn->max_scriptsig_len);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;
