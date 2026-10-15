@@ -7,8 +7,8 @@
 #include "esp_err.h"
 #include "miner_job.h"
 
-#define STRATUM_LOCAL_MAX_BODY_LEN     100
-#define STRATUM_LOCAL_EXTRANONCE2_LEN  sizeof(uint32_t) // Miner's 32-bit rolled counter in scriptSigTail
+#define STRATUM_LOCAL_MAX_SCRIPTSIG_LEN 100 // BIP 34 standardness budget ceiling
+#define STRATUM_LOCAL_WORKER_NONCE_LEN sizeof(uint32_t) // Fixed 4-byte worker rolling slot
 #define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte
 
 // Top-Level Discriminants (stratum.capnp union)
@@ -52,9 +52,8 @@ typedef struct {
 typedef struct {
     stratum_local_reg_status_t status;
     char server_agent[64];
-    uint8_t scriptsig_body[STRATUM_LOCAL_MAX_BODY_LEN];
-    size_t scriptsig_body_len;
-    uint8_t max_scriptsig_len;
+    uint32_t worker_prefix;                     // Fixed partition prefix assigned to worker inside 32-bit workerNonce (LE)
+    uint8_t nonce_budget;                       // Number of rollable least-significant bits in workerNonce (0..32)
     char reject_reason[64];
     uint32_t network_magic;
 } stratum_local_register_resp_t;
@@ -62,6 +61,7 @@ typedef struct {
 typedef struct {
     uint32_t job_id;
     uint32_t version_rolling_mask;
+    uint32_t coinbase_version;                  // consensus wire order (LE; e.g. 2)
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
     uint32_t coinbase_sequence;                 // consensus wire order (LE)
@@ -69,6 +69,8 @@ typedef struct {
     size_t template_vouts_len;
     uint16_t template_vout_count;
     uint32_t coinbase_locktime;                 // consensus wire order (LE)
+    const uint8_t *scriptsig_tail;              // optional trailing scriptSig bytes
+    size_t scriptsig_tail_len;
     const uint8_t *merkle_path;                 // view into contiguous (count * 32) bytes in payload
     size_t merkle_path_count;
     uint32_t version;
@@ -76,11 +78,11 @@ typedef struct {
     uint32_t ntime;                             // consensus wire order (LE)
     uint32_t nbits;
     uint32_t height;
-    uint64_t total_reward_sats;
-    uint64_t fees_sats;
-    uint64_t unallocated_reward_sats;
+    uint64_t total_sats;
+    uint64_t unallocated_sats;
     uint16_t tx_count;
-    uint32_t coinbase_weight_budget;            // @16 :UInt32 (BIP 141 Weight Units remaining budget)
+    uint32_t coinbase_weight_budget;            // BIP 141 Weight Units remaining budget
+    uint8_t graffiti_budget;
 } stratum_local_job_t;
 
 typedef struct {
@@ -90,8 +92,9 @@ typedef struct {
     uint32_t ntime;
     uint32_t version;
     uint16_t miner_vout_count;
-    const uint8_t *scriptsig_tail;
-    size_t scriptsig_tail_len;
+    uint32_t worker_nonce;                      // Fixed 4-byte LE worker rolling slot (workerPrefix | (counter & mask))
+    const uint8_t *graffiti;                    // Miner vanity text (empty if graffitiBudget == 0)
+    size_t graffiti_len;
     const uint8_t *miner_vouts;                 // serialized TxOuts concatenated
     size_t miner_vouts_len;
 } stratum_local_submit_share_t;

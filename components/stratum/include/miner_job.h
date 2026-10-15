@@ -52,6 +52,10 @@ typedef struct {
 
     // Stratum Local unallocated block reward in satoshis
     uint64_t         unallocated_reward_sats;
+
+    // Stratum Local worker partitioning
+    uint32_t         worker_prefix;
+    uint8_t          nonce_budget;
 } miner_job_t;
 
 // Pre-allocated ring buffer pool helpers
@@ -60,7 +64,13 @@ miner_job_t *miner_job_get_slot(size_t index);
 
 static inline bool miner_job_is_rollable(const miner_job_t *job)
 {
-    return (job != NULL) && (job->extranonce2_len > 0) && (job->coinbase_prefix_len > 0);
+    if (job == NULL || job->extranonce2_len == 0 || job->coinbase_prefix_len == 0) {
+        return false;
+    }
+    if (job->type == JOB_TYPE_LOCAL && job->nonce_budget == 0) {
+        return false;
+    }
+    return true;
 }
 
 #endif /* MINER_JOB_H_ */

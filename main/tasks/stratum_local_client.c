@@ -18,6 +18,7 @@
 #include "esp_timer.h"
 #include "esp_mac.h"
 #include "esp_psram.h"
+#include "difficulty_controller.h"
 #include <string.h>
 #include <ctype.h>
 #include <inttypes.h>
@@ -32,10 +33,8 @@ typedef struct stratum_local_conn {
     bool registered;
     bool has_target;
     uint8_t pool_target[32];
-    uint8_t assigned_body[STRATUM_LOCAL_MAX_BODY_LEN];
-    size_t assigned_body_len;
-    uint8_t max_scriptsig_len;
-    size_t scriptsig_head_len;
+    uint32_t worker_prefix;
+    uint8_t nonce_budget;
     uint8_t share_id;
     size_t job_slot_idx;
     int64_t last_job_time_us;
@@ -225,50 +224,36 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     size_t payout_len = 0;
     size_t payout_count = 0;
 
-    if (job.unallocated_reward_sats > 0) {
+    if (job.unallocated_sats > 0) {
         uint8_t script[MAX_SCRIPTPUBKEY_LEN];
         size_t script_len = 0;
         if (get_payout_script(pool, script, &script_len)) {
             payout_len = build_coinbase_output(payout_buf, sizeof(payout_buf),
-                                               job.unallocated_reward_sats, script, script_len);
+                                               job.unallocated_sats, script, script_len);
             if (payout_len > 0) {
                 payout_count = 1;
             } else {
                 ESP_LOGE(TAG, "Failed to serialize coinbase payout output");
             }
         } else {
-            ESP_LOGW(TAG, "No valid payout address found for %" PRIu64 " unallocated reward sats",
-                     job.unallocated_reward_sats);
+            ESP_LOGW(TAG, "No valid payout address found for %" PRIu64 " unallocated sats",
+                     job.unallocated_sats);
         }
     }
 
-    // Headroom and scriptSig calculation
-    size_t max_ss = conn->max_scriptsig_len;
-    size_t head_len = job.scriptsig_head_len;
-    size_t body_len = conn->assigned_body_len;
-    if (head_len + body_len + STRATUM_LOCAL_EXTRANONCE2_LEN > max_ss) {
-        ESP_LOGE(TAG, "Insufficient scriptSig headroom: max=%zu, head=%zu, body=%zu",
-                 max_ss, head_len, body_len);
-        return ESP_OK;
-    }
-
-    conn->scriptsig_head_len = head_len;
-
-    size_t headroom = max_ss - head_len - body_len - STRATUM_LOCAL_EXTRANONCE2_LEN;
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
-    if (graffiti_len > headroom) {
-        graffiti_len = headroom;
+    if (graffiti_len > job.graffiti_budget) {
+        graffiti_len = job.graffiti_budget;
     }
 
-    size_t total_ss_len = head_len + body_len + graffiti_len + STRATUM_LOCAL_EXTRANONCE2_LEN;
+    size_t head_len = job.scriptsig_head_len;
+    size_t tail_len = job.scriptsig_tail_len;
+    size_t total_ss_len = head_len + STRATUM_LOCAL_WORKER_NONCE_LEN + graffiti_len + tail_len;
 
-    // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 1.2):
-    // Invariant: added_weight = (len(scriptSigTail) + len(payoutOutputs)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
-    // Minimal extranonce2: STRATUM_LOCAL_EXTRANONCE2_LEN bytes. Local graffiti: graffiti_len bytes.
-    size_t added_tail_len = STRATUM_LOCAL_EXTRANONCE2_LEN + graffiti_len;
-    size_t added_payout_len = payout_count ? payout_len : 0;
-    size_t added_wu = (added_tail_len + added_payout_len) * BIP141_WITNESS_SCALE_FACTOR;
+    // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 4.3):
+    // Invariant: added_wu = (4 + len(graffiti) + len(minerVouts)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
+    size_t added_wu = (STRATUM_LOCAL_WORKER_NONCE_LEN + graffiti_len + (payout_count ? payout_len : 0)) * BIP141_WITNESS_SCALE_FACTOR;
 
     if (added_wu > job.coinbase_weight_budget) {
         ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
@@ -289,12 +274,14 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->ntime = job.ntime;
     mjob->nbits = job.nbits;
     memcpy(mjob->pool_target, conn->pool_target, 32);
-    mjob->unallocated_reward_sats = (payout_count > 0) ? job.unallocated_reward_sats : 0;
+    mjob->unallocated_reward_sats = (payout_count > 0) ? job.unallocated_sats : 0;
+    mjob->worker_prefix = conn->worker_prefix;
+    mjob->nonce_budget = conn->nonce_budget;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
     mjob->extranonce1_len = 0;
     memset(mjob->extranonce1, 0, sizeof(mjob->extranonce1));
-    mjob->extranonce2_len = (uint8_t)STRATUM_LOCAL_EXTRANONCE2_LEN; // rolled extranonce2
+    mjob->extranonce2_len = (uint8_t)STRATUM_LOCAL_WORKER_NONCE_LEN;
 
     if (job.merkle_path_count > MAX_MERKLE_BRANCHES) {
         ESP_LOGE(TAG, "Merkle path count %zu exceeds MAX_MERKLE_BRANCHES (%d); rejecting job",
@@ -307,12 +294,12 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     // Build coinbase_prefix:
-    // [4B nVersion=2] || [1B vinCount=1] || [32B prevout null hash] || [4B prevout 0xFFFFFFFF] ||
-    // [CompactSize scriptSig_len] || [scriptSigHead] || [scriptSigBody] || [miner_graffiti]
+    // [4B nVersion=coinbaseVersion] || [1B vinCount=1] || [32B prevout null hash] || [4B prevout 0xFFFFFFFF] ||
+    // [CompactSize scriptSig_len] || [scriptSigHead]
     if (mjob->coinbase_prefix) {
         uint8_t *pfx = mjob->coinbase_prefix;
         size_t pfx_off = 0;
-        uint32_t nVer = 2;
+        uint32_t nVer = job.coinbase_version;
         memcpy(pfx + pfx_off, &nVer, 4);
         pfx_off += 4;
         pfx[pfx_off++] = 0x01; // vinCount = 1
@@ -326,24 +313,24 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
             memcpy(pfx + pfx_off, job.scriptsig_head, head_len);
             pfx_off += head_len;
         }
-        if (body_len > 0) {
-            memcpy(pfx + pfx_off, conn->assigned_body, body_len);
-            pfx_off += body_len;
-        }
-        if (graffiti_len > 0) {
-            memcpy(pfx + pfx_off, graffiti, graffiti_len);
-            pfx_off += graffiti_len;
-        }
         mjob->coinbase_prefix_len = (uint16_t)pfx_off;
     } else {
         mjob->coinbase_prefix_len = 0;
     }
 
     // Build coinbase_suffix:
-    // [4B coinbaseSequence] || [CompactSize voutCount] || [miner_vouts] || [template_vouts] || [4B coinbaseLockTime]
+    // [miner_graffiti] || [scriptSigTail] || [4B coinbaseSequence] || [CompactSize voutCount] || [miner_vouts] || [template_vouts] || [4B coinbaseLockTime]
     if (mjob->coinbase_suffix) {
         uint8_t *sfx = mjob->coinbase_suffix;
         size_t sfx_off = 0;
+        if (graffiti_len > 0) {
+            memcpy(sfx + sfx_off, graffiti, graffiti_len);
+            sfx_off += graffiti_len;
+        }
+        if (tail_len > 0 && job.scriptsig_tail) {
+            memcpy(sfx + sfx_off, job.scriptsig_tail, tail_len);
+            sfx_off += tail_len;
+        }
         uint32_t nSeq = job.coinbase_sequence;
         memcpy(sfx + sfx_off, &nSeq, 4);
         sfx_off += 4;
@@ -455,6 +442,7 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
         conn->has_target = true;
         GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = pdiff;
         ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
+        difficulty_controller_update(GLOBAL_STATE);
     }
     return ESP_OK;
 }
@@ -475,11 +463,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     }
 
     uint32_t job_id = (uint32_t)strtoul(active_job->job_id, NULL, 10);
-    uint8_t rolled_counter_bin[32] = {0};
-    size_t rolled_counter_hex_len = strlen(active_job->extranonce2);
-    size_t rolled_counter_bin_len = rolled_counter_hex_len / 2;
-    if (rolled_counter_bin_len > sizeof(rolled_counter_bin)) rolled_counter_bin_len = sizeof(rolled_counter_bin);
-    hex2bin(active_job->extranonce2, rolled_counter_bin, rolled_counter_bin_len);
+    uint32_t worker_nonce = 0;
+    hex2bin(active_job->extranonce2, (uint8_t *)&worker_nonce, sizeof(worker_nonce));
 
     const PoolConfig *pool = (active_job->pool_id < MAX_POOLS)
         ? &GLOBAL_STATE->SYSTEM_MODULE.pools[active_job->pool_id]
@@ -507,33 +492,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         }
     }
 
-    // Assemble scriptSigTail payload for SubmitShare:
-    // Per Stratum Local spec (Sections 3.1 & 7.1), coinbase scriptSig is:
-    // [scriptSigHead] || [scriptSigBody] || [SubmitShare.scriptSigTail]
-    // scriptSigTail is composed of miner graffiti + rolled counter.
-    uint8_t scriptsig_tail[128] = {0};
-    size_t scriptsig_tail_len = 0;
-
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
-    size_t max_ss = conn->max_scriptsig_len;
-    size_t head_len = conn->scriptsig_head_len;
-    size_t body_len = conn->assigned_body_len;
-    size_t headroom = (max_ss > head_len + body_len + STRATUM_LOCAL_EXTRANONCE2_LEN)
-        ? (max_ss - head_len - body_len - STRATUM_LOCAL_EXTRANONCE2_LEN)
-        : 0;
-    if (graffiti_len > headroom) {
-        graffiti_len = headroom;
-    }
-    if (graffiti_len > sizeof(scriptsig_tail) - rolled_counter_bin_len) {
-        graffiti_len = sizeof(scriptsig_tail) - rolled_counter_bin_len;
-    }
-    if (graffiti_len > 0) {
-        memcpy(scriptsig_tail, graffiti, graffiti_len);
-        scriptsig_tail_len += graffiti_len;
-    }
-    memcpy(scriptsig_tail + scriptsig_tail_len, rolled_counter_bin, rolled_counter_bin_len);
-    scriptsig_tail_len += rolled_counter_bin_len;
 
     stratum_local_submit_share_t share = {
         .share_id = ++conn->share_id,
@@ -542,8 +502,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .ntime = active_job->ntime,
         .version = rolled_version,
         .miner_vout_count = (uint16_t)payout_count,
-        .scriptsig_tail = scriptsig_tail,
-        .scriptsig_tail_len = scriptsig_tail_len,
+        .worker_nonce = worker_nonce,
+        .graffiti = (graffiti_len > 0) ? (const uint8_t *)graffiti : NULL,
+        .graffiti_len = graffiti_len,
         .miner_vouts = (payout_count > 0) ? payout_buf : NULL,
         .miner_vouts_len = payout_len
     };
@@ -556,9 +517,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, scriptSigTail: %zu bytes)",
-             share.share_id, share.job_id, active_job->unallocated_reward_sats,
-             share.miner_vout_count, share.miner_vouts_len, share.scriptsig_tail_len);
+    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (workerNonce: 0x%08" PRIx32 ", reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes)",
+             share.share_id, share.job_id, share.worker_nonce, active_job->unallocated_reward_sats,
+             share.miner_vout_count, share.miner_vouts_len, share.graffiti_len);
 
     esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 2000);
     if (err != ESP_OK) {
@@ -676,9 +637,6 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         esp_transport_destroy(transport);
         return ESP_ERR_NO_MEM;
     }
-    conn->max_scriptsig_len = 100;
-    conn->scriptsig_head_len = 4;
-
     pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
     GLOBAL_STATE->transport = transport;
     s_local_conn = conn;
@@ -742,12 +700,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_FAIL;
     }
 
-    conn->max_scriptsig_len = (reg_resp.max_scriptsig_len > 0) ? reg_resp.max_scriptsig_len : 100;
-    conn->assigned_body_len = reg_resp.scriptsig_body_len;
-    if (conn->assigned_body_len > 0) {
-        memcpy(conn->assigned_body, reg_resp.scriptsig_body, conn->assigned_body_len);
-    }
-
+    conn->worker_prefix = reg_resp.worker_prefix;
+    conn->nonce_budget = reg_resp.nonce_budget;
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
     const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
@@ -755,9 +709,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
              "%s%s", protocol, tls_status);
-    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", body len: %zu, max scriptSig: %u",
+    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", prefix: 0x%08" PRIx32 ", budget: %u bits",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
-             reg_resp.network_magic, conn->assigned_body_len, conn->max_scriptsig_len);
+             reg_resp.network_magic, conn->worker_prefix, conn->nonce_budget);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;

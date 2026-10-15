@@ -134,6 +134,7 @@ TEST_CASE("stratum local jobs preserve unallocated reward and source type",
         .version = 0x20000004, .version_mask = 0x1fffe000,
         .ntime = 0x64658bd8, .nbits = 0x1705dd01,
         .pool_id = 1, .extranonce2_len = 4,
+        .nonce_budget = 32,
         .unallocated_reward_sats = 313071759ULL,
     };
     diff_to_target(16384.0, source.pool_target);

@@ -9,7 +9,9 @@
 extern "C" {
 #endif
 
-#define MAX_SCRIPTPUBKEY_LEN 64
+#ifndef MAX_SCRIPTPUBKEY_LEN
+#define MAX_SCRIPTPUBKEY_LEN 34
+#endif
 #define MAX_COINBASE_OUTPUT_LEN 96
 
 /**

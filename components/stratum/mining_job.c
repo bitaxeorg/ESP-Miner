@@ -29,8 +29,16 @@ bool mining_build_asic_job(const miner_job_t *source, uint64_t extranonce2,
             return false;
         }
         uint8_t extranonce2_bytes[ASIC_JOB_EXTRANONCE2_SIZE] = {0};
-        for (size_t i = 0; i < extranonce2_length && i < sizeof(extranonce2); ++i) {
-            extranonce2_bytes[i] = (uint8_t)(extranonce2 >> (8 * i));
+        if (source->type == JOB_TYPE_LOCAL) {
+            uint32_t mask = (source->nonce_budget == 0) ? 0 :
+                (source->nonce_budget >= 32) ? 0xFFFFFFFFU : ((1U << source->nonce_budget) - 1);
+            uint32_t worker_nonce = source->worker_prefix | ((uint32_t)extranonce2 & mask);
+            memcpy(extranonce2_bytes, &worker_nonce, sizeof(worker_nonce));
+            extranonce2_length = sizeof(worker_nonce);
+        } else {
+            for (size_t i = 0; i < extranonce2_length && i < sizeof(extranonce2); ++i) {
+                extranonce2_bytes[i] = (uint8_t)(extranonce2 >> (8 * i));
+            }
         }
         bin2hex(extranonce2_bytes, extranonce2_length, job.extranonce2, sizeof(job.extranonce2));
         uint8_t coinbase_hash[32];
