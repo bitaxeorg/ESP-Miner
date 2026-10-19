@@ -213,18 +213,31 @@ static void setup_ble_apply_pool_url(cJSON *root, const char *value)
 {
     const char *tcp_prefix = "stratum+tcp://";
     const char *tls_prefix = "stratum+tls://";
-    const char *ssl_prefix = "stratum+ssl://";
+    const char *local_prefix = "stratum-local://";
+    const char *local_tls_prefix = "stratum-local+tls://";
     const char *host = value;
+    uint16_t default_port = 0;
 
-    if (strncasecmp(host, tcp_prefix, strlen(tcp_prefix)) == 0) {
-        host += strlen(tcp_prefix);
+    if (strncasecmp(host, local_tls_prefix, strlen(local_tls_prefix)) == 0) {
+        host += strlen(local_tls_prefix);
+        setup_ble_json_set_string(root, "stratumProtocol", "LOCAL");
+        setup_ble_json_set_number(root, "stratumTLS", BUNDLED_CRT);
+        default_port = 4332;
+    } else if (strncasecmp(host, local_prefix, strlen(local_prefix)) == 0) {
+        host += strlen(local_prefix);
+        setup_ble_json_set_string(root, "stratumProtocol", "LOCAL");
         setup_ble_json_set_number(root, "stratumTLS", DISABLED);
+        default_port = 3332;
+    } else if (strncasecmp(host, tcp_prefix, strlen(tcp_prefix)) == 0) {
+        host += strlen(tcp_prefix);
+        setup_ble_json_set_string(root, "stratumProtocol", "SV1");
+        setup_ble_json_set_number(root, "stratumTLS", DISABLED);
+        default_port = 3333;
     } else if (strncasecmp(host, tls_prefix, strlen(tls_prefix)) == 0) {
         host += strlen(tls_prefix);
+        setup_ble_json_set_string(root, "stratumProtocol", "SV1");
         setup_ble_json_set_number(root, "stratumTLS", BUNDLED_CRT);
-    } else if (strncasecmp(host, ssl_prefix, strlen(ssl_prefix)) == 0) {
-        host += strlen(ssl_prefix);
-        setup_ble_json_set_number(root, "stratumTLS", BUNDLED_CRT);
+        default_port = 3333;
     }
 
     char normalized[SETUP_BLE_MAX_POOL_URL_LEN + 1];
@@ -244,6 +257,8 @@ static void setup_ble_apply_pool_url(cJSON *root, const char *value)
                 setup_ble_json_set_number(root, "stratumPort", port);
             }
         }
+    } else if (default_port != 0 && !setup_ble_state.written[SETUP_BLE_FIELD_POOL_PORT]) {
+        setup_ble_json_set_number(root, "stratumPort", default_port);
     }
 
     setup_ble_json_set_string(root, "stratumURL", normalized);

@@ -161,3 +161,37 @@ TEST_CASE("stratum local jobs preserve unallocated reward and source type",
     TEST_ASSERT_EQUAL_MEMORY(expected_merkle, job.merkle_root, 32);
 }
 
+TEST_CASE("stratum local workerNonce partitioning bitwise masking",
+          "[mining][asic-job]")
+{
+    miner_job_t source = {
+        .type = JOB_TYPE_LOCAL,
+        .job_id = "part1",
+        .extranonce2_len = 4,
+    };
+    asic_job_t job;
+
+    // Case 1: nonce_budget = 16 bits, worker_prefix = 0x12345678, extranonce2 counter = 0x0005
+    // mask = 0x0000FFFF. (0x12345678 & ~0xFFFF) | 0x0005 = 0x12340005
+    // In LE: 0x05, 0x00, 0x34, 0x12 => hex "05003412"
+    source.worker_prefix = 0x12345678;
+    source.nonce_budget = 16;
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x0005ULL, 0, &job));
+    TEST_ASSERT_EQUAL_STRING("05003412", job.extranonce2);
+
+    // Case 2: nonce_budget = 0 (solo / fixed workerNonce), worker_prefix = 0xdeadbeef
+    // Counter must be ignored completely. worker_nonce = 0xdeadbeef
+    // In LE: 0xef, 0xbe, 0xad, 0xde => hex "efbeadde"
+    source.worker_prefix = 0xdeadbeef;
+    source.nonce_budget = 0;
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x9999ULL, 0, &job));
+    TEST_ASSERT_EQUAL_STRING("efbeadde", job.extranonce2);
+
+    // Case 3: nonce_budget = 32 (full 32-bit rollable space)
+    // worker_prefix is entirely overwritten by extranonce2
+    source.worker_prefix = 0xdeadbeef;
+    source.nonce_budget = 32;
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x01020304ULL, 0, &job));
+    TEST_ASSERT_EQUAL_STRING("04030201", job.extranonce2);
+}
+

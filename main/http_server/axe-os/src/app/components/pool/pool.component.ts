@@ -393,27 +393,34 @@ export class PoolComponent implements OnInit {
     const urlControl = poolGroup.get('stratumURL');
     const portControl = poolGroup.get('stratumPort');
     const tlsControl = poolGroup.get('stratumTLS');
+    const protoControl = poolGroup.get('stratumProtocol');
     if (!urlControl || !portControl || !tlsControl) return;
 
     let urlValue = urlControl.value?.trim() || '';
     if (!urlValue) return;
 
     const prefixes = [
-      { prefix: 'stratum+tcp://', tlsMode: false },
-      { prefix: 'stratum+tls://', tlsMode: true },
-      { prefix: 'stratum+ssl://', tlsMode: true }
+      { prefix: 'stratum-local+tls://', tlsMode: true, protocol: 'LOCAL', defaultPort: 4332 },
+      { prefix: 'stratum-local://', tlsMode: false, protocol: 'LOCAL', defaultPort: 3332 },
+      { prefix: 'stratum+tcp://', tlsMode: false, protocol: 'SV1', defaultPort: 3333 },
+      { prefix: 'stratum+tls://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 }
     ] as const;
 
-    const matched = prefixes.find(({ prefix }) => urlValue.startsWith(prefix));
+    const matched = prefixes.find(({ prefix }) => urlValue.toLowerCase().startsWith(prefix));
     if (matched) {
       urlValue = urlValue.slice(matched.prefix.length);
       tlsControl.setValue(+matched.tlsMode);
+      if (protoControl && matched.protocol) {
+        protoControl.setValue(matched.protocol);
+      }
     }
 
     const { cleanUrl, port } = this.extractPort(urlValue);
 
     if (port !== undefined) {
       portControl.setValue(port);
+    } else if (matched && matched.defaultPort && (!portControl.value || portControl.value === 3333 || portControl.value === 3332 || portControl.value === 4332)) {
+      portControl.setValue(matched.defaultPort);
     }
     urlControl.setValue(cleanUrl);
     urlControl.markAsDirty();

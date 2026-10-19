@@ -32,7 +32,7 @@ bool mining_build_asic_job(const miner_job_t *source, uint64_t extranonce2,
         if (source->type == JOB_TYPE_LOCAL) {
             uint32_t mask = (source->nonce_budget == 0) ? 0 :
                 (source->nonce_budget >= 32) ? 0xFFFFFFFFU : ((1U << source->nonce_budget) - 1);
-            uint32_t worker_nonce = source->worker_prefix | ((uint32_t)extranonce2 & mask);
+            uint32_t worker_nonce = (source->worker_prefix & ~mask) | ((uint32_t)extranonce2 & mask);
             memcpy(extranonce2_bytes, &worker_nonce, sizeof(worker_nonce));
             extranonce2_length = sizeof(worker_nonce);
         } else {

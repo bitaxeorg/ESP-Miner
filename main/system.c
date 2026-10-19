@@ -102,13 +102,40 @@ static void parse_pool_config_json(const char *json_str, PoolConfig *cfg, int in
 
     item = cJSON_GetObjectItem(root, "stratumURL");
     if (item && cJSON_IsString(item)) {
+        const char *u = item->valuestring;
+        const char *local_tls = "stratum-local+tls://";
+        const char *local_tcp = "stratum-local://";
+        const char *s_tcp = "stratum+tcp://";
+        const char *s_tls = "stratum+tls://";
+        if (strncasecmp(u, local_tls, strlen(local_tls)) == 0) {
+            u += strlen(local_tls);
+            cfg->protocol = STRATUM_PROTOCOL_LOCAL;
+            if (cfg->tls == DISABLED) cfg->tls = BUNDLED_CRT;
+        } else if (strncasecmp(u, local_tcp, strlen(local_tcp)) == 0) {
+            u += strlen(local_tcp);
+            cfg->protocol = STRATUM_PROTOCOL_LOCAL;
+        } else if (strncasecmp(u, s_tcp, strlen(s_tcp)) == 0) {
+            u += strlen(s_tcp);
+            cfg->protocol = STRATUM_PROTOCOL_V1;
+        } else if (strncasecmp(u, s_tls, strlen(s_tls)) == 0) {
+            u += strlen(s_tls);
+            cfg->protocol = STRATUM_PROTOCOL_V1;
+            if (cfg->tls == DISABLED) cfg->tls = BUNDLED_CRT;
+        }
         free(cfg->url);
-        cfg->url = strdup(item->valuestring);
+        cfg->url = strdup(u);
     }
 
     item = cJSON_GetObjectItem(root, "stratumPort");
     if (item && cJSON_IsNumber(item)) {
         cfg->port = item->valueint;
+    }
+    if (cfg->port == 0) {
+        if (cfg->protocol == STRATUM_PROTOCOL_LOCAL) {
+            cfg->port = (cfg->tls != DISABLED) ? 4332 : 3332;
+        } else {
+            cfg->port = 3333;
+        }
     }
 
     item = cJSON_GetObjectItem(root, "stratumUser");
