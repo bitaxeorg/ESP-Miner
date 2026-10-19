@@ -21,20 +21,20 @@ extern "C" {
 typedef enum {
     CAPNP_PTR_STRUCT = 0,
     CAPNP_PTR_LIST   = 1,
-    CAPNP_PTR_FAR    = 2,
-    CAPNP_PTR_OTHER  = 3
+    CAPNP_PTR_FAR    = 2, // Unused in Stratum Local (single-segment only)
+    CAPNP_PTR_OTHER  = 3  // Unused in Stratum Local (capabilities / RPC)
 } capnp_ptr_type_t;
 
 // Cap'n Proto List Element Sizes (bits 32..34 of list pointer word)
 typedef enum {
-    CAPNP_ELEM_SIZE_VOID      = 0,
-    CAPNP_ELEM_SIZE_1BIT      = 1,
-    CAPNP_ELEM_SIZE_1BYTE     = 2, // Data, Text
-    CAPNP_ELEM_SIZE_2BYTE     = 3,
-    CAPNP_ELEM_SIZE_4BYTE     = 4,
-    CAPNP_ELEM_SIZE_8BYTE     = 5,
-    CAPNP_ELEM_SIZE_POINTER   = 6, // List of pointers (e.g. List(Data), List(Text))
-    CAPNP_ELEM_SIZE_COMPOSITE = 7  // Inline composite (List of structs)
+    CAPNP_ELEM_SIZE_VOID      = 0, // Unused in Stratum Local
+    CAPNP_ELEM_SIZE_1BIT      = 1, // Unused in Stratum Local
+    CAPNP_ELEM_SIZE_1BYTE     = 2, // Data, Text (used in Stratum Local)
+    CAPNP_ELEM_SIZE_2BYTE     = 3, // Unused in Stratum Local
+    CAPNP_ELEM_SIZE_4BYTE     = 4, // Unused in Stratum Local
+    CAPNP_ELEM_SIZE_8BYTE     = 5, // Unused in Stratum Local
+    CAPNP_ELEM_SIZE_POINTER   = 6, // Unused in Stratum Local (raw Data blobs used)
+    CAPNP_ELEM_SIZE_COMPOSITE = 7  // Unused in Stratum Local (raw Data blobs used)
 } capnp_elem_size_t;
 
 // --- Primitive Little-Endian Accessors ---
@@ -166,35 +166,6 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
 bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                             const uint8_t **out_data, size_t *out_len);
 
-/**
- * @brief Resolve an inline composite list pointer at words[ptr_idx].
- * Validates element size (composite) and reads the tag word.
- *
- * @param words Pointer to 64-bit word array.
- * @param total_words Total number of words in the frame.
- * @param ptr_idx Index of the pointer word.
- * @param[out] out_tag_idx Index of the tag word in words array.
- * @param[out] out_elem_count Element count from the tag word.
- * @return true if valid composite list pointer, false otherwise.
- */
-bool capnp_resolve_composite_list_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
-                                      size_t *out_tag_idx, uint32_t *out_elem_count);
-
-/**
- * @brief Resolve a List(Data) pointer at words[ptr_idx].
- * Handles both pointer lists (elem_size == 6) and inline composite lists (elem_size == 7).
- * A null pointer (ptr == 0) or count == 0 resolves successfully as an empty list
- * (*out_first_elem_ptr_idx = 0, *out_count = 0).
- *
- * @param words Pointer to 64-bit word array (must be 8-byte aligned).
- * @param total_words Total number of words in the frame.
- * @param ptr_idx Index of the list pointer word.
- * @param[out] out_first_elem_ptr_idx Index of the first Data pointer in words array.
- * @param[out] out_count Number of Data elements in the list.
- * @return true if valid List(Data) pointer or null within bounds, false otherwise.
- */
-bool capnp_resolve_data_list_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
-                                 size_t *out_first_elem_ptr_idx, uint32_t *out_count);
 
 // --- Framing & Transport I/O ---
 

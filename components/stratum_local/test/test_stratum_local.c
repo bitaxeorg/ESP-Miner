@@ -578,11 +578,4 @@ TEST_CASE("capnp_wire null pointer resolution", "[stratum_local]")
     TEST_ASSERT_TRUE(capnp_resolve_data_ptr(words, 2, 0, &data, &data_len));
     TEST_ASSERT_NULL(data);
     TEST_ASSERT_EQUAL(0, data_len);
-
-    // Resolving null List pointer
-    size_t first_elem_idx = 999;
-    uint32_t count = 999;
-    TEST_ASSERT_TRUE(capnp_resolve_data_list_ptr(words, 2, 1, &first_elem_idx, &count));
-    TEST_ASSERT_EQUAL(0, first_elem_idx);
-    TEST_ASSERT_EQUAL(0, count);
 }

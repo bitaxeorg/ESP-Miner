@@ -4,14 +4,12 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "coinbase_decoder.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#ifndef MAX_SCRIPTPUBKEY_LEN
-#define MAX_SCRIPTPUBKEY_LEN 34
-#endif
 #define MAX_COINBASE_OUTPUT_LEN 96
 
 /**

@@ -47,7 +47,6 @@ bool calculate_coinbase_tx_hash_bin(const uint8_t *prefix, size_t prefix_len,
     return true;
 }
 
-
 void calculate_merkle_root_hash(const uint8_t coinbase_tx_hash[32], const uint8_t merkle_branches[][32], const int num_merkle_branches, uint8_t dest[32])
 {
     uint8_t both_merkles[64];
