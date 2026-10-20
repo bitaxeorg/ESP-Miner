@@ -89,27 +89,6 @@ static bool get_payout_script(const PoolConfig *pool, uint8_t *script, size_t *s
         }
     }
 
-    if (pool->user && pool->user[0] != '\0') {
-        char user_addr[128];
-        const char *start = pool->user;
-        while (isspace((unsigned char)*start)) start++;
-        size_t len = strlen(start);
-        while (len > 0 && isspace((unsigned char)start[len - 1])) len--;
-        if (len > 0 && len < sizeof(user_addr)) {
-            memcpy(user_addr, start, len);
-            user_addr[len] = '\0';
-            char *dot = strchr(user_addr, '.');
-            if (dot) *dot = '\0';
-            char *colon = strchr(user_addr, ':');
-            if (colon) *colon = '\0';
-
-            if (address_to_scriptpubkey(user_addr, script, script_len) == 0) {
-                ESP_LOGD(TAG, "Resolved user address '%s' as payout (script len: %zu)", user_addr, *script_len);
-                return true;
-            }
-        }
-    }
-
     return false;
 }
 

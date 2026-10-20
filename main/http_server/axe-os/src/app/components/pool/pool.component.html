@@ -236,7 +236,7 @@
                   <label [htmlFor]="'payoutAddress_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
                     <tooltip-text-icon
                       text="Payout Address"
-                      tooltip="Bitcoin address for mining rewards. If left empty, the stratumUser address is used if valid."
+                      tooltip="Optional Bitcoin address for mining rewards. Leave empty if the server manages payouts directly (delegated mode)."
                     />
                   </label>
                   <div class="w-full md:w-10/12">
@@ -270,21 +270,21 @@
                 <div [hidden]="!showAdvancedOptions[poolControl.get('id')?.value]" class="pt-3 flex flex-col gap-4">
                   <!-- SV1-only options (below the fold) -->
                   @if (!isPoolV2Enabled(i)) {
-                    <!-- Suggested Difficulty -->
-                    <div class="flex flex-col md:flex-row md:items-center gap-2">
-                      <label [htmlFor]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
-                        <tooltip-text-icon
-                          text="Suggested Difficulty"
-                          tooltip="Used to indicate a preference for share difficulty to the pool. Servers are not required to honour this request, even if they support the stratum method. (0 to disable)"
-                        />
-                      </label>
-                      <div class="w-full md:w-10/12">
-                        <input class="input-text" [id]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" formControlName="stratumSuggestedDifficulty" type="number" />
-                      </div>
-                    </div>
-
-                    <!-- Extranonce Subscribe -->
                     @if (!isPoolLocal(i)) {
+                      <!-- Suggested Difficulty -->
+                      <div class="flex flex-col md:flex-row md:items-center gap-2">
+                        <label [htmlFor]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
+                          <tooltip-text-icon
+                            text="Suggested Difficulty"
+                            tooltip="Used to indicate a preference for share difficulty to the pool. Servers are not required to honour this request, even if they support the stratum method. (0 to disable)"
+                          />
+                        </label>
+                        <div class="w-full md:w-10/12">
+                          <input class="input-text" [id]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" formControlName="stratumSuggestedDifficulty" type="number" />
+                        </div>
+                      </div>
+
+                      <!-- Extranonce Subscribe -->
                       <div class="flex flex-col md:flex-row md:items-center gap-2">
                         <label [htmlFor]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
                           <tooltip-text-icon
