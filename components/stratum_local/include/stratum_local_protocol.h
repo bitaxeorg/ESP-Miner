@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include "esp_err.h"
 #include "miner_job.h"
+#include "leb4.h"
 
 #define STRATUM_LOCAL_MAX_SCRIPTSIG_LEN 100 // BIP 34 standardness budget ceiling
 #define STRATUM_LOCAL_WORKER_NONCE_LEN sizeof(uint32_t) // Fixed 4-byte worker rolling slot
@@ -52,8 +53,8 @@ typedef struct {
 typedef struct {
     stratum_local_reg_status_t status;
     char server_agent[64];
-    uint32_t worker_prefix;                     // Fixed partition prefix assigned to worker inside 32-bit workerNonce (LE)
-    uint8_t nonce_budget;                       // Number of rollable least-significant bits in workerNonce (0..32)
+    uint32_t worker_prefix;                     // Session-local LEB4 single-hop partition prefix (LE)
+    uint8_t nonce_budget;                       // Derived rollable least-significant bits: 32 - leb4_bits(worker_prefix)
     char reject_reason[64];
     uint32_t network_magic;
 } stratum_local_register_resp_t;
@@ -61,6 +62,7 @@ typedef struct {
 typedef struct {
     uint32_t job_id;
     uint32_t version_rolling_mask;
+    uint32_t job_prefix;                        // Self-describing 1-based Nibble-LEB4 upstream path prefix (0 = root)
     uint32_t coinbase_version;                  // consensus wire order (LE; e.g. 2)
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;

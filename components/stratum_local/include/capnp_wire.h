@@ -166,7 +166,6 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
 bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                             const uint8_t **out_data, size_t *out_len);
 
-
 // --- Framing & Transport I/O ---
 
 /**

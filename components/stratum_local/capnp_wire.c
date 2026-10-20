@@ -93,8 +93,6 @@ bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t pt
     return true;
 }
 
-
-
 int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len, int timeout_ms)
 {
     size_t total = 0;

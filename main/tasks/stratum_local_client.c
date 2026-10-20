@@ -1,6 +1,7 @@
 #include "stratum_local_client.h"
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
+#include "leb4.h"
 #include "script_builder.h"
 #include "global_state.h"
 #include "miner_job.h"
@@ -198,6 +199,19 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
+    if (!leb4_is_valid_path(job.job_prefix)) {
+        ESP_LOGE(TAG, "MiningJob has invalid jobPrefix (0x%08" PRIx32 "); dropping job", job.job_prefix);
+        return ESP_OK;
+    }
+
+    uint32_t effective_prefix = 0;
+    if (!leb4_combine(job.job_prefix, conn->worker_prefix, &effective_prefix)) {
+        ESP_LOGE(TAG, "LEB4 combine failed/overflow: jobPrefix=0x%08" PRIx32 ", workerPrefix=0x%08" PRIx32 "; dropping job",
+                 job.job_prefix, conn->worker_prefix);
+        return ESP_OK;
+    }
+    uint8_t effective_budget = leb4_budget(effective_prefix);
+
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     uint8_t payout_buf[128];
     size_t payout_len = 0;
@@ -254,8 +268,8 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->nbits = job.nbits;
     memcpy(mjob->pool_target, conn->pool_target, 32);
     mjob->unallocated_reward_sats = (payout_count > 0) ? job.unallocated_sats : 0;
-    mjob->worker_prefix = conn->worker_prefix;
-    mjob->nonce_budget = conn->nonce_budget;
+    mjob->worker_prefix = effective_prefix;
+    mjob->nonce_budget = effective_budget;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
     mjob->extranonce1_len = 0;

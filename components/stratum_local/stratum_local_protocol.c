@@ -78,17 +78,20 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     // RegisterResponse data section (2 words = 16 bytes):
     // Word 0:
     // bytes 0..1: status (UInt16 enum)
-    // byte 2: nonceBudget (UInt8)
-    // byte 3: padding (0)
+    // bytes 2..3: padding (0)
     // bytes 4..7: networkMagic (UInt32)
     // Word 1:
-    // bytes 0..3: workerPrefix (UInt32)
+    // bytes 0..3: workerPrefix (UInt32 LEB4)
     // bytes 4..7: padding (0)
     const uint8_t *data = (const uint8_t *)&words[struct_idx];
     resp->status = (stratum_local_reg_status_t)capnp_read_u16_le(data);
-    resp->nonce_budget = data[2];
     resp->network_magic = capnp_read_u32_le(data + 4);
     resp->worker_prefix = capnp_read_u32_le(data + 8);
+    if (resp->status == STRATUM_LOCAL_REG_ACCEPTED && !leb4_is_valid_hop(resp->worker_prefix)) {
+        log_decode_failure("RegisterResponse (invalid workerPrefix hop)", payload, payload_len);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    resp->nonce_budget = leb4_budget(resp->worker_prefix);
 
     // RegisterResponse pointer section (starts at struct_idx + data_words)
     size_t ptr_base = struct_idx + data_words;
@@ -134,36 +137,37 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to MiningJob struct (8 data words + 5 pointer words = 13 words)
+    // Word 3: pointer to MiningJob struct (9 data words + 5 pointer words = 14 words)
     size_t struct_idx = 0;
-    if (!capnp_resolve_struct_ptr(words, total_words, 3, 13, &struct_idx)) {
+    if (!capnp_resolve_struct_ptr(words, total_words, 3, 14, &struct_idx)) {
         log_decode_failure("MiningJob (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
     uint16_t data_words = capnp_struct_data_words(words[3]);
-    if (data_words < 8) {
-        log_decode_failure("MiningJob (data_words < 8)", payload, payload_len);
+    if (data_words < 9) {
+        log_decode_failure("MiningJob (data_words < 9)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // Data section (8 words = 64 bytes)
+    // Data section (9 words = 72 bytes)
     const uint8_t *d = (const uint8_t *)&words[struct_idx];
     job->job_id = capnp_read_u32_le(d);                         // Word 0 (bytes 0..3)
     job->version_rolling_mask = capnp_read_u32_le(d + 4);       // Word 0 (bytes 4..7)
-    job->coinbase_version = capnp_read_u32_le(d + 8);           // Word 1 (bytes 8..11)
-    job->coinbase_sequence = capnp_read_u32_le(d + 12);         // Word 1 (bytes 12..15)
-    job->coinbase_locktime = capnp_read_u32_le(d + 16);         // Word 2 (bytes 16..19)
-    job->version = capnp_read_u32_le(d + 20);                   // Word 2 (bytes 20..23)
-    job->ntime = capnp_read_u32_le(d + 24);                     // Word 3 (bytes 24..27)
-    job->nbits = capnp_read_u32_le(d + 28);                     // Word 3 (bytes 28..31)
-    job->height = capnp_read_u32_le(d + 32);                    // Word 4 (bytes 32..35)
-    job->tx_count = capnp_read_u16_le(d + 36);                  // Word 4 (bytes 36..37)
-    job->template_vout_count = capnp_read_u16_le(d + 38);       // Word 4 (bytes 38..39)
+    job->job_prefix = capnp_read_u32_le(d + 8);                 // Word 1 (bytes 8..11)
+    job->coinbase_version = capnp_read_u32_le(d + 12);          // Word 1 (bytes 12..15)
+    job->coinbase_sequence = capnp_read_u32_le(d + 16);         // Word 2 (bytes 16..19)
+    job->coinbase_locktime = capnp_read_u32_le(d + 20);         // Word 2 (bytes 20..23)
+    job->version = capnp_read_u32_le(d + 24);                   // Word 3 (bytes 24..27)
+    job->ntime = capnp_read_u32_le(d + 28);                     // Word 3 (bytes 28..31)
+    job->nbits = capnp_read_u32_le(d + 32);                     // Word 4 (bytes 32..35)
+    job->height = capnp_read_u32_le(d + 36);                    // Word 4 (bytes 36..39)
     job->total_sats = capnp_read_u64_le(d + 40);                // Word 5 (bytes 40..47)
     job->unallocated_sats = capnp_read_u64_le(d + 48);          // Word 6 (bytes 48..55)
-    job->coinbase_weight_budget = capnp_read_u32_le(d + 56);    // Word 7 (bytes 56..59)
-    job->graffiti_budget = d[60];                               // Word 7 (byte 60)
+    job->tx_count = capnp_read_u16_le(d + 56);                  // Word 7 (bytes 56..57)
+    job->template_vout_count = capnp_read_u16_le(d + 58);       // Word 7 (bytes 58..59)
+    job->coinbase_weight_budget = capnp_read_u32_le(d + 60);    // Word 7 (bytes 60..63)
+    job->graffiti_budget = d[64];                               // Word 8 (byte 64)
 
     // Pointer section (5 pointers at struct_idx + data_words .. struct_idx + data_words + 4)
     size_t ptr_base = struct_idx + data_words;

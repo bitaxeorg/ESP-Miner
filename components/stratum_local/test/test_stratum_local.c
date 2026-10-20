@@ -1,6 +1,7 @@
 #include "unity.h"
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
+#include "leb4.h"
 #include "mining.h"
 #include "utils.h"
 #include <string.h>
@@ -42,15 +43,15 @@ TEST_CASE("stratum_local encode register request golden vector", "[stratum_local
 
 TEST_CASE("stratum_local decode register response", "[stratum_local]")
 {
-    // Canonical unpacked Cap'n Proto RegisterResponse frame from BIP test-vectors.md (Test Vector 2: 72 bytes, 9 words)
-    // status=ACCEPTED (0), nonceBudget=16 (0x10), networkMagic=0xd9b4bef9, workerPrefix=0x04030000, serverAgent="ready"
+    // Canonical unpacked Cap'n Proto RegisterResponse frame with single-hop LEB4 workerPrefix = 0x10000000
+    // status=ACCEPTED (0), networkMagic=0xd9b4bef9, workerPrefix=0x10000000 (Tier 0 slot 0, budget=28), serverAgent="ready"
     static const uint8_t resp_frame[72] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 8)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1 (registerResponse)
         0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, // Word 3: ptr to RegisterResponse (data=2, ptr=2)
-        0x00, 0x00, 0x10, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, nonceBudget=16, networkMagic=0xd9b4bef9
-        0x00, 0x00, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, // Word 5: workerPrefix = 0x04030000
+        0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, padding=0, networkMagic=0xd9b4bef9
+        0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, // Word 5: workerPrefix = 0x10000000 (LE)
         0x05, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 6: serverAgent ptr -> Word 8 (len=6)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 7: rejectReason null ptr
         0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00  // Word 8: serverAgent "ready\0"
@@ -65,20 +66,20 @@ TEST_CASE("stratum_local decode register response", "[stratum_local]")
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_REG_ACCEPTED, resp.status);
     TEST_ASSERT_EQUAL_STRING("ready", resp.server_agent);
     TEST_ASSERT_EQUAL_HEX32(0xd9b4bef9, resp.network_magic);
-    TEST_ASSERT_EQUAL_HEX32(0x04030000, resp.worker_prefix);
-    TEST_ASSERT_EQUAL_UINT8(16, resp.nonce_budget);
+    TEST_ASSERT_EQUAL_HEX32(0x10000000, resp.worker_prefix);
+    TEST_ASSERT_EQUAL_UINT8(28, resp.nonce_budget);
 }
 
 TEST_CASE("stratum_local decode register response zero budget solo", "[stratum_local]")
 {
-    // RegisterResponse with nonceBudget = 0, workerPrefix = 0xdeadbeef
+    // RegisterResponse with valid Tier 7 single-hop LEB4 workerPrefix = 0x88888881 (budget = 0)
     static const uint8_t resp_frame[72] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, // Word 0: Stream Header
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1
         0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, // Word 3: ptr to RegisterResponse (data=2, ptr=2)
-        0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, nonceBudget=0, networkMagic=0xd9b4bef9
-        0xef, 0xbe, 0xad, 0xde, 0x00, 0x00, 0x00, 0x00, // Word 5: workerPrefix = 0xdeadbeef
+        0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, networkMagic=0xd9b4bef9
+        0x81, 0x88, 0x88, 0x88, 0x00, 0x00, 0x00, 0x00, // Word 5: workerPrefix = 0x88888881 (LE)
         0x05, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 6: serverAgent ptr -> Word 8
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 7: rejectReason null ptr
         0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00  // Word 8: serverAgent "test\0"
@@ -88,50 +89,71 @@ TEST_CASE("stratum_local decode register response zero budget solo", "[stratum_l
     esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_EQUAL_UINT8(0, resp.nonce_budget);
-    TEST_ASSERT_EQUAL_HEX32(0xdeadbeef, resp.worker_prefix);
+    TEST_ASSERT_EQUAL_HEX32(0x88888881, resp.worker_prefix);
     TEST_ASSERT_EQUAL_HEX32(0xd9b4bef9, resp.network_magic);
+}
+
+TEST_CASE("stratum_local decode register response rejects invalid LEB4 hop", "[stratum_local]")
+{
+    // RegisterResponse with invalid workerPrefix = 0xdeadbeef
+    static const uint8_t resp_frame[72] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9,
+        0xef, 0xbe, 0xad, 0xde, 0x00, 0x00, 0x00, 0x00, // workerPrefix = 0xdeadbeef (invalid hop)
+        0x05, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00
+    };
+
+    stratum_local_register_resp_t resp;
+    esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
 }
 
 TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
 {
-    // Canonical unpacked Cap'n Proto MiningJob frame from BIP Stratum Local test-vectors.md (Test Vector 3: 288 bytes, 36 words)
-    static const uint8_t job_frame[288] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 35)
+    // Canonical unpacked Cap'n Proto MiningJob frame with 9 data words (296 bytes, 37 words)
+    static const uint8_t job_frame[296] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 36)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
         0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 2 (miningJob)
-        0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x05, 0x00, // Word 3: ptr to MiningJob (data=8, ptr=5)
+        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x05, 0x00, // Word 3: ptr to MiningJob (data=9, ptr=5)
         0x65, 0x00, 0x00, 0x00, 0x00, 0xe0, 0xff, 0x1f, // Word 4: jobId = 101, versionRollingMask = 0x1fffe000
-        0x02, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, // Word 5: coinbaseVersion = 2, coinbaseSequence = 0xFFFFFFFF
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, // Word 6: coinbaseLockTime = 0, version = 0x20000000
-        0x00, 0xf1, 0x53, 0x65, 0x97, 0x8a, 0x05, 0x17, // Word 7: ntime = 1700000000, nbits = 0x17058a97
-        0x40, 0xd1, 0x0c, 0x00, 0x9a, 0x0d, 0x01, 0x00, // Word 8: height = 840000, txCount = 3482, templateVoutCount = 1
+        0x00, 0x00, 0x10, 0x38, 0x02, 0x00, 0x00, 0x00, // Word 5: jobPrefix = 0x38100000, coinbaseVersion = 2
+        0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, // Word 6: coinbaseSequence = 0xFFFFFFFF, coinbaseLockTime = 0
+        0x00, 0x00, 0x00, 0x20, 0x00, 0xf1, 0x53, 0x65, // Word 7: version = 0x20000000, ntime = 1700000000
+        0x97, 0x8a, 0x05, 0x17, 0x40, 0xd1, 0x0c, 0x00, // Word 8: nbits = 0x17058a97, height = 840000
         0xa0, 0x4f, 0x9b, 0x15, 0x00, 0x00, 0x00, 0x00, // Word 9: totalSats = 362500000 sats
         0xa0, 0x4f, 0x9b, 0x15, 0x00, 0x00, 0x00, 0x00, // Word 10: unallocatedSats = 362500000 sats
-        0x40, 0x1f, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, // Word 11: coinbaseWeightBudget = 8000 WU, graffitiBudget = 32
-        0x11, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 12: scriptSigHead ptr -> Word 17 (len=4)
-        0x11, 0x00, 0x00, 0x00, 0x7a, 0x01, 0x00, 0x00, // Word 13: templateVouts ptr -> Word 18 (len=47)
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 14: scriptSigTail null ptr
-        0x21, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00, // Word 15: merklePath ptr -> Word 24 (len=64)
-        0x3d, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 16: prevHash ptr -> Word 32 (len=32)
-        0x03, 0x20, 0xa1, 0x07, 0x00, 0x00, 0x00, 0x00, // Word 17: scriptSigHead (4 bytes)
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 18: templateVouts bytes 0..7 (0 sats)
-        0x26, 0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed, 0x00, // Word 19: templateVouts bytes 8..15 (SegWit header)
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 20: templateVouts bytes 16..23
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 21: templateVouts bytes 24..31
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 22: templateVouts bytes 32..39
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 23: templateVouts bytes 40..46 (padded)
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 24: merklePath[0] [0..7]
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 25: merklePath[0] [8..15]
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 26: merklePath[0] [16..23]
-        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 27: merklePath[0] [24..31]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 28: merklePath[1] [0..7]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 29: merklePath[1] [8..15]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 30: merklePath[1] [16..23]
-        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 31: merklePath[1] [24..31]
-        0xab, 0x94, 0x84, 0x91, 0x07, 0x12, 0x65, 0xad, // Word 32: prevHash[0..7]
-        0x55, 0x23, 0x51, 0xd0, 0xad, 0x62, 0x57, 0x45, // Word 33: prevHash[8..15]
-        0x66, 0x8d, 0xa5, 0x4b, 0x01, 0x72, 0x01, 0x00, // Word 34: prevHash[16..23]
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 35: prevHash[24..31]
+        0x9a, 0x0d, 0x01, 0x00, 0x40, 0x1f, 0x00, 0x00, // Word 11: txCount = 3482, templateVoutCount = 1, coinbaseWeightBudget = 8000 WU
+        0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 12: graffitiBudget = 32
+        0x11, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 13: scriptSigHead ptr -> Word 18 (len=4)
+        0x11, 0x00, 0x00, 0x00, 0x7a, 0x01, 0x00, 0x00, // Word 14: templateVouts ptr -> Word 19 (len=47)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 15: scriptSigTail null ptr
+        0x21, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00, // Word 16: merklePath ptr -> Word 25 (len=64)
+        0x3d, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 17: prevHash ptr -> Word 33 (len=32)
+        0x03, 0x20, 0xa1, 0x07, 0x00, 0x00, 0x00, 0x00, // Word 18: scriptSigHead (4 bytes)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 19: templateVouts bytes 0..7 (0 sats)
+        0x26, 0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed, 0x00, // Word 20: templateVouts bytes 8..15 (SegWit header)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 21: templateVouts bytes 16..23
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 22: templateVouts bytes 24..31
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 23: templateVouts bytes 32..39
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 24: templateVouts bytes 40..46 (padded)
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 25: merklePath[0] [0..7]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 26: merklePath[0] [8..15]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 27: merklePath[0] [16..23]
+        0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, // Word 28: merklePath[0] [24..31]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 29: merklePath[1] [0..7]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 30: merklePath[1] [8..15]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 31: merklePath[1] [16..23]
+        0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, // Word 32: merklePath[1] [24..31]
+        0xab, 0x94, 0x84, 0x91, 0x07, 0x12, 0x65, 0xad, // Word 33: prevHash[0..7]
+        0x55, 0x23, 0x51, 0xd0, 0xad, 0x62, 0x57, 0x45, // Word 34: prevHash[8..15]
+        0x66, 0x8d, 0xa5, 0x4b, 0x01, 0x72, 0x01, 0x00, // Word 35: prevHash[16..23]
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 36: prevHash[24..31]
     };
 
     stratum_local_msg_type_t type = stratum_local_get_msg_type(job_frame, sizeof(job_frame));
@@ -142,6 +164,7 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_TRUE(job.job_id == 101);
     TEST_ASSERT_EQUAL_HEX32(0x1fffe000, job.version_rolling_mask);
+    TEST_ASSERT_EQUAL_HEX32(0x38100000, job.job_prefix);
     TEST_ASSERT_EQUAL_HEX32(2, job.coinbase_version);
     TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFF, job.coinbase_sequence);
     TEST_ASSERT_EQUAL_UINT32(0, job.coinbase_locktime);
@@ -175,13 +198,12 @@ TEST_CASE("stratum_local decode mining job raw views", "[stratum_local]")
 
 TEST_CASE("stratum_local decode mining job rejects invalid prevHash length", "[stratum_local]")
 {
-    // Copy canonical job_frame and modify prevHash length (Word 16, offset 128)
-    uint8_t f[288] __attribute__((aligned(8))) = {0};
-    f[4] = 0x23; // seg0_words = 35
+    uint8_t f[296] __attribute__((aligned(8))) = {0};
+    f[4] = 0x24; // seg0_words = 36
     f[12] = 0x01; f[14] = 0x01; // Root struct
     f[16] = 0x02; // disc = 2
-    f[28] = 0x08; f[30] = 0x05; // MiningJob struct (data=8, ptr=5)
-    f[128] = 0x3d; f[132] = 0xfa; f[133] = 0x00; // invalid length
+    f[28] = 0x09; f[30] = 0x05; // MiningJob struct (data=9, ptr=5)
+    f[136] = 0x3d; f[140] = 0xfa; f[141] = 0x00; // invalid length
 
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
@@ -190,12 +212,12 @@ TEST_CASE("stratum_local decode mining job rejects invalid prevHash length", "[s
 
 TEST_CASE("stratum_local decode mining job rejects insufficient data words", "[stratum_local]")
 {
-    // Frame with only 7 data words (< 8) must be rejected
-    uint8_t f[288] __attribute__((aligned(8))) = {0};
-    f[4] = 0x23;
+    // Frame with only 8 data words (< 9) must be rejected
+    uint8_t f[296] __attribute__((aligned(8))) = {0};
+    f[4] = 0x24;
     f[12] = 0x01; f[14] = 0x01;
     f[16] = 0x02;
-    f[28] = 0x07; f[30] = 0x05; // data=7 (< 8)
+    f[28] = 0x08; f[30] = 0x05; // data=8 (< 9)
 
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
@@ -204,13 +226,13 @@ TEST_CASE("stratum_local decode mining job rejects insufficient data words", "[s
 
 TEST_CASE("stratum_local decode mining job rejects non-multiple-of-32 merklePath length", "[stratum_local]")
 {
-    uint8_t f[288] __attribute__((aligned(8))) = {0};
-    f[4] = 0x23;
+    uint8_t f[296] __attribute__((aligned(8))) = {0};
+    f[4] = 0x24;
     f[12] = 0x01; f[14] = 0x01;
     f[16] = 0x02;
-    f[28] = 0x08; f[30] = 0x05;
-    // Word 15 (offset 120): merklePath ptr with len = 33 (not a multiple of 32)
-    f[120] = 0x21; f[124] = 0x0a; f[125] = 0x01;
+    f[28] = 0x09; f[30] = 0x05;
+    // Word 16 (offset 128): merklePath ptr with len = 33 (not a multiple of 32)
+    f[128] = 0x21; f[132] = 0x0a; f[133] = 0x01;
 
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
@@ -219,18 +241,98 @@ TEST_CASE("stratum_local decode mining job rejects non-multiple-of-32 merklePath
 
 TEST_CASE("stratum_local decode mining job rejects merklePath exceeding max branches", "[stratum_local]")
 {
-    uint8_t f[288] __attribute__((aligned(8))) = {0};
-    f[4] = 0x23;
+    uint8_t f[296] __attribute__((aligned(8))) = {0};
+    f[4] = 0x24;
     f[12] = 0x01; f[14] = 0x01;
     f[16] = 0x02;
-    f[28] = 0x08; f[30] = 0x05;
-    // Word 15 (offset 120): merklePath ptr with len = 33 * 32 = 1056 bytes (> 32 branches)
-    // 1056 << 3 = 8448 = 0x2100 -> byte 124 = 0x00, byte 125 = 0x21
-    f[120] = 0x21; f[124] = 0x00; f[125] = 0x21;
+    f[28] = 0x09; f[30] = 0x05;
+    // Word 16 (offset 128): merklePath ptr with len = 33 * 32 = 1056 bytes (> 32 branches)
+    f[128] = 0x21; f[132] = 0x00; f[133] = 0x21;
 
     stratum_local_job_t job;
     esp_err_t err = stratum_local_decode_job(f, sizeof(f), &job);
     TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
+}
+
+TEST_CASE("stratum_local leb4 normative test vectors", "[stratum_local]")
+{
+    // BIP Section 4.2 & Test Vector Table 9.3: Validation Predicates & Edge Cases
+    TEST_ASSERT_EQUAL_UINT8(0, leb4_bits(0x00000000));
+    TEST_ASSERT_EQUAL_UINT8(32, leb4_budget(0x00000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x00000000));
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x00000000));
+
+    TEST_ASSERT_EQUAL_UINT8(4, leb4_bits(0x10000000));
+    TEST_ASSERT_EQUAL_UINT8(28, leb4_budget(0x10000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x10000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_hop(0x10000000));
+
+    TEST_ASSERT_EQUAL_UINT8(4, leb4_bits(0x70000000));
+    TEST_ASSERT_EQUAL_UINT8(28, leb4_budget(0x70000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x70000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_hop(0x70000000));
+
+    TEST_ASSERT_EQUAL_UINT8(8, leb4_bits(0x81000000));
+    TEST_ASSERT_EQUAL_UINT8(24, leb4_budget(0x81000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x81000000));
+    TEST_ASSERT_TRUE(leb4_is_valid_hop(0x81000000));
+
+    TEST_ASSERT_EQUAL_UINT8(12, leb4_bits(0x88100000));
+    TEST_ASSERT_EQUAL_UINT8(20, leb4_budget(0x88100000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x88100000));
+    TEST_ASSERT_TRUE(leb4_is_valid_hop(0x88100000));
+
+    TEST_ASSERT_EQUAL_UINT8(12, leb4_bits(0x38100000));
+    TEST_ASSERT_EQUAL_UINT8(20, leb4_budget(0x38100000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x38100000));
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x38100000)); // multi-hop path, not single hop
+
+    TEST_ASSERT_EQUAL_UINT8(20, leb4_bits(0x38152000));
+    TEST_ASSERT_EQUAL_UINT8(12, leb4_budget(0x38152000));
+    TEST_ASSERT_TRUE(leb4_is_valid_path(0x38152000));
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x38152000));
+
+    // Adversarial / Invalid cases
+    TEST_ASSERT_FALSE(leb4_is_valid_path(0x80000000));
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x80000000));
+    TEST_ASSERT_FALSE(leb4_is_valid_path(0x88000000));
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x88000000));
+    TEST_ASSERT_FALSE(leb4_is_valid_path(0x10200000)); // zero gap
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x10200000));
+    TEST_ASSERT_FALSE(leb4_is_valid_path(0x01000000)); // leading zero
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x01000000));
+    TEST_ASSERT_FALSE(leb4_is_valid_path(0x88888888)); // 8 continuations
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0x88888888));
+    TEST_ASSERT_FALSE(leb4_is_valid_path(0xFFFFFFFF));
+    TEST_ASSERT_FALSE(leb4_is_valid_hop(0xFFFFFFFF));
+
+    // Table 9.2: Multi-Hop Associative Composition
+    uint32_t p1 = 0x30000000; // slot 2
+    uint32_t p2 = 0x81000000; // slot 7
+    uint32_t p3 = 0x50000000; // slot 4
+    uint32_t p4 = 0x20000000; // slot 1
+
+    uint32_t c12 = 0;
+    TEST_ASSERT_TRUE(leb4_combine(p1, p2, &c12));
+    TEST_ASSERT_EQUAL_HEX32(0x38100000, c12);
+    TEST_ASSERT_EQUAL_UINT8(12, leb4_bits(c12));
+
+    uint32_t c123 = 0;
+    TEST_ASSERT_TRUE(leb4_combine(c12, p3, &c123));
+    TEST_ASSERT_EQUAL_HEX32(0x38150000, c123);
+    TEST_ASSERT_EQUAL_UINT8(16, leb4_bits(c123));
+
+    uint32_t c1234 = 0;
+    TEST_ASSERT_TRUE(leb4_combine(c123, p4, &c1234));
+    TEST_ASSERT_EQUAL_HEX32(0x38152000, c1234);
+    TEST_ASSERT_EQUAL_UINT8(20, leb4_bits(c1234));
+    TEST_ASSERT_EQUAL_UINT8(12, leb4_budget(c1234));
+
+    // Nonce derivation from Table 9.2: effectivePrefix = 0x38152000, counter = 0xABC
+    uint32_t wn = leb4_make_worker_nonce(c1234, 0xABC);
+    TEST_ASSERT_EQUAL_HEX32(0x38152ABC, wn);
+    TEST_ASSERT_TRUE(leb4_is_valid_worker_nonce(wn, c1234));
+    TEST_ASSERT_FALSE(leb4_is_valid_worker_nonce(0x38153ABC, c1234)); // wrong prefix
 }
 
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")
