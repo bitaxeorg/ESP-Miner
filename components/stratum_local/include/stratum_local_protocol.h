@@ -62,9 +62,9 @@ typedef struct {
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
     uint32_t coinbase_sequence;                 // consensus wire order (LE)
+    uint16_t template_vout_count;
     const uint8_t *template_vouts;              // view into contiguous serialized TxOuts in payload
     size_t template_vouts_len;
-    uint16_t template_vout_count;
     uint32_t coinbase_locktime;                 // consensus wire order (LE)
     const uint8_t *scriptsig_tail;              // optional trailing scriptSig bytes
     size_t scriptsig_tail_len;
@@ -88,10 +88,10 @@ typedef struct {
     uint32_t nonce;
     uint32_t ntime;
     uint32_t version;
-    uint16_t miner_vout_count;
     uint32_t worker_nonce;                      // Fixed 4-byte LE worker rolling slot (workerPrefix | (counter & mask))
     const uint8_t *graffiti;                    // Miner vanity text (empty if graffitiBudget == 0)
     size_t graffiti_len;
+    uint16_t miner_vout_count;
     const uint8_t *miner_vouts;                 // serialized TxOuts concatenated
     size_t miner_vouts_len;
 } stratum_local_submit_share_t;
