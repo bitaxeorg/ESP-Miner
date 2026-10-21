@@ -33,6 +33,7 @@ static const char *TAG = "stratum_local";
 typedef struct stratum_local_conn {
     bool registered;
     bool has_target;
+    bool has_received_job;
     uint8_t pool_target[32];
     uint32_t worker_prefix;
     uint8_t nonce_budget;
@@ -40,6 +41,7 @@ typedef struct stratum_local_conn {
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
+    uint32_t last_job_prefix;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
@@ -254,8 +256,12 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
-    bool is_clean = (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
+    bool is_clean = !conn->has_received_job ||
+                    (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0) ||
+                    (conn->last_job_prefix != job.job_prefix);
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
+    conn->last_job_prefix = job.job_prefix;
+    conn->has_received_job = true;
 
     miner_job_t *mjob = miner_job_get_slot(conn->job_slot_idx);
     mjob->type = JOB_TYPE_LOCAL;
