@@ -381,22 +381,17 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
     }
 
     float response_time_ms = stratum_timing_calculate_ms(&s_local_timing, resp.share_id, esp_timer_get_time());
-    if (response_time_ms >= 0) {
-        GLOBAL_STATE->SYSTEM_MODULE.response_time = response_time_ms;
-        if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending > 0) {
-            GLOBAL_STATE->SYSTEM_MODULE.shares_pending--;
-        }
-    }
 
     if (resp.status == STRATUM_LOCAL_SHARE_ACCEPTED) {
-        SYSTEM_notify_accepted_share(GLOBAL_STATE);
         if (response_time_ms >= 0) {
+            SYSTEM_record_response_time(GLOBAL_STATE, response_time_ms, 1);
             ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu8 ", job: %" PRIu32 ", %.1f ms)",
                      resp.share_id, resp.job_id, response_time_ms);
         } else {
             ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu8 ", job: %" PRIu32 ")",
                      resp.share_id, resp.job_id);
         }
+        SYSTEM_notify_accepted_share(GLOBAL_STATE);
         if (resp.block_found) {
             GLOBAL_STATE->SYSTEM_MODULE.block_found++;
             GLOBAL_STATE->SYSTEM_MODULE.show_new_block = true;
@@ -409,14 +404,15 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
         } else {
             strlcpy(reason, "Share rejected", sizeof(reason));
         }
-        SYSTEM_notify_rejected_share(GLOBAL_STATE, reason);
         if (response_time_ms >= 0) {
+            SYSTEM_record_response_time(GLOBAL_STATE, response_time_ms, 1);
             ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu8 ", status: %u, reason: %s, %.1f ms)",
                      resp.share_id, resp.status, reason, response_time_ms);
         } else {
             ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu8 ", status: %u, reason: %s)",
                      resp.share_id, resp.status, reason);
         }
+        SYSTEM_notify_rejected_share(GLOBAL_STATE, reason);
     }
     return ESP_OK;
 }
@@ -531,9 +527,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     stratum_timing_record(&s_local_timing, share.share_id, now_us);
     if (sent_time_us) *sent_time_us = now_us;
 
-    if (GLOBAL_STATE->SYSTEM_MODULE.shares_pending < UINT16_MAX) {
-        GLOBAL_STATE->SYSTEM_MODULE.shares_pending++;
-    }
+    SYSTEM_notify_submitted_share(GLOBAL_STATE);
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
     return 0;
 }
