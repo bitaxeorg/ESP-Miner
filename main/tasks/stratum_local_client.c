@@ -402,15 +402,16 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
         if (resp.reason[0] != '\0') {
             strlcpy(reason, resp.reason, sizeof(reason));
         } else {
-            strlcpy(reason, "Share rejected", sizeof(reason));
+            strlcpy(reason, (resp.status == STRATUM_LOCAL_SHARE_STALE) ? "stale-share" : "Share rejected", sizeof(reason));
         }
+        const char *status_str = (resp.status == STRATUM_LOCAL_SHARE_STALE) ? "STALE" : "REJECTED";
         if (response_time_ms >= 0) {
             SYSTEM_record_response_time(GLOBAL_STATE, response_time_ms, 1);
-            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu8 ", status: %u, reason: %s, %.1f ms)",
-                     resp.share_id, resp.status, reason, response_time_ms);
+            ESP_LOGW(TAG, "Share %s (share: %" PRIu8 ", status: %u, reason: %s, %.1f ms)",
+                     status_str, resp.share_id, resp.status, reason, response_time_ms);
         } else {
-            ESP_LOGW(TAG, "Share REJECTED (share: %" PRIu8 ", status: %u, reason: %s)",
-                     resp.share_id, resp.status, reason);
+            ESP_LOGW(TAG, "Share %s (share: %" PRIu8 ", status: %u, reason: %s)",
+                     status_str, resp.share_id, resp.status, reason);
         }
         SYSTEM_notify_rejected_share(GLOBAL_STATE, reason);
     }

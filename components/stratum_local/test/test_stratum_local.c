@@ -432,16 +432,15 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
 
 TEST_CASE("stratum_local decode share response", "[stratum_local]")
 {
-    // Canonical ShareResponse frame matching test-vectors.md (Test Vector 6: 56 bytes, 7 words)
-    // shareId=84, jobId=101, status=ACCEPTED, reason="valid", blockFound=false
-    static const uint8_t sresp_frame[56] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 6)
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
-        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 4
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 3: ptr to ShareResponse (data=1, ptr=1)
-        0x54, 0x00, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, blockFound=0, status=0, jobId=101
-        0x01, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: ptr to reason "valid" -> Word 6
-        0x76, 0x61, 0x6c, 0x69, 0x64, 0x00, 0x00, 0x00  // Word 6: "valid\0"
+    // Canonical ShareResponse frame matching test-vectors.md (Test Vector 6: 48 bytes, 6 words)
+    // shareId=84, jobId=101, status=ACCEPTED (0), blockFound=false, reason=null pointer (empty string)
+    static const uint8_t sresp_frame[48] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 5)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr (data=1, ptr=1, offset=0)
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 4 (shareResponse)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 3: ptr to ShareResponse (data=1, ptr=1, offset=0)
+        0x54, 0x00, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, blockFound=0, status=0 (accepted), jobId=101
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 5: reason null pointer (empty string on accepted)
     };
 
     stratum_local_msg_type_t type = stratum_local_get_msg_type(sresp_frame, sizeof(sresp_frame));
@@ -453,7 +452,55 @@ TEST_CASE("stratum_local decode share response", "[stratum_local]")
     TEST_ASSERT_EQUAL_UINT8(84, resp.share_id);
     TEST_ASSERT_TRUE(resp.job_id == 101);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_SHARE_ACCEPTED, resp.status);
-    TEST_ASSERT_EQUAL_STRING("valid", resp.reason);
+    TEST_ASSERT_EQUAL_STRING("", resp.reason);
+    TEST_ASSERT_FALSE(resp.block_found);
+}
+
+TEST_CASE("stratum_local decode share response stale", "[stratum_local]")
+{
+    // ShareResponse frame with status = STALE (1), reason = "stale-prevhash"
+    static const uint8_t sresp_stale[64] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 7)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 4 (shareResponse)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 3: ptr to ShareResponse
+        0x54, 0x00, 0x01, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, blockFound=0, status=1 (stale), jobId=101
+        0x01, 0x00, 0x00, 0x00, 0x7a, 0x00, 0x00, 0x00, // Word 5: reason List ptr (len=15, Word 6)
+        0x73, 0x74, 0x61, 0x6c, 0x65, 0x2d, 0x70, 0x72, // Word 6: "stale-pr"
+        0x65, 0x76, 0x68, 0x61, 0x73, 0x68, 0x00, 0x00  // Word 7: "evhash\0\0"
+    };
+
+    stratum_local_share_resp_t resp;
+    esp_err_t err = stratum_local_decode_share_response(sresp_stale, sizeof(sresp_stale), &resp);
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL_UINT8(84, resp.share_id);
+    TEST_ASSERT_TRUE(resp.job_id == 101);
+    TEST_ASSERT_EQUAL(STRATUM_LOCAL_SHARE_STALE, resp.status);
+    TEST_ASSERT_EQUAL_STRING("stale-prevhash", resp.reason);
+    TEST_ASSERT_FALSE(resp.block_found);
+}
+
+TEST_CASE("stratum_local decode share response rejected", "[stratum_local]")
+{
+    // ShareResponse frame with status = REJECTED (2), reason = "low-difficulty"
+    static const uint8_t sresp_rejected[64] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 7)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 4 (shareResponse)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 3: ptr to ShareResponse
+        0x54, 0x00, 0x02, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, blockFound=0, status=2 (rejected), jobId=101
+        0x01, 0x00, 0x00, 0x00, 0x7a, 0x00, 0x00, 0x00, // Word 5: reason List ptr (len=15, Word 6)
+        0x6c, 0x6f, 0x77, 0x2d, 0x64, 0x69, 0x66, 0x66, // Word 6: "low-diff"
+        0x69, 0x63, 0x75, 0x6c, 0x74, 0x79, 0x00, 0x00  // Word 7: "iculty\0\0"
+    };
+
+    stratum_local_share_resp_t resp;
+    esp_err_t err = stratum_local_decode_share_response(sresp_rejected, sizeof(sresp_rejected), &resp);
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL_UINT8(84, resp.share_id);
+    TEST_ASSERT_TRUE(resp.job_id == 101);
+    TEST_ASSERT_EQUAL(STRATUM_LOCAL_SHARE_REJECTED, resp.status);
+    TEST_ASSERT_EQUAL_STRING("low-difficulty", resp.reason);
     TEST_ASSERT_FALSE(resp.block_found);
 }
 

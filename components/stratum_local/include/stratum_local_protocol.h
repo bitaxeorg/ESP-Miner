@@ -35,12 +35,7 @@ typedef enum {
 typedef enum {
     STRATUM_LOCAL_SHARE_ACCEPTED        = 0,
     STRATUM_LOCAL_SHARE_STALE           = 1,
-    STRATUM_LOCAL_SHARE_DUPLICATE       = 2,
-    STRATUM_LOCAL_SHARE_LOW_DIFF        = 3,
-    STRATUM_LOCAL_SHARE_INVALID_COINBASE= 4,
-    STRATUM_LOCAL_SHARE_INVALID_VERSION = 5,
-    STRATUM_LOCAL_SHARE_INVALID_TIME    = 6,
-    STRATUM_LOCAL_SHARE_OTHER_ERROR     = 7
+    STRATUM_LOCAL_SHARE_REJECTED        = 2
 } stratum_local_share_status_t;
 
 // Data structures
