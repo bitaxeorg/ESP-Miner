@@ -20,6 +20,7 @@
 #include "esp_mac.h"
 #include "esp_psram.h"
 #include "difficulty_controller.h"
+#include "power_management_task.h"
 #include <string.h>
 #include <ctype.h>
 #include <inttypes.h>
@@ -148,8 +149,8 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         snprintf(ident, sizeof(ident), "miner_%02X%02X", mac[4], mac[5]);
     }
 
-    float expected_gh = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate;
-    uint64_t hashrate = (expected_gh > 0.0f) ? (uint64_t)(expected_gh * 1e9f) : 500000000000ULL;
+    float nominal_gh = POWER_MANAGEMENT_get_nominal_hashrate(GLOBAL_STATE);
+    uint64_t hashrate = (uint64_t)(nominal_gh * 1e9f);
 
     char user_agent[96];
     snprintf(user_agent, sizeof(user_agent), "ESP-Miner/%s (Bitaxe %s %s; %s)",
@@ -356,6 +357,9 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     GLOBAL_STATE->SYSTEM_MODULE.work_received++;
+    if (!GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
+        GLOBAL_STATE->SYSTEM_MODULE.primary_pool_error[0] = '\0';
+    }
     if (job.height > 0) {
         GLOBAL_STATE->block_height = (int)job.height;
     }
