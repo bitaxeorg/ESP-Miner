@@ -151,11 +151,21 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
     uint64_t hashrate = (uint64_t)(nominal_gh * 1e9f);
 
     char user_agent[96];
-    snprintf(user_agent, sizeof(user_agent), "ESP-Miner/%s (Bitaxe %s %s; %s)",
-             GLOBAL_STATE->SYSTEM_MODULE.version,
-             GLOBAL_STATE->DEVICE_CONFIG.family.name,
-             GLOBAL_STATE->DEVICE_CONFIG.board_version,
-             GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+    uint8_t asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
+    if (asic_count > 1) {
+        snprintf(user_agent, sizeof(user_agent), "ESP-Miner/%s (Bitaxe %s %s; %ux %s)",
+                 GLOBAL_STATE->SYSTEM_MODULE.version,
+                 GLOBAL_STATE->DEVICE_CONFIG.family.name,
+                 GLOBAL_STATE->DEVICE_CONFIG.board_version,
+                 asic_count,
+                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+    } else {
+        snprintf(user_agent, sizeof(user_agent), "ESP-Miner/%s (Bitaxe %s %s; %s)",
+                 GLOBAL_STATE->SYSTEM_MODULE.version,
+                 GLOBAL_STATE->DEVICE_CONFIG.family.name,
+                 GLOBAL_STATE->DEVICE_CONFIG.board_version,
+                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+    }
 
     stratum_local_register_req_t req = {
         .user_identity = ident,
