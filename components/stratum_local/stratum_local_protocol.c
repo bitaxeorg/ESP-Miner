@@ -62,7 +62,7 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to RegisterResponse struct (2 data words + 2 pointer words = 4 words)
+    // Word 3: pointer to RegisterResponse struct (1 data word + 3 pointer words = 4 words)
     size_t struct_idx = 0;
     if (!capnp_resolve_struct_ptr(words, total_words, 3, 4, &struct_idx)) {
         log_decode_failure("RegisterResponse (struct_idx)", payload, payload_len);
@@ -70,28 +70,19 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     }
 
     uint16_t data_words = capnp_struct_data_words(words[3]);
-    if (data_words < 2) {
-        log_decode_failure("RegisterResponse (data_words < 2)", payload, payload_len);
+    if (data_words < 1) {
+        log_decode_failure("RegisterResponse (data_words < 1)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // RegisterResponse data section (2 words = 16 bytes):
+    // RegisterResponse data section (1 word = 8 bytes):
     // Word 0:
     // bytes 0..1: status (UInt16 enum)
     // bytes 2..3: padding (0)
     // bytes 4..7: networkMagic (UInt32)
-    // Word 1:
-    // bytes 0..3: workerPrefix (UInt32 LEB4)
-    // bytes 4..7: padding (0)
     const uint8_t *data = (const uint8_t *)&words[struct_idx];
     resp->status = (stratum_local_reg_status_t)capnp_read_u16_le(data);
     resp->network_magic = capnp_read_u32_le(data + 4);
-    resp->worker_prefix = capnp_read_u32_le(data + 8);
-    if (resp->status == STRATUM_LOCAL_REG_ACCEPTED && !leb4_is_valid_hop(resp->worker_prefix)) {
-        log_decode_failure("RegisterResponse (invalid workerPrefix hop)", payload, payload_len);
-        return ESP_ERR_INVALID_RESPONSE;
-    }
-    resp->nonce_budget = leb4_budget(resp->worker_prefix);
 
     // RegisterResponse pointer section (starts at struct_idx + data_words)
     size_t ptr_base = struct_idx + data_words;
@@ -109,8 +100,23 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
         resp->server_agent[cpy] = '\0';
     }
 
-    // ptr 1: rejectReason (Text, optional)
+    // ptr 1: sessionExtraNonce1 (Data)
     if (ptr_words >= 2 && capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
+        if (ptr_len > sizeof(resp->session_extranonce1)) {
+            log_decode_failure("RegisterResponse (sessionExtraNonce1 > 32)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
+        memcpy(resp->session_extranonce1, ptr_data, ptr_len);
+        resp->session_extranonce1_len = ptr_len;
+    }
+
+    if (resp->status == STRATUM_LOCAL_REG_ACCEPTED && resp->session_extranonce1_len == 0) {
+        log_decode_failure("RegisterResponse (empty sessionExtraNonce1 on ACCEPTED)", payload, payload_len);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    // ptr 2: rejectReason (Text, optional)
+    if (ptr_words >= 3 && capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
         if (ptr_data[ptr_len - 1] == '\0') {
             ptr_len--;
         }
@@ -137,37 +143,37 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     const uint64_t *words = (const uint64_t *)payload;
     size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to MiningJob struct (9 data words + 5 pointer words = 14 words)
+    // Word 3: pointer to MiningJob struct (8 data words + 5 pointer words = 13 words)
     size_t struct_idx = 0;
-    if (!capnp_resolve_struct_ptr(words, total_words, 3, 14, &struct_idx)) {
+    if (!capnp_resolve_struct_ptr(words, total_words, 3, 13, &struct_idx)) {
         log_decode_failure("MiningJob (struct_idx)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
     uint16_t data_words = capnp_struct_data_words(words[3]);
-    if (data_words < 9) {
-        log_decode_failure("MiningJob (data_words < 9)", payload, payload_len);
+    if (data_words < 8) {
+        log_decode_failure("MiningJob (data_words < 8)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // Data section (9 words = 72 bytes)
+    // Data section (8 words = 64 bytes)
     const uint8_t *d = (const uint8_t *)&words[struct_idx];
     job->job_id = capnp_read_u32_le(d);                         // Word 0 (bytes 0..3)
     job->version_rolling_mask = capnp_read_u32_le(d + 4);       // Word 0 (bytes 4..7)
-    job->job_prefix = capnp_read_u32_le(d + 8);                 // Word 1 (bytes 8..11)
+    job->extra_nonce2_len = d[8];                               // Word 1 (byte 8)
+    job->graffiti_budget = d[9];                                // Word 1 (byte 9)
+    job->template_vout_count = capnp_read_u16_le(d + 10);       // Word 1 (bytes 10..11)
     job->coinbase_version = capnp_read_u32_le(d + 12);          // Word 1 (bytes 12..15)
     job->coinbase_sequence = capnp_read_u32_le(d + 16);         // Word 2 (bytes 16..19)
-    job->template_vout_count = capnp_read_u16_le(d + 20);       // Word 2 (bytes 20..21)
-    job->tx_count = capnp_read_u16_le(d + 22);                  // Word 2 (bytes 22..23)
-    job->coinbase_locktime = capnp_read_u32_le(d + 24);         // Word 3 (bytes 24..27)
-    job->version = capnp_read_u32_le(d + 28);                   // Word 3 (bytes 28..31)
-    job->ntime = capnp_read_u32_le(d + 32);                     // Word 4 (bytes 32..35)
-    job->nbits = capnp_read_u32_le(d + 36);                     // Word 4 (bytes 36..39)
-    job->height = capnp_read_u32_le(d + 40);                    // Word 5 (bytes 40..43)
-    job->coinbase_weight_budget = capnp_read_u32_le(d + 44);    // Word 5 (bytes 44..47)
-    job->total_sats = capnp_read_u64_le(d + 48);                // Word 6 (bytes 48..55)
-    job->unallocated_sats = capnp_read_u64_le(d + 56);          // Word 7 (bytes 56..63)
-    job->graffiti_budget = d[64];                               // Word 8 (byte 64)
+    job->coinbase_locktime = capnp_read_u32_le(d + 20);         // Word 2 (bytes 20..23)
+    job->version = capnp_read_u32_le(d + 24);                   // Word 3 (bytes 24..27)
+    job->ntime = capnp_read_u32_le(d + 28);                     // Word 3 (bytes 28..31)
+    job->nbits = capnp_read_u32_le(d + 32);                     // Word 4 (bytes 32..35)
+    job->height = capnp_read_u32_le(d + 36);                    // Word 4 (bytes 36..39)
+    job->total_sats = capnp_read_u64_le(d + 40);                // Word 5 (bytes 40..47)
+    job->unallocated_sats = capnp_read_u64_le(d + 48);          // Word 6 (bytes 48..55)
+    job->tx_count = capnp_read_u16_le(d + 56);                  // Word 7 (bytes 56..57)
+    job->coinbase_weight_budget = capnp_read_u32_le(d + 60);    // Word 7 (bytes 60..63)
 
     // Pointer section (5 pointers at struct_idx + data_words .. struct_idx + data_words + 4)
     size_t ptr_base = struct_idx + data_words;
@@ -346,7 +352,11 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
 size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *share,
                                          uint8_t *out_buf, size_t out_cap)
 {
-    if (!share || !out_buf || out_cap < 72 || ((uintptr_t)out_buf & 0x7) != 0) return 0;
+    if (!share || !out_buf || !share->extra_nonce2 || share->extra_nonce2_len == 0 ||
+        ((uintptr_t)out_buf & 0x7) != 0) return 0;
+
+    size_t extra_nonce2_len = share->extra_nonce2_len;
+    size_t extra_nonce2_words = (extra_nonce2_len + 7) / 8;
 
     size_t graffiti_len = share->graffiti_len;
     size_t graffiti_words = (graffiti_len + 7) / 8;
@@ -357,11 +367,14 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     bool has_miner_vouts = (share->miner_vout_count > 0 && miner_vouts_len > 0 && share->miner_vouts != NULL);
 
     // Total words:
-    // Header (1) + Root ptr (1) + Union disc (1) + SubmitShare ptr (1) +
-    // SubmitShare data (3) + SubmitShare ptrs (2) = 9 words.
+    // Header (1) + Root ptr (1) + Union disc (1) + SubmitShare struct ptr (1) +
+    // SubmitShare data (3) + SubmitShare ptrs (3) = 10 words.
+    // + extra_nonce2_words
     // + (has_graffiti ? graffiti_words : 0)
     // + (has_miner_vouts ? miner_vouts_words : 0)
-    size_t total_words = 9 + (has_graffiti ? graffiti_words : 0) + (has_miner_vouts ? miner_vouts_words : 0);
+    size_t total_words = 10 + extra_nonce2_words +
+                         (has_graffiti ? graffiti_words : 0) +
+                         (has_miner_vouts ? miner_vouts_words : 0);
     size_t total_bytes = total_words * 8;
     if (out_cap < total_bytes) return 0;
 
@@ -374,8 +387,8 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 2: StratumMessage Data Section: discriminant = 3 (SubmitShare)
     words[2] = 3;
 
-    // Word 3: Pointer to SubmitShare (data=3, ptr=2, offset=0)
-    words[3] = capnp_make_struct_ptr(0, 3, 2);
+    // Word 3: Pointer to SubmitShare (data=3, ptr=3, offset=0)
+    words[3] = capnp_make_struct_ptr(0, 3, 3);
 
     // Word 4: shareId (uint8, byte 0) + padding (byte 1) + minerVoutCount (uint16, bytes 2..3) + jobId (uint32, bytes 4..7)
     words[4] = (uint64_t)share->share_id | ((uint64_t)share->miner_vout_count << 16) | ((uint64_t)share->job_id << 32);
@@ -383,37 +396,46 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 5: nonce (uint32, bytes 0..3) + ntime (uint32, bytes 4..7)
     words[5] = (uint64_t)share->nonce | ((uint64_t)share->ntime << 32);
 
-    // Word 6: version (uint32, bytes 0..3) + workerNonce (uint32, bytes 4..7)
-    words[6] = (uint64_t)share->version | ((uint64_t)share->worker_nonce << 32);
+    // Word 6: version (uint32, bytes 0..3) + padding (bytes 4..7)
+    words[6] = (uint64_t)share->version;
 
-    // Word 7: graffiti Data Pointer
+    // Word 7: extraNonce2 Data Pointer -> points to Word 10 (offset = 10 - (7 + 1) = 2)
+    words[7] = capnp_make_list_ptr(2, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)extra_nonce2_len);
+
+    // Word 8: graffiti Data Pointer
     if (has_graffiti) {
-        // Points to Word 9 (offset = 9 - (7 + 1) = 1)
-        words[7] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)graffiti_len);
+        // Starts at Word (10 + extra_nonce2_words)
+        // offset = (10 + extra_nonce2_words) - (8 + 1) = 1 + extra_nonce2_words
+        size_t graf_offset = 1 + extra_nonce2_words;
+        words[8] = capnp_make_list_ptr((int32_t)graf_offset, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)graffiti_len);
     } else {
         // Minimal delegated submit: empty graffiti represented as null pointer
-        words[7] = 0;
-    }
-
-    // Word 8: minerVouts Data Pointer
-    if (has_miner_vouts) {
-        // Starts at Word (9 + (has_graffiti ? graffiti_words : 0))
-        // offset = (9 + (has_graffiti ? graffiti_words : 0)) - (8 + 1) = (has_graffiti ? graffiti_words : 0)
-        size_t vout_offset = (has_graffiti ? graffiti_words : 0);
-        words[8] = capnp_make_list_ptr((int32_t)vout_offset, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)miner_vouts_len);
-    } else {
-        // Minimal delegated submit: empty minerVouts represented as null pointer
         words[8] = 0;
     }
 
-    // Word 9+: Copy graffiti bytes
-    if (has_graffiti) {
-        memcpy(&words[9], share->graffiti, graffiti_len);
+    // Word 9: minerVouts Data Pointer
+    if (has_miner_vouts) {
+        // Starts at Word (10 + extra_nonce2_words + (has_graffiti ? graffiti_words : 0))
+        // offset = (10 + extra_nonce2_words + (has_graffiti ? graffiti_words : 0)) - (9 + 1) = extra_nonce2_words + (has_graffiti ? graffiti_words : 0)
+        size_t vout_offset = extra_nonce2_words + (has_graffiti ? graffiti_words : 0);
+        words[9] = capnp_make_list_ptr((int32_t)vout_offset, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)miner_vouts_len);
+    } else {
+        // Minimal delegated submit: empty minerVouts represented as null pointer
+        words[9] = 0;
     }
 
-    // Word (9 + graffiti_words)+: Copy minerVouts bytes
+    // Word 10+: Copy extraNonce2 bytes
+    memcpy(&words[10], share->extra_nonce2, extra_nonce2_len);
+
+    // Word (10 + extra_nonce2_words)+: Copy graffiti bytes
+    if (has_graffiti) {
+        size_t graf_word_idx = 10 + extra_nonce2_words;
+        memcpy(&words[graf_word_idx], share->graffiti, graffiti_len);
+    }
+
+    // Word (10 + extra_nonce2_words + (has_graffiti ? graffiti_words : 0))+: Copy minerVouts bytes
     if (has_miner_vouts) {
-        size_t vout_word_idx = 9 + (has_graffiti ? graffiti_words : 0);
+        size_t vout_word_idx = 10 + extra_nonce2_words + (has_graffiti ? graffiti_words : 0);
         memcpy(&words[vout_word_idx], share->miner_vouts, miner_vouts_len);
     }
 

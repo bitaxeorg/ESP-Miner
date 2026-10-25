@@ -1,7 +1,6 @@
 #include "stratum_local_client.h"
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
-#include "leb4.h"
 #include "script_builder.h"
 #include "global_state.h"
 #include "miner_job.h"
@@ -36,13 +35,12 @@ typedef struct stratum_local_conn {
     bool has_target;
     bool has_received_job;
     uint8_t pool_target[32];
-    uint32_t worker_prefix;
-    uint8_t nonce_budget;
+    uint8_t session_extranonce1[32];
+    size_t session_extranonce1_len;
     uint8_t share_id;
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
-    uint32_t last_job_prefix;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
@@ -202,18 +200,10 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
-    if (!leb4_is_valid_path(job.job_prefix)) {
-        ESP_LOGE(TAG, "MiningJob has invalid jobPrefix (0x%08" PRIx32 "); dropping job", job.job_prefix);
+    if (job.extra_nonce2_len == 0 || job.extra_nonce2_len > MAX_EXTRANONCE_2_LEN) {
+        ESP_LOGE(TAG, "MiningJob has invalid extraNonce2Len (%u); dropping job", job.extra_nonce2_len);
         return ESP_OK;
     }
-
-    uint32_t effective_prefix = 0;
-    if (!leb4_combine(job.job_prefix, conn->worker_prefix, &effective_prefix)) {
-        ESP_LOGE(TAG, "LEB4 combine failed/overflow: jobPrefix=0x%08" PRIx32 ", workerPrefix=0x%08" PRIx32 "; dropping job",
-                 job.job_prefix, conn->worker_prefix);
-        return ESP_OK;
-    }
-    uint8_t effective_budget = leb4_budget(effective_prefix);
 
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     uint8_t payout_buf[128];
@@ -244,12 +234,20 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     size_t head_len = job.scriptsig_head_len;
+    size_t en1_len = conn->session_extranonce1_len;
+    size_t en2_len = job.extra_nonce2_len;
     size_t tail_len = job.scriptsig_tail_len;
-    size_t total_ss_len = head_len + STRATUM_LOCAL_WORKER_NONCE_LEN + graffiti_len + tail_len;
+    size_t total_ss_len = head_len + en1_len + en2_len + graffiti_len + tail_len;
+
+    if (total_ss_len > STRATUM_LOCAL_MAX_SCRIPTSIG_LEN) {
+        ESP_LOGE(TAG, "Candidate scriptSig length %zu exceeds BIP34 limit (%d); dropping job",
+                 total_ss_len, STRATUM_LOCAL_MAX_SCRIPTSIG_LEN);
+        return ESP_OK;
+    }
 
     // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 4.3):
-    // Invariant: added_wu = (4 + len(graffiti) + len(minerVouts)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
-    size_t added_wu = (STRATUM_LOCAL_WORKER_NONCE_LEN + graffiti_len + (payout_count ? payout_len : 0)) * BIP141_WITNESS_SCALE_FACTOR;
+    // Invariant: added_wu = (len(extraNonce2) + len(graffiti) + len(minerVouts)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
+    size_t added_wu = (en2_len + graffiti_len + (payout_count ? payout_len : 0)) * BIP141_WITNESS_SCALE_FACTOR;
 
     if (added_wu > job.coinbase_weight_budget) {
         ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
@@ -258,10 +256,8 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     bool is_clean = !conn->has_received_job ||
-                    (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0) ||
-                    (conn->last_job_prefix != job.job_prefix);
+                    (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
-    conn->last_job_prefix = job.job_prefix;
     conn->has_received_job = true;
 
     miner_job_t *mjob = miner_job_get_slot(conn->job_slot_idx);
@@ -275,13 +271,11 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->nbits = job.nbits;
     memcpy(mjob->pool_target, conn->pool_target, 32);
     mjob->unallocated_reward_sats = (payout_count > 0) ? job.unallocated_sats : 0;
-    mjob->worker_prefix = effective_prefix;
-    mjob->nonce_budget = effective_budget;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
-    mjob->extranonce1_len = 0;
-    memset(mjob->extranonce1, 0, sizeof(mjob->extranonce1));
-    mjob->extranonce2_len = (uint8_t)STRATUM_LOCAL_WORKER_NONCE_LEN;
+    mjob->extranonce1_len = (uint8_t)en1_len;
+    memcpy(mjob->extranonce1, conn->session_extranonce1, en1_len);
+    mjob->extranonce2_len = (uint8_t)en2_len;
 
     if (job.merkle_path_count > MAX_MERKLE_BRANCHES) {
         ESP_LOGE(TAG, "Merkle path count %zu exceeds MAX_MERKLE_BRANCHES (%d); rejecting job",
@@ -463,8 +457,13 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     }
 
     uint32_t job_id = (uint32_t)strtoul(active_job->job_id, NULL, 10);
-    uint32_t worker_nonce = 0;
-    hex2bin(active_job->extranonce2, (uint8_t *)&worker_nonce, sizeof(worker_nonce));
+    uint8_t en2_bin[ASIC_JOB_EXTRANONCE2_SIZE];
+    size_t en2_len = strlen(active_job->extranonce2) / 2;
+    if (en2_len > sizeof(en2_bin)) {
+        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        return -1;
+    }
+    hex2bin(active_job->extranonce2, en2_bin, en2_len);
 
     const PoolConfig *pool = (active_job->pool_id < MAX_POOLS)
         ? &GLOBAL_STATE->SYSTEM_MODULE.pools[active_job->pool_id]
@@ -501,8 +500,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .nonce = nonce,
         .ntime = active_job->ntime,
         .version = rolled_version,
+        .extra_nonce2 = en2_bin,
+        .extra_nonce2_len = en2_len,
         .miner_vout_count = (uint16_t)payout_count,
-        .worker_nonce = worker_nonce,
         .graffiti = (graffiti_len > 0) ? (const uint8_t *)graffiti : NULL,
         .graffiti_len = graffiti_len,
         .miner_vouts = (payout_count > 0) ? payout_buf : NULL,
@@ -517,8 +517,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (workerNonce: 0x%08" PRIx32 ", reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes)",
-             share.share_id, share.job_id, share.worker_nonce, active_job->unallocated_reward_sats,
+    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (extraNonce2 len: %zu, reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes)",
+             share.share_id, share.job_id, share.extra_nonce2_len, active_job->unallocated_reward_sats,
              share.miner_vout_count, share.miner_vouts_len, share.graffiti_len);
 
     esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 2000);
@@ -698,8 +698,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_FAIL;
     }
 
-    conn->worker_prefix = reg_resp.worker_prefix;
-    conn->nonce_budget = reg_resp.nonce_budget;
+    memcpy(conn->session_extranonce1, reg_resp.session_extranonce1, reg_resp.session_extranonce1_len);
+    conn->session_extranonce1_len = reg_resp.session_extranonce1_len;
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
     const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
@@ -707,9 +707,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
              "%s%s", protocol, tls_status);
-    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", prefix: 0x%08" PRIx32 ", budget: %u bits",
+    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtraNonce1 len: %zu",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
-             reg_resp.network_magic, conn->worker_prefix, conn->nonce_budget);
+             reg_resp.network_magic, conn->session_extranonce1_len);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;
