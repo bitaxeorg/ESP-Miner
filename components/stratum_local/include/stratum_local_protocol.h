@@ -46,8 +46,8 @@ typedef struct {
 typedef struct {
     stratum_local_reg_status_t status;
     char server_agent[64];
-    uint8_t session_extranonce1[32];            // Session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order)
-    size_t session_extranonce1_len;
+    uint8_t extranonce1[32];                    // Extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
+    size_t extranonce1_len;
     char reject_reason[64];
     uint32_t network_magic;
 } stratum_local_register_resp_t;

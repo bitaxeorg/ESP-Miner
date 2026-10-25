@@ -100,18 +100,18 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
         resp->server_agent[cpy] = '\0';
     }
 
-    // ptr 1: sessionExtraNonce1 (Data)
+    // ptr 1: extraNonce1 (Data)
     if (ptr_words >= 2 && capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
-        if (ptr_len > sizeof(resp->session_extranonce1)) {
-            log_decode_failure("RegisterResponse (sessionExtraNonce1 > 32)", payload, payload_len);
+        if (ptr_len > sizeof(resp->extranonce1)) {
+            log_decode_failure("RegisterResponse (extraNonce1 > 32)", payload, payload_len);
             return ESP_ERR_INVALID_SIZE;
         }
-        memcpy(resp->session_extranonce1, ptr_data, ptr_len);
-        resp->session_extranonce1_len = ptr_len;
+        memcpy(resp->extranonce1, ptr_data, ptr_len);
+        resp->extranonce1_len = ptr_len;
     }
 
-    if (resp->status == STRATUM_LOCAL_REG_ACCEPTED && resp->session_extranonce1_len == 0) {
-        log_decode_failure("RegisterResponse (empty sessionExtraNonce1 on ACCEPTED)", payload, payload_len);
+    if (resp->status == STRATUM_LOCAL_REG_ACCEPTED && resp->extranonce1_len == 0) {
+        log_decode_failure("RegisterResponse (empty extraNonce1 on ACCEPTED)", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 

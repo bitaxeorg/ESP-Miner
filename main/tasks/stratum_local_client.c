@@ -35,8 +35,8 @@ typedef struct stratum_local_conn {
     bool has_target;
     bool has_received_job;
     uint8_t pool_target[32];
-    uint8_t session_extranonce1[32];
-    size_t session_extranonce1_len;
+    uint8_t extranonce1[32];
+    size_t extranonce1_len;
     uint8_t share_id;
     size_t job_slot_idx;
     int64_t last_job_time_us;
@@ -244,7 +244,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     size_t head_len = job.scriptsig_head_len;
-    size_t en1_len = conn->session_extranonce1_len;
+    size_t en1_len = conn->extranonce1_len;
     size_t en2_len = job.extra_nonce2_len;
     size_t tail_len = job.scriptsig_tail_len;
     size_t total_ss_len = head_len + en1_len + en2_len + graffiti_len + tail_len;
@@ -284,7 +284,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
     mjob->extranonce1_len = (uint8_t)en1_len;
-    memcpy(mjob->extranonce1, conn->session_extranonce1, en1_len);
+    memcpy(mjob->extranonce1, conn->extranonce1, en1_len);
     mjob->extranonce2_len = (uint8_t)en2_len;
 
     if (job.merkle_path_count > MAX_MERKLE_BRANCHES) {
@@ -708,8 +708,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_FAIL;
     }
 
-    memcpy(conn->session_extranonce1, reg_resp.session_extranonce1, reg_resp.session_extranonce1_len);
-    conn->session_extranonce1_len = reg_resp.session_extranonce1_len;
+    memcpy(conn->extranonce1, reg_resp.extranonce1, reg_resp.extranonce1_len);
+    conn->extranonce1_len = reg_resp.extranonce1_len;
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
     const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
@@ -717,9 +717,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
              "%s%s", protocol, tls_status);
-    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtraNonce1 len: %zu",
+    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", extraNonce1 len: %zu",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
-             reg_resp.network_magic, conn->session_extranonce1_len);
+             reg_resp.network_magic, conn->extranonce1_len);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;
