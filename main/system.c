@@ -839,10 +839,65 @@ void SYSTEM_init_partitions(GlobalState * GLOBAL_STATE) {
     }
 }
 
-void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i) {
-    if (i < 0 || i >= MAX_POOLS) return;
-    
-    PoolConfig *cfg = &GLOBAL_STATE->SYSTEM_MODULE.pools[i];
+static inline bool pool_str_equal(const char *a, const char *b) {
+    return strcmp(a ? a : "", b ? b : "") == 0;
+}
+
+static pool_change_type_t pool_config_classify_change(const PoolConfig *old_cfg, const PoolConfig *new_cfg)
+{
+    if (!old_cfg || !new_cfg) {
+        return POOL_CHANGE_RECONNECT;
+    }
+
+    if (old_cfg->protocol != new_cfg->protocol ||
+        old_cfg->port != new_cfg->port ||
+        !pool_str_equal(old_cfg->url, new_cfg->url)) {
+        return POOL_CHANGE_RECONNECT;
+    }
+
+    switch (new_cfg->protocol) {
+        case STRATUM_PROTOCOL_LOCAL:
+            if (old_cfg->tls != new_cfg->tls ||
+                old_cfg->difficulty != new_cfg->difficulty ||
+                old_cfg->extranonce_subscribe != new_cfg->extranonce_subscribe ||
+                !pool_str_equal(old_cfg->user, new_cfg->user) ||
+                !pool_str_equal(old_cfg->pass, new_cfg->pass) ||
+                !pool_str_equal(old_cfg->cert, new_cfg->cert)) {
+                return POOL_CHANGE_RECONNECT;
+            }
+            if (!pool_str_equal(old_cfg->payout_address, new_cfg->payout_address) ||
+                !pool_str_equal(old_cfg->graffiti, new_cfg->graffiti)) {
+                return POOL_CHANGE_LOCAL_INBAND;
+            }
+            return POOL_CHANGE_NONE;
+
+        case STRATUM_PROTOCOL_V1:
+            if (old_cfg->tls != new_cfg->tls ||
+                old_cfg->difficulty != new_cfg->difficulty ||
+                old_cfg->extranonce_subscribe != new_cfg->extranonce_subscribe ||
+                !pool_str_equal(old_cfg->user, new_cfg->user) ||
+                !pool_str_equal(old_cfg->pass, new_cfg->pass) ||
+                !pool_str_equal(old_cfg->cert, new_cfg->cert)) {
+                return POOL_CHANGE_RECONNECT;
+            }
+            return POOL_CHANGE_NONE;
+
+        case STRATUM_PROTOCOL_V2:
+            if (old_cfg->sv2_channel_type != new_cfg->sv2_channel_type ||
+                old_cfg->sv2_require_auth != new_cfg->sv2_require_auth ||
+                !pool_str_equal(old_cfg->user, new_cfg->user) ||
+                !pool_str_equal(old_cfg->sv2_authority_pubkey, new_cfg->sv2_authority_pubkey)) {
+                return POOL_CHANGE_RECONNECT;
+            }
+            return POOL_CHANGE_NONE;
+
+        default:
+            return POOL_CHANGE_RECONNECT;
+    }
+}
+
+void SYSTEM_free_pool_config(PoolConfig *cfg) {
+    if (!cfg) return;
     free(cfg->url);
     free(cfg->user);
     free(cfg->pass);
@@ -850,18 +905,26 @@ void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i) {
     free(cfg->sv2_authority_pubkey);
     free(cfg->graffiti);
     free(cfg->payout_address);
+    memset(cfg, 0, sizeof(*cfg));
+}
+
+pool_change_type_t SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i) {
+    if (i < 0 || i >= MAX_POOLS) return POOL_CHANGE_NONE;
     
-    cfg->url = NULL;
-    cfg->user = NULL;
-    cfg->pass = NULL;
-    cfg->cert = NULL;
-    cfg->sv2_authority_pubkey = NULL;
-    cfg->graffiti = NULL;
-    cfg->payout_address = NULL;
+    PoolConfig *cfg = &GLOBAL_STATE->SYSTEM_MODULE.pools[i];
+    PoolConfig new_cfg;
+    memset(&new_cfg, 0, sizeof(new_cfg));
 
     char *json_str = nvs_config_get_string_indexed(NVS_CONFIG_POOL, i);
-    parse_pool_config_json(json_str, cfg, i);
+    parse_pool_config_json(json_str, &new_cfg, i);
     free(json_str);
+
+    pool_change_type_t change = pool_config_classify_change(cfg, &new_cfg);
+
+    SYSTEM_free_pool_config(cfg);
+    *cfg = new_cfg;
+
+    return change;
 }
 
 void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE)

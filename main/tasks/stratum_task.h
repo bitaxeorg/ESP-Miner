@@ -25,6 +25,9 @@ void stratum_trigger_heartbeat_check(void);
 // Notify stratum task that a specific pool configuration was modified in NVS.
 void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx);
 
+// Notify stratum task that payout address or graffiti changed on a pool.
+void stratum_notify_pool_payout_updated(GlobalState *gs, uint16_t pool_idx);
+
 // Notify stratum task that primary/secondary pool index or fallback toggle was changed.
 void stratum_notify_pool_selection_changed(GlobalState *gs);
 

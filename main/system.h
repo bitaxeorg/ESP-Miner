@@ -37,7 +37,17 @@ void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE);
 uint64_t SYSTEM_noinit_get_total_uptime_seconds();
 double SYSTEM_noinit_get_total_hashes();
 double SYSTEM_noinit_get_total_log2_work();
-void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i);
+
+typedef struct PoolConfig PoolConfig;
+
+typedef enum {
+    POOL_CHANGE_NONE = 0,
+    POOL_CHANGE_LOCAL_INBAND = 1,
+    POOL_CHANGE_RECONNECT = 2
+} pool_change_type_t;
+
+pool_change_type_t SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i);
+void SYSTEM_free_pool_config(PoolConfig *cfg);
 void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE);
 
 #endif /* SYSTEM_H_ */

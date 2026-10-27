@@ -19,4 +19,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 // Probe a Stratum Local pool to check reachability and registration handshake
 bool stratum_local_probe_pool(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
 
+// Apply an updated payout address or graffiti in-place to the active Stratum Local job without reconnecting
+bool stratum_local_apply_payout_update(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
+
 #endif // STRATUM_LOCAL_CLIENT_H_

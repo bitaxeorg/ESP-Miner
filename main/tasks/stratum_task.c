@@ -112,6 +112,21 @@ void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx)
     }
 }
 
+void stratum_notify_pool_payout_updated(GlobalState *gs, uint16_t pool_idx)
+{
+    if (!gs) return;
+
+    if (pool_idx == s_running_pool_idx) {
+        const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[pool_idx];
+        if (pool->protocol == STRATUM_PROTOCOL_LOCAL) {
+            if (stratum_local_apply_payout_update(gs, pool_idx)) {
+                return;
+            }
+        }
+        stratum_request_reconnect();
+    }
+}
+
 void stratum_notify_pool_selection_changed(GlobalState *gs)
 {
     if (!gs) return;

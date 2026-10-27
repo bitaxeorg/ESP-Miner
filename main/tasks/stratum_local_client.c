@@ -41,6 +41,8 @@ typedef struct stratum_local_conn {
     size_t job_slot_idx;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
+    uint8_t *last_job_frame;
+    size_t last_job_frame_len;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
@@ -128,6 +130,9 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
         esp_transport_destroy(transport);
     }
     if (conn != NULL) {
+        if (conn->last_job_frame) {
+            free(conn->last_job_frame);
+        }
         free(conn);
     }
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
@@ -191,11 +196,26 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
     return ESP_OK;
 }
 
-static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len, bool force_clean)
 {
     if (!conn || !conn->registered || !conn->has_target) {
         ESP_LOGW(TAG, "Ignoring MiningJob: miner not yet registered or target not yet set");
         return ESP_OK;
+    }
+
+    if (rx_buf != conn->last_job_frame) {
+        if (!conn->last_job_frame) {
+            if (esp_psram_is_initialized()) {
+                conn->last_job_frame = heap_caps_aligned_alloc(8, CAPNP_MAX_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+            }
+            if (!conn->last_job_frame) {
+                conn->last_job_frame = heap_caps_aligned_alloc(8, CAPNP_MAX_FRAME_SIZE, MALLOC_CAP_8BIT);
+            }
+        }
+        if (conn->last_job_frame && rx_len <= CAPNP_MAX_FRAME_SIZE) {
+            memcpy(conn->last_job_frame, rx_buf, rx_len);
+            conn->last_job_frame_len = rx_len;
+        }
     }
 
     stratum_local_job_t job;
@@ -265,7 +285,8 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
-    bool is_clean = !conn->has_received_job ||
+    bool is_clean = force_clean ||
+                    !conn->has_received_job ||
                     (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
     conn->has_received_job = true;
@@ -360,7 +381,9 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         mjob->coinbase_suffix_len = 0;
     }
 
-    GLOBAL_STATE->SYSTEM_MODULE.work_received++;
+    if (!force_clean) {
+        GLOBAL_STATE->SYSTEM_MODULE.work_received++;
+    }
     if (!GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
         GLOBAL_STATE->SYSTEM_MODULE.primary_pool_error[0] = '\0';
     }
@@ -763,7 +786,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         stratum_local_msg_type_t msg_type = stratum_local_get_msg_type(rx_buf, rx_len);
         switch (msg_type) {
             case STRATUM_LOCAL_MSG_MINING_JOB:
-                err = handle_mining_job(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len);
+                pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
+                err = handle_mining_job(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len, false);
+                pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
                 if (err != ESP_OK) run_result = err;
                 break;
 
@@ -790,4 +815,21 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     free(rx_buf);
     stratum_local_close_connection(GLOBAL_STATE);
     return run_result;
+}
+
+bool stratum_local_apply_payout_update(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
+{
+    if (!GLOBAL_STATE) return false;
+    pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
+    stratum_local_conn_t *conn = s_local_conn;
+    if (!conn || !conn->registered || !conn->last_job_frame || conn->last_job_frame_len == 0) {
+        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Applying immediate payout update for active Stratum Local job");
+    esp_err_t err = handle_mining_job(GLOBAL_STATE, conn, pool_idx,
+                                      conn->last_job_frame, conn->last_job_frame_len, true);
+    pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+    return (err == ESP_OK);
 }
