@@ -137,6 +137,24 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
                              size_t min_needed_words, size_t *out_struct_idx);
 
 /**
+ * @brief Resolve a struct pointer, validate minimum data and pointer word sections,
+ * and calculate the base word index for both sections.
+ *
+ * @param words Pointer to 64-bit word array.
+ * @param total_words Total number of words in the frame.
+ * @param ptr_idx Index of the struct pointer word.
+ * @param min_data_words Minimum required data words.
+ * @param min_ptr_words Minimum required pointer words.
+ * @param[out] out_data_idx Base index of the struct's data section.
+ * @param[out] out_ptr_base Base index of the struct's pointer section (can be NULL).
+ * @param[out] out_ptr_words Actual number of pointer words in the struct (can be NULL).
+ * @return true if pointer is valid, within bounds, and meets section size constraints; false otherwise.
+ */
+bool capnp_resolve_struct(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                          uint16_t min_data_words, uint16_t min_ptr_words,
+                          size_t *out_data_idx, size_t *out_ptr_base, uint16_t *out_ptr_words);
+
+/**
  * @brief Resolve a Data or Text list pointer at words[ptr_idx].
  * Validates element size (1-byte) and byte boundary.
  * In accordance with BIP Appendix B / Cap'n Proto rules, a null pointer (ptr == 0)
@@ -151,6 +169,36 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
  */
 bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                             const uint8_t **out_data, size_t *out_len);
+
+/**
+ * @brief Resolve a Data pointer and enforce an exact expected byte count.
+ * Returns false if pointer is null, corrupted, or byte length does not match expected_len.
+ *
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
+ * @param total_words Total number of words in the frame.
+ * @param ptr_idx Index of the pointer word.
+ * @param expected_len Exact number of bytes expected (e.g. 32 for hashes/targets).
+ * @param[out] out_data Pointer to start of byte data.
+ * @return true if pointer is valid, non-null, and len == expected_len; false otherwise.
+ */
+bool capnp_resolve_data_exact(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                              size_t expected_len, const uint8_t **out_data);
+
+/**
+ * @brief Resolve a Data pointer and copy bytes into destination buffer.
+ * In accordance with Cap'n Proto rules, a null pointer resolves as 0 bytes.
+ * Returns false if the wire payload exceeds buf_cap or is corrupted.
+ *
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
+ * @param total_words Total number of words in the frame.
+ * @param ptr_idx Index of the pointer word.
+ * @param[out] out_buf Destination byte buffer.
+ * @param buf_cap Capacity of destination buffer in bytes.
+ * @param[out] out_len Byte count copied into out_buf.
+ * @return true on success; false if out-of-bounds or len > buf_cap.
+ */
+bool capnp_resolve_data_copy(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                             uint8_t *out_buf, size_t buf_cap, size_t *out_len);
 
 /**
  * @brief Resolve a Cap'n Proto Text list pointer directly into a null-terminated C string buffer.

@@ -711,6 +711,55 @@ TEST_CASE("capnp_wire text resolution", "[stratum_local]")
     TEST_ASSERT_EQUAL_STRING("hel", small_out);
 }
 
+TEST_CASE("capnp_wire struct and data resolution helpers", "[stratum_local]")
+{
+    // Word 0: struct pointer -> Word 1 (data=2, ptr=1, offset=0)
+    // Word 1: Data word 0
+    // Word 2: Data word 1
+    // Word 3: Pointer word 0 -> Data list at Word 4 (len=4)
+    // Word 4: 0x01, 0x02, 0x03, 0x04
+    uint64_t words[5] __attribute__((aligned(8))) = {
+        capnp_make_struct_ptr(0, 2, 1),
+        0x11223344,
+        0x55667788,
+        capnp_make_list_ptr(0, CAPNP_ELEM_SIZE_1BYTE, 4),
+        0
+    };
+    static const uint8_t payload[4] = {0x01, 0x02, 0x03, 0x04};
+    memcpy(&words[4], payload, 4);
+
+    // 1. Test capnp_resolve_struct
+    size_t data_idx = 0;
+    size_t ptr_base = 0;
+    uint16_t ptr_words = 0;
+    TEST_ASSERT_TRUE(capnp_resolve_struct(words, 5, 0, 2, 1, &data_idx, &ptr_base, &ptr_words));
+    TEST_ASSERT_EQUAL(1, data_idx);
+    TEST_ASSERT_EQUAL(3, ptr_base);
+    TEST_ASSERT_EQUAL(1, ptr_words);
+
+    // Rejects struct when min data words not satisfied
+    TEST_ASSERT_FALSE(capnp_resolve_struct(words, 5, 0, 3, 1, &data_idx, &ptr_base, NULL));
+    // Rejects struct when min ptr words not satisfied
+    TEST_ASSERT_FALSE(capnp_resolve_struct(words, 5, 0, 2, 2, &data_idx, &ptr_base, NULL));
+
+    // 2. Test capnp_resolve_data_exact
+    const uint8_t *exact_data = NULL;
+    TEST_ASSERT_TRUE(capnp_resolve_data_exact(words, 5, 3, 4, &exact_data));
+    TEST_ASSERT_EQUAL_MEMORY(payload, exact_data, 4);
+    // Fails on length mismatch
+    TEST_ASSERT_FALSE(capnp_resolve_data_exact(words, 5, 3, 5, &exact_data));
+
+    // 3. Test capnp_resolve_data_copy
+    uint8_t copy_buf[8] = {0};
+    size_t copied_len = 0;
+    TEST_ASSERT_TRUE(capnp_resolve_data_copy(words, 5, 3, copy_buf, sizeof(copy_buf), &copied_len));
+    TEST_ASSERT_EQUAL(4, copied_len);
+    TEST_ASSERT_EQUAL_MEMORY(payload, copy_buf, 4);
+    // Fails when buf_cap is smaller than data
+    TEST_ASSERT_FALSE(capnp_resolve_data_copy(words, 5, 3, copy_buf, 2, &copied_len));
+}
+
+
 
 TEST_CASE("stratum_local decode mining job closed mode and template graffiti", "[stratum_local]")
 {

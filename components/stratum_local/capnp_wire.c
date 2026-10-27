@@ -53,6 +53,47 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
     return true;
 }
 
+bool capnp_resolve_struct(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                          uint16_t min_data_words, uint16_t min_ptr_words,
+                          size_t *out_data_idx, size_t *out_ptr_base, uint16_t *out_ptr_words)
+{
+    if (!words || ptr_idx >= total_words || !out_data_idx) {
+        return false;
+    }
+
+    uint64_t ptr = words[ptr_idx];
+    if (capnp_ptr_type(ptr) != CAPNP_PTR_STRUCT) {
+        return false;
+    }
+
+    uint16_t data_words = capnp_struct_data_words(ptr);
+    uint16_t ptr_words = capnp_struct_ptr_words(ptr);
+    if (data_words < min_data_words || ptr_words < min_ptr_words) {
+        return false;
+    }
+
+    int32_t offset = capnp_ptr_offset(ptr);
+    int64_t target = (int64_t)ptr_idx + 1 + offset;
+    if (target < 0 || (size_t)target >= total_words) {
+        return false;
+    }
+
+    size_t needed_words = (size_t)data_words + ptr_words;
+    if ((size_t)target + needed_words > total_words) {
+        return false;
+    }
+
+    *out_data_idx = (size_t)target;
+    if (out_ptr_base) {
+        *out_ptr_base = (size_t)target + data_words;
+    }
+    if (out_ptr_words) {
+        *out_ptr_words = ptr_words;
+    }
+    return true;
+}
+
+
 bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                             const uint8_t **out_data, size_t *out_len)
 {
@@ -92,6 +133,49 @@ bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t pt
     *out_len = count;
     return true;
 }
+
+bool capnp_resolve_data_exact(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                              size_t expected_len, const uint8_t **out_data)
+{
+    if (!out_data || expected_len == 0) {
+        return false;
+    }
+    const uint8_t *data = NULL;
+    size_t len = 0;
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_idx, &data, &len)) {
+        return false;
+    }
+    if (len != expected_len || !data) {
+        return false;
+    }
+    *out_data = data;
+    return true;
+}
+
+bool capnp_resolve_data_copy(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                             uint8_t *out_buf, size_t buf_cap, size_t *out_len)
+{
+    if (!out_buf || buf_cap == 0 || !out_len) {
+        return false;
+    }
+    *out_len = 0;
+
+    const uint8_t *data = NULL;
+    size_t len = 0;
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_idx, &data, &len)) {
+        return false;
+    }
+    if (!data || len == 0) {
+        return true;
+    }
+    if (len > buf_cap) {
+        return false;
+    }
+    memcpy(out_buf, data, len);
+    *out_len = len;
+    return true;
+}
+
 
 bool capnp_resolve_text(const uint64_t *words, size_t total_words, size_t ptr_idx,
                         char *out_buf, size_t buf_cap)
