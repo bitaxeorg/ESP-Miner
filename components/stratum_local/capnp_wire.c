@@ -88,7 +88,7 @@ bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t pt
         return false;
     }
 
-    *out_data = (const uint8_t *)&words[(size_t)target];
+    *out_data = (count > 0) ? (const uint8_t *)&words[(size_t)target] : NULL;
     *out_len = count;
     return true;
 }

@@ -35,8 +35,8 @@ typedef struct stratum_local_conn {
     bool has_target;
     bool has_received_job;
     uint8_t pool_target[32];
-    uint8_t extranonce1[32];
-    size_t extranonce1_len;
+    uint8_t session_extranonce[32];
+    size_t session_extranonce_len;
     uint8_t share_id;
     size_t job_slot_idx;
     int64_t last_job_time_us;
@@ -230,11 +230,6 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
-    if (job.extra_nonce2_len == 0 || job.extra_nonce2_len > MAX_EXTRANONCE_2_LEN) {
-        ESP_LOGE(TAG, "MiningJob has invalid extraNonce2Len (%u); dropping job", job.extra_nonce2_len);
-        return ESP_OK;
-    }
-
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     uint8_t payout_buf[128];
     size_t payout_len = 0;
@@ -260,24 +255,49 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
     if (graffiti_len > job.graffiti_budget) {
-        graffiti_len = job.graffiti_budget;
+        graffiti_len = 0;
     }
 
     size_t head_len = job.scriptsig_head_len;
-    size_t en1_len = conn->extranonce1_len;
-    size_t en2_len = job.extra_nonce2_len;
+    size_t session_en_len = conn->session_extranonce_len;
+    size_t tmpl_graf_len = job.template_graffiti_len;
     size_t tail_len = job.scriptsig_tail_len;
-    size_t total_ss_len = head_len + en1_len + en2_len + graffiti_len + tail_len;
+    size_t en2_len = 0;
+    size_t total_ss_len = 0;
 
-    if (total_ss_len > STRATUM_LOCAL_MAX_SCRIPTSIG_LEN) {
-        ESP_LOGE(TAG, "Candidate scriptSig length %zu exceeds BIP34 limit (%d); dropping job",
-                 total_ss_len, STRATUM_LOCAL_MAX_SCRIPTSIG_LEN);
-        return ESP_OK;
+    if (job.script_sig_len > 0) {
+        // Closed Mode: exact scriptSig length dictated by upstream pool (e.g. SV1 bridge).
+        // Firmware MUST NOT append miner vanity graffiti.
+        graffiti_len = 0;
+        size_t fixed_len = head_len + session_en_len + tmpl_graf_len + tail_len;
+        if (job.script_sig_len <= fixed_len) {
+            ESP_LOGE(TAG, "Closed mode script_sig_len %u <= fixed_len %zu; dropping job",
+                     job.script_sig_len, fixed_len);
+            return ESP_OK;
+        }
+        en2_len = job.script_sig_len - fixed_len;
+        if (en2_len > MAX_EXTRANONCE_2_LEN) {
+            ESP_LOGE(TAG, "Derived extraNonce2 len %zu exceeds max (%d); dropping job",
+                     en2_len, MAX_EXTRANONCE_2_LEN);
+            return ESP_OK;
+        }
+        total_ss_len = job.script_sig_len;
+    } else {
+        // Open Mode: dynamic scriptSig length bounded by consensus [2..100].
+        // Use standard 4-byte rolling extraNonce2 floor.
+        en2_len = 4;
+        total_ss_len = head_len + session_en_len + en2_len + tmpl_graf_len + graffiti_len + tail_len;
+        if (total_ss_len < 2 || total_ss_len > STRATUM_LOCAL_MAX_SCRIPTSIG_LEN) {
+            ESP_LOGE(TAG, "Candidate scriptSig length %zu outside [2..%d]; dropping job",
+                     total_ss_len, STRATUM_LOCAL_MAX_SCRIPTSIG_LEN);
+            return ESP_OK;
+        }
     }
 
     // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 4.3):
-    // Invariant: added_wu = (len(extraNonce2) + len(graffiti) + len(minerVouts)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
-    size_t added_wu = (en2_len + graffiti_len + (payout_count ? payout_len : 0)) * BIP141_WITNESS_SCALE_FACTOR;
+    // Invariant: added_wu = (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
+    size_t miner_en_len = session_en_len + en2_len;
+    size_t added_wu = (miner_en_len + graffiti_len + (payout_count ? payout_len : 0)) * BIP141_WITNESS_SCALE_FACTOR;
 
     if (added_wu > job.coinbase_weight_budget) {
         ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
@@ -304,9 +324,10 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->unallocated_reward_sats = (payout_count > 0) ? job.unallocated_sats : 0;
     memcpy(mjob->prev_hash, job.prev_hash, 32);
 
-    mjob->extranonce1_len = (uint8_t)en1_len;
-    memcpy(mjob->extranonce1, conn->extranonce1, en1_len);
+    mjob->extranonce1_len = (uint8_t)session_en_len;
+    memcpy(mjob->extranonce1, conn->session_extranonce, session_en_len);
     mjob->extranonce2_len = (uint8_t)en2_len;
+    mjob->miner_graffiti_len = (uint8_t)graffiti_len;
 
     if (job.merkle_path_count > MAX_MERKLE_BRANCHES) {
         ESP_LOGE(TAG, "Merkle path count %zu exceeds MAX_MERKLE_BRANCHES (%d); rejecting job",
@@ -334,7 +355,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         memcpy(pfx + pfx_off, &prevout_n, 4);
         pfx_off += 4;
         pfx_off += write_compact_size(pfx + pfx_off, total_ss_len);
-        if (head_len > 0) {
+        if (head_len > 0 && job.scriptsig_head) {
             memcpy(pfx + pfx_off, job.scriptsig_head, head_len);
             pfx_off += head_len;
         }
@@ -344,10 +365,14 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     // Build coinbase_suffix:
-    // [miner_graffiti] || [scriptSigTail] || [4B coinbaseSequence] || [CompactSize voutCount] || [miner_vouts] || [template_vouts] || [4B coinbaseLockTime]
+    // [template_graffiti] || [miner_graffiti] || [scriptSigTail] || [4B coinbaseSequence] || [CompactSize voutCount] || [miner_vouts] || [template_vouts] || [4B coinbaseLockTime]
     if (mjob->coinbase_suffix) {
         uint8_t *sfx = mjob->coinbase_suffix;
         size_t sfx_off = 0;
+        if (tmpl_graf_len > 0 && job.template_graffiti) {
+            memcpy(sfx + sfx_off, job.template_graffiti, tmpl_graf_len);
+            sfx_off += tmpl_graf_len;
+        }
         if (graffiti_len > 0) {
             memcpy(sfx + sfx_off, graffiti, graffiti_len);
             sfx_off += graffiti_len;
@@ -526,6 +551,23 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
+    for (size_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
+        const miner_job_t *slot = miner_job_get_slot(i);
+        if (slot && strcmp(slot->job_id, active_job->job_id) == 0) {
+            graffiti_len = slot->miner_graffiti_len;
+            break;
+        }
+    }
+
+    uint8_t miner_en[ASIC_JOB_EXTRANONCE2_SIZE + 32];
+    size_t session_en_len = conn->session_extranonce_len;
+    if (session_en_len + en2_len > sizeof(miner_en)) {
+        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        return -1;
+    }
+    memcpy(miner_en, conn->session_extranonce, session_en_len);
+    memcpy(miner_en + session_en_len, en2_bin, en2_len);
+    size_t miner_en_len = session_en_len + en2_len;
 
     stratum_local_submit_share_t share = {
         .share_id = ++conn->share_id,
@@ -533,11 +575,11 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .nonce = nonce,
         .ntime = active_job->ntime,
         .version = rolled_version,
-        .extra_nonce2 = en2_bin,
-        .extra_nonce2_len = en2_len,
+        .miner_extranonce = miner_en,
+        .miner_extranonce_len = miner_en_len,
         .miner_vout_count = (uint16_t)payout_count,
-        .graffiti = (graffiti_len > 0) ? (const uint8_t *)graffiti : NULL,
-        .graffiti_len = graffiti_len,
+        .miner_graffiti = (graffiti_len > 0) ? (const uint8_t *)graffiti : NULL,
+        .miner_graffiti_len = graffiti_len,
         .miner_vouts = (payout_count > 0) ? payout_buf : NULL,
         .miner_vouts_len = payout_len
     };
@@ -550,9 +592,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (extraNonce2 len: %zu, reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes)",
-             share.share_id, share.job_id, share.extra_nonce2_len, active_job->unallocated_reward_sats,
-             share.miner_vout_count, share.miner_vouts_len, share.graffiti_len);
+    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (minerExtranonce len: %zu [session: %zu + en2: %zu], reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes)",
+             share.share_id, share.job_id, share.miner_extranonce_len, session_en_len, en2_len,
+             active_job->unallocated_reward_sats, share.miner_vout_count, share.miner_vouts_len, share.miner_graffiti_len);
 
     esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 2000);
     if (err != ESP_OK) {
@@ -731,8 +773,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_FAIL;
     }
 
-    memcpy(conn->extranonce1, reg_resp.extranonce1, reg_resp.extranonce1_len);
-    conn->extranonce1_len = reg_resp.extranonce1_len;
+    memcpy(conn->session_extranonce, reg_resp.session_extranonce, reg_resp.session_extranonce_len);
+    conn->session_extranonce_len = reg_resp.session_extranonce_len;
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
     const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
@@ -740,9 +782,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
              "%s%s", protocol, tls_status);
-    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", extraNonce1 len: %zu",
+    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtranonce len: %zu",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
-             reg_resp.network_magic, conn->extranonce1_len);
+             reg_resp.network_magic, conn->session_extranonce_len);
 
     // Main frame loop
     esp_err_t run_result = ESP_OK;

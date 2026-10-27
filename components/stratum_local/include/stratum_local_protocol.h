@@ -46,8 +46,8 @@ typedef struct {
 typedef struct {
     stratum_local_reg_status_t status;
     char server_agent[64];
-    uint8_t extranonce1[32];                    // Extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
-    size_t extranonce1_len;
+    uint8_t session_extranonce[32];             // Extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
+    size_t session_extranonce_len;
     char reject_reason[64];
     uint32_t network_magic;
 } stratum_local_register_resp_t;
@@ -55,17 +55,18 @@ typedef struct {
 typedef struct {
     uint32_t job_id;
     uint32_t version_rolling_mask;
-    uint8_t extra_nonce2_len;                   // Rolling byte length available for SubmitShare.extraNonce2
     uint32_t coinbase_version;                  // consensus wire order (LE; e.g. 2)
+    uint32_t coinbase_sequence;                 // consensus wire order (LE)
+    uint32_t coinbase_locktime;                 // consensus wire order (LE)
     const uint8_t *scriptsig_head;              // view into payload
     size_t scriptsig_head_len;
-    uint32_t coinbase_sequence;                 // consensus wire order (LE)
+    const uint8_t *template_graffiti;           // upstream/pool graffiti tag (e.g. "/Ocean/")
+    size_t template_graffiti_len;
+    const uint8_t *scriptsig_tail;              // optional trailing scriptSig bytes
+    size_t scriptsig_tail_len;
     uint16_t template_vout_count;
     const uint8_t *template_vouts;              // view into contiguous serialized TxOuts in payload
     size_t template_vouts_len;
-    uint32_t coinbase_locktime;                 // consensus wire order (LE)
-    const uint8_t *scriptsig_tail;              // optional trailing scriptSig bytes
-    size_t scriptsig_tail_len;
     const uint8_t *merkle_path;                 // view into contiguous (count * 32) bytes in payload
     size_t merkle_path_count;
     uint32_t version;
@@ -78,6 +79,7 @@ typedef struct {
     uint16_t tx_count;
     uint32_t coinbase_weight_budget;            // BIP 141 Weight Units remaining budget
     uint8_t graffiti_budget;
+    uint8_t script_sig_len;                     // Max/exact scriptSig length (0 = dynamic open mode 2..100; >0 = exact closed mode)
 } stratum_local_job_t;
 
 typedef struct {
@@ -86,10 +88,10 @@ typedef struct {
     uint32_t nonce;
     uint32_t ntime;
     uint32_t version;
-    const uint8_t *extra_nonce2;                // Miner's rolling extranonce bytes (length == job.extra_nonce2_len)
-    size_t extra_nonce2_len;
-    const uint8_t *graffiti;                    // Miner vanity text (empty if graffitiBudget == 0)
-    size_t graffiti_len;
+    const uint8_t *miner_extranonce;            // Session prefix + ASIC rolled counter (width chosen by miner firmware)
+    size_t miner_extranonce_len;
+    const uint8_t *miner_graffiti;              // Miner vanity text (empty if graffitiBudget == 0)
+    size_t miner_graffiti_len;
     uint16_t miner_vout_count;
     const uint8_t *miner_vouts;                 // serialized TxOuts concatenated
     size_t miner_vouts_len;

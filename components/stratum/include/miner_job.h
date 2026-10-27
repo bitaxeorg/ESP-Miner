@@ -36,6 +36,7 @@ typedef struct {
     uint8_t          extranonce1_len;
     uint8_t          extranonce2_len;
     uint8_t          pool_id;
+    uint8_t          miner_graffiti_len;
 
     // Merkle tree branches (32-byte binary hashes)
     uint8_t          merkle_path[MAX_MERKLE_BRANCHES][32];
