@@ -44,6 +44,7 @@ typedef struct {
 
 typedef struct {
     stratum_local_reg_status_t status;
+    char server_identity[64];                   // Logical server, pool, or proxy identifier (e.g. "ocean-primary", "farm-node-01")
     char server_agent[64];
     uint8_t session_extranonce[32];             // Extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
     size_t session_extranonce_len;

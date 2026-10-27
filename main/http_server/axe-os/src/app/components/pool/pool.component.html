@@ -128,21 +128,23 @@
               </div>
 
               <!-- Password -->
-              <div class="flex flex-col md:flex-row md:items-center gap-2">
-                <label [htmlFor]="'stratumPassword_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">Password</label>
-                <div class="w-full md:w-10/12">
-                  <div class="relative w-full">
-                    <input class="input-text pr-10" [id]="'stratumPassword_' + poolControl.get('id')?.value" formControlName="stratumPassword"
-                      [type]="showPassword[poolControl.get('id')?.value] ? 'text' : 'password'" autocomplete="off" />
-                    @if (poolControl.get('stratumPassword')?.dirty) {
-                      <span class="absolute inset-y-0 right-0 flex items-center pr-3 cursor-pointer text-secondary hover:text-main"
-                        (click)="showPassword[poolControl.get('id')?.value] = !showPassword[poolControl.get('id')?.value]">
-                        <i class="pi {{!showPassword[poolControl.get('id')?.value] ? 'pi-eye' : 'pi-eye-slash'}}"></i>
-                      </span>
-                    }
+              @if (!isPoolLocal(i)) {
+                <div class="flex flex-col md:flex-row md:items-center gap-2">
+                  <label [htmlFor]="'stratumPassword_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">Password</label>
+                  <div class="w-full md:w-10/12">
+                    <div class="relative w-full">
+                      <input class="input-text pr-10" [id]="'stratumPassword_' + poolControl.get('id')?.value" formControlName="stratumPassword"
+                        [type]="showPassword[poolControl.get('id')?.value] ? 'text' : 'password'" autocomplete="off" />
+                      @if (poolControl.get('stratumPassword')?.dirty) {
+                        <span class="absolute inset-y-0 right-0 flex items-center pr-3 cursor-pointer text-secondary hover:text-main"
+                          (click)="showPassword[poolControl.get('id')?.value] = !showPassword[poolControl.get('id')?.value]">
+                          <i class="pi {{!showPassword[poolControl.get('id')?.value] ? 'pi-eye' : 'pi-eye-slash'}}"></i>
+                        </span>
+                      }
+                    </div>
                   </div>
                 </div>
-              </div>
+              }
 
               <!-- SV2 Options -->
               @if (isPoolV2Enabled(i)) {

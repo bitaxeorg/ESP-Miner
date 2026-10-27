@@ -763,7 +763,15 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
              "%s%s", protocol, tls_status);
-    ESP_LOGI(TAG, "Registered successfully! serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtranonce len: %zu",
+    if (reg_resp.server_identity[0] != '\0') {
+        strlcpy(GLOBAL_STATE->SYSTEM_MODULE.pool_banner, reg_resp.server_identity,
+                sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_banner));
+    } else if (reg_resp.server_agent[0] != '\0') {
+        strlcpy(GLOBAL_STATE->SYSTEM_MODULE.pool_banner, reg_resp.server_agent,
+                sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_banner));
+    }
+    ESP_LOGI(TAG, "Registered successfully! serverIdentity: %s, serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtranonce len: %zu",
+             reg_resp.server_identity[0] ? reg_resp.server_identity : "none",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",
              reg_resp.network_magic, conn->session_extranonce_len);
 

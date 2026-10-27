@@ -64,6 +64,40 @@ TEST_CASE("stratum_local decode register response", "[stratum_local]")
     esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_REG_ACCEPTED, resp.status);
+    TEST_ASSERT_EQUAL_STRING("", resp.server_identity);
+    TEST_ASSERT_EQUAL_STRING("ready", resp.server_agent);
+    TEST_ASSERT_EQUAL_HEX32(0xd9b4bef9, resp.network_magic);
+    TEST_ASSERT_EQUAL(4, resp.session_extranonce_len);
+    static const uint8_t expected_en1[4] = {0x01, 0x02, 0x03, 0x04};
+    TEST_ASSERT_EQUAL_MEMORY(expected_en1, resp.session_extranonce, 4);
+    TEST_ASSERT_EQUAL_STRING("", resp.reject_reason);
+}
+
+TEST_CASE("stratum_local decode register response with serverIdentity", "[stratum_local]")
+{
+    // RegisterResponse with 4 pointers: serverIdentity, serverAgent, sessionExtranonce, rejectReason
+    // status=ACCEPTED (0), serverIdentity="ocean-primary", serverAgent="ready", networkMagic=0xd9b4bef9, en1={0x01,0x02,0x03,0x04}
+    static const uint8_t resp_frame[104] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 12)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer (data=1, ptr=1, offset=0)
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1 (registerResponse)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00, // Word 3: ptr to RegisterResponse (data=1, ptr=4)
+        0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, padding=0, networkMagic=0xd9b4bef9
+        0x0d, 0x00, 0x00, 0x00, 0x72, 0x00, 0x00, 0x00, // Word 5: serverIdentity ptr -> Word 9 (offset=3, len=14)
+        0x11, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 6: serverAgent ptr -> Word 11 (offset=4, len=6)
+        0x11, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 7: sessionExtranonce ptr -> Word 12 (offset=4, len=4)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 8: rejectReason null ptr
+        0x6f, 0x63, 0x65, 0x61, 0x6e, 0x2d, 0x70, 0x72, // Word 9: "ocean-pr"
+        0x69, 0x6d, 0x61, 0x72, 0x79, 0x00, 0x00, 0x00, // Word 10: "imary\0\0\0"
+        0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 11: "ready\0\0\0"
+        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00  // Word 12: 0x01 0x02 0x03 0x04
+    };
+
+    stratum_local_register_resp_t resp;
+    esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL(STRATUM_LOCAL_REG_ACCEPTED, resp.status);
+    TEST_ASSERT_EQUAL_STRING("ocean-primary", resp.server_identity);
     TEST_ASSERT_EQUAL_STRING("ready", resp.server_agent);
     TEST_ASSERT_EQUAL_HEX32(0xd9b4bef9, resp.network_magic);
     TEST_ASSERT_EQUAL(4, resp.session_extranonce_len);
