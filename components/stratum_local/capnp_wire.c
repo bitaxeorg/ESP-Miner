@@ -156,7 +156,7 @@ esp_err_t capnp_write_frame(esp_transport_handle_t transport,
     // This guarantees frames are never split across separate TCP segments or separate
     // TLS records, preventing Nagle/delayed-ACK stalls and receiver reassembly overhead.
     size_t total = payload_len + 4;
-    uint8_t stack_buf[1024] __attribute__((aligned(4)));
+    uint8_t stack_buf[256] __attribute__((aligned(4)));
     uint8_t *frame = (total <= sizeof(stack_buf)) ? stack_buf : (uint8_t *)malloc(total);
     if (!frame) {
         return ESP_ERR_NO_MEM;

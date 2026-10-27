@@ -55,20 +55,6 @@ static inline uint64_t capnp_read_u64_le(const uint8_t *p)
     return (uint64_t)capnp_read_u32_le(p) | ((uint64_t)capnp_read_u32_le(p + 4) << 32);
 }
 
-static inline void capnp_write_u32_le(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v);
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-static inline void capnp_write_u64_le(uint8_t *p, uint64_t v)
-{
-    capnp_write_u32_le(p, (uint32_t)v);
-    capnp_write_u32_le(p + 4, (uint32_t)(v >> 32));
-}
-
 // --- Cap'n Proto Pointer Inspection & Construction ---
 
 static inline capnp_ptr_type_t capnp_ptr_type(uint64_t ptr)

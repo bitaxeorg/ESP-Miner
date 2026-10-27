@@ -5,7 +5,6 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "esp_err.h"
-#include "miner_job.h"
 
 #define STRATUM_LOCAL_MAX_SCRIPTSIG_LEN 100 // BIP 34 standardness budget ceiling
 #define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte

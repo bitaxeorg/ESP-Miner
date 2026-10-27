@@ -1,10 +1,27 @@
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
+#include "miner_job.h"
 #include "esp_log.h"
 #include <string.h>
 #include <stdio.h>
 
 static const char *TAG = "stratum_local_proto";
+
+static void capnp_copy_text(char *dest, size_t dest_cap, const uint8_t *src, size_t src_len)
+{
+    if (!dest || dest_cap == 0) return;
+    if (!src || src_len == 0) {
+        dest[0] = '\0';
+        return;
+    }
+    if (src[src_len - 1] == '\0') {
+        src_len--;
+    }
+    size_t cpy = (src_len < dest_cap - 1) ? src_len : dest_cap - 1;
+    memcpy(dest, src, cpy);
+    dest[cpy] = '\0';
+}
+
 
 static void log_decode_failure(const char *msg_name, const uint8_t *payload, size_t payload_len)
 {
@@ -91,13 +108,8 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     size_t ptr_len = 0;
 
     // ptr 0: serverAgent (Text)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
-        if (ptr_data[ptr_len - 1] == '\0') {
-            ptr_len--;
-        }
-        size_t cpy = (ptr_len < sizeof(resp->server_agent) - 1) ? ptr_len : sizeof(resp->server_agent) - 1;
-        memcpy(resp->server_agent, ptr_data, cpy);
-        resp->server_agent[cpy] = '\0';
+    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &ptr_data, &ptr_len)) {
+        capnp_copy_text(resp->server_agent, sizeof(resp->server_agent), ptr_data, ptr_len);
     }
 
     // ptr 1: sessionExtranonce (Data)
@@ -116,13 +128,8 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     }
 
     // ptr 2: rejectReason (Text, optional)
-    if (ptr_words >= 3 && capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
-        if (ptr_data[ptr_len - 1] == '\0') {
-            ptr_len--;
-        }
-        size_t cpy = (ptr_len < sizeof(resp->reject_reason) - 1) ? ptr_len : sizeof(resp->reject_reason) - 1;
-        memcpy(resp->reject_reason, ptr_data, cpy);
-        resp->reject_reason[cpy] = '\0';
+    if (ptr_words >= 3 && capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
+        capnp_copy_text(resp->reject_reason, sizeof(resp->reject_reason), ptr_data, ptr_len);
     }
 
     return ESP_OK;
@@ -260,13 +267,8 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
 
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
-    if (capnp_resolve_data_ptr(words, total_words, struct_idx + data_words, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
-        if (ptr_data[ptr_len - 1] == '\0') {
-            ptr_len--;
-        }
-        size_t cpy = (ptr_len < sizeof(resp->reason) - 1) ? ptr_len : sizeof(resp->reason) - 1;
-        memcpy(resp->reason, ptr_data, cpy);
-        resp->reason[cpy] = '\0';
+    if (capnp_resolve_data_ptr(words, total_words, struct_idx + data_words, &ptr_data, &ptr_len)) {
+        capnp_copy_text(resp->reason, sizeof(resp->reason), ptr_data, ptr_len);
     }
 
     return ESP_OK;
@@ -296,13 +298,13 @@ esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload
     // SetTarget: 0 data words, 1 pointer word at struct_idx
     const uint8_t *ptr_data = NULL;
     size_t ptr_len = 0;
-    if (capnp_resolve_data_ptr(words, total_words, struct_idx, &ptr_data, &ptr_len) && ptr_len >= 32 && ptr_data) {
+    if (capnp_resolve_data_ptr(words, total_words, struct_idx, &ptr_data, &ptr_len) && ptr_len == 32 && ptr_data) {
         memcpy(target->target, ptr_data, 32);
         return ESP_OK;
     }
 
     log_decode_failure("SetTarget (target len != 32)", payload, payload_len);
-    return ESP_FAIL;
+    return ESP_ERR_INVALID_SIZE;
 }
 
 size_t stratum_local_encode_register_request(const stratum_local_register_req_t *req,

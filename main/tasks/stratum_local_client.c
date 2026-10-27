@@ -76,7 +76,7 @@ static size_t write_compact_size(uint8_t *dest, uint64_t val)
 
 static bool get_payout_script(const PoolConfig *pool, uint8_t *script, size_t *script_len)
 {
-    if (pool->payout_address && pool->payout_address[0] != '\0') {
+    if (pool && pool->payout_address && pool->payout_address[0] != '\0') {
         char clean_addr[128];
         const char *start = pool->payout_address;
         while (isspace((unsigned char)*start)) start++;
@@ -94,6 +94,26 @@ static bool get_payout_script(const PoolConfig *pool, uint8_t *script, size_t *s
     }
 
     return false;
+}
+
+static size_t build_miner_payout_output(const PoolConfig *pool, uint64_t unallocated_sats,
+                                        uint8_t *payout_buf, size_t buf_cap)
+{
+    if (unallocated_sats == 0 || !pool) {
+        return 0;
+    }
+    uint8_t script[MAX_SCRIPTPUBKEY_LEN];
+    size_t script_len = 0;
+    if (get_payout_script(pool, script, &script_len)) {
+        size_t len = build_coinbase_output(payout_buf, buf_cap, unallocated_sats, script, script_len);
+        if (len > 0) {
+            return len;
+        }
+        ESP_LOGE(TAG, "Failed to serialize coinbase payout output");
+    } else {
+        ESP_LOGW(TAG, "No valid payout address found for %" PRIu64 " unallocated sats", unallocated_sats);
+    }
+    return 0;
 }
 
 static esp_transport_handle_t stratum_local_transport_init(tls_mode tls, const char *cert)
@@ -232,25 +252,8 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     uint8_t payout_buf[128];
-    size_t payout_len = 0;
-    size_t payout_count = 0;
-
-    if (job.unallocated_sats > 0) {
-        uint8_t script[MAX_SCRIPTPUBKEY_LEN];
-        size_t script_len = 0;
-        if (get_payout_script(pool, script, &script_len)) {
-            payout_len = build_coinbase_output(payout_buf, sizeof(payout_buf),
-                                               job.unallocated_sats, script, script_len);
-            if (payout_len > 0) {
-                payout_count = 1;
-            } else {
-                ESP_LOGE(TAG, "Failed to serialize coinbase payout output");
-            }
-        } else {
-            ESP_LOGW(TAG, "No valid payout address found for %" PRIu64 " unallocated sats",
-                     job.unallocated_sats);
-        }
-    }
+    size_t payout_len = build_miner_payout_output(pool, job.unallocated_sats, payout_buf, sizeof(payout_buf));
+    size_t payout_count = (payout_len > 0) ? 1 : 0;
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     size_t graffiti_len = strlen(graffiti);
@@ -329,11 +332,6 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->extranonce2_len = (uint8_t)en2_len;
     mjob->miner_graffiti_len = (uint8_t)graffiti_len;
 
-    if (job.merkle_path_count > MAX_MERKLE_BRANCHES) {
-        ESP_LOGE(TAG, "Merkle path count %zu exceeds MAX_MERKLE_BRANCHES (%d); rejecting job",
-                 job.merkle_path_count, MAX_MERKLE_BRANCHES);
-        return ESP_OK;
-    }
     mjob->merkle_path_count = (uint8_t)job.merkle_path_count;
     if (job.merkle_path && job.merkle_path_count > 0) {
         memcpy(mjob->merkle_path, job.merkle_path, job.merkle_path_count * 32);
@@ -529,28 +527,11 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     // Dynamically construct payout output on the fly from active_job reward and pool config
     uint8_t payout_buf[128];
-    size_t payout_len = 0;
-    size_t payout_count = 0;
-
-    if (active_job->unallocated_reward_sats > 0 && pool) {
-        uint8_t script[MAX_SCRIPTPUBKEY_LEN];
-        size_t script_len = 0;
-        if (get_payout_script(pool, script, &script_len)) {
-            payout_len = build_coinbase_output(payout_buf, sizeof(payout_buf),
-                                                active_job->unallocated_reward_sats, script, script_len);
-            if (payout_len > 0) {
-                payout_count = 1;
-            } else {
-                ESP_LOGE(TAG, "Failed to serialize coinbase payout output");
-            }
-        } else {
-            ESP_LOGW(TAG, "No valid payout address found for %" PRIu64 " unallocated reward sats",
-                     active_job->unallocated_reward_sats);
-        }
-    }
+    size_t payout_len = build_miner_payout_output(pool, active_job->unallocated_reward_sats, payout_buf, sizeof(payout_buf));
+    size_t payout_count = (payout_len > 0) ? 1 : 0;
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
-    size_t graffiti_len = strlen(graffiti);
+    size_t graffiti_len = 0;
     for (size_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
         const miner_job_t *slot = miner_job_get_slot(i);
         if (slot && strcmp(slot->job_id, active_job->job_id) == 0) {
