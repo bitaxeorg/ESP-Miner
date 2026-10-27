@@ -27,32 +27,6 @@ esp_err_t capnp_parse_single_segment_header(const uint8_t *payload, size_t paylo
     return ESP_OK;
 }
 
-bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
-                             size_t min_needed_words, size_t *out_struct_idx)
-{
-    if (!words || ptr_idx >= total_words || !out_struct_idx) {
-        return false;
-    }
-
-    uint64_t ptr = words[ptr_idx];
-    if (capnp_ptr_type(ptr) != CAPNP_PTR_STRUCT) {
-        return false;
-    }
-
-    int32_t offset = capnp_ptr_offset(ptr);
-    int64_t target = (int64_t)ptr_idx + 1 + offset;
-    if (target < 0 || (size_t)target >= total_words) {
-        return false;
-    }
-
-    if (min_needed_words > 0 && ((size_t)target + min_needed_words > total_words)) {
-        return false;
-    }
-
-    *out_struct_idx = (size_t)target;
-    return true;
-}
-
 bool capnp_resolve_struct(const uint64_t *words, size_t total_words, size_t ptr_idx,
                           uint16_t min_data_words, uint16_t min_ptr_words,
                           size_t *out_data_idx, size_t *out_ptr_base, uint16_t *out_ptr_words)
@@ -203,6 +177,40 @@ bool capnp_resolve_text(const uint64_t *words, size_t total_words, size_t ptr_id
     return true;
 }
 
+bool capnp_append_data(uint64_t *words, size_t total_words, size_t ptr_idx,
+                       size_t *cur_word, const uint8_t *data, size_t data_len)
+{
+    if (!words || !cur_word || ptr_idx >= total_words) {
+        return false;
+    }
+    if (!data || data_len == 0) {
+        words[ptr_idx] = 0;
+        return true;
+    }
+    size_t needed_words = (data_len + 7) / 8;
+    if (*cur_word + needed_words > total_words || *cur_word <= ptr_idx) {
+        return false;
+    }
+    int32_t offset = (int32_t)(*cur_word) - (int32_t)(ptr_idx + 1);
+    words[ptr_idx] = capnp_make_list_ptr(offset, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)data_len);
+    memcpy(&words[*cur_word], data, data_len);
+    *cur_word += needed_words;
+    return true;
+}
+
+bool capnp_append_text(uint64_t *words, size_t total_words, size_t ptr_idx,
+                       size_t *cur_word, const char *str)
+{
+    if (!words || !cur_word || ptr_idx >= total_words) {
+        return false;
+    }
+    if (!str) {
+        words[ptr_idx] = 0;
+        return true;
+    }
+    size_t len_with_null = strlen(str) + 1;
+    return capnp_append_data(words, total_words, ptr_idx, cur_word, (const uint8_t *)str, len_with_null);
+}
 
 int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len, int timeout_ms)
 {

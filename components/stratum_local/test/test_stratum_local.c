@@ -759,6 +759,48 @@ TEST_CASE("capnp_wire struct and data resolution helpers", "[stratum_local]")
     TEST_ASSERT_FALSE(capnp_resolve_data_copy(words, 5, 3, copy_buf, 2, &copied_len));
 }
 
+TEST_CASE("capnp_wire data and text appending helpers", "[stratum_local]")
+{
+    uint64_t words[8] __attribute__((aligned(8))) = {0};
+    size_t cur_word = 3;
+
+    // Word 0: null pointer (ptr_idx = 0)
+    TEST_ASSERT_TRUE(capnp_append_data(words, 8, 0, &cur_word, NULL, 0));
+    uint64_t zero_word = 0;
+    TEST_ASSERT_EQUAL_MEMORY(&zero_word, &words[0], sizeof(uint64_t));
+    TEST_ASSERT_EQUAL(3, cur_word);
+
+    // Word 1: append 4 bytes of data at words[3]
+    static const uint8_t test_data[4] = {0xaa, 0xbb, 0xcc, 0xdd};
+    TEST_ASSERT_TRUE(capnp_append_data(words, 8, 1, &cur_word, test_data, 4));
+    // Offset from Word 1 to Word 3: 3 - (1 + 1) = 1
+    uint64_t expected_w1 = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, 4);
+    TEST_ASSERT_EQUAL_MEMORY(&expected_w1, &words[1], sizeof(uint64_t));
+    TEST_ASSERT_EQUAL_MEMORY(test_data, &words[3], 4);
+    TEST_ASSERT_EQUAL(4, cur_word); // (4 + 7)/8 = 1 word consumed
+
+    // Word 2: append text "hello" (6 bytes including \0) at words[4]
+    TEST_ASSERT_TRUE(capnp_append_text(words, 8, 2, &cur_word, "hello"));
+    // Offset from Word 2 to Word 4: 4 - (2 + 1) = 1
+    uint64_t expected_w2 = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, 6);
+    TEST_ASSERT_EQUAL_MEMORY(&expected_w2, &words[2], sizeof(uint64_t));
+    TEST_ASSERT_EQUAL_STRING("hello", (const char *)&words[4]);
+    TEST_ASSERT_EQUAL(5, cur_word);
+
+    // Verify resolving back using capnp_resolve_data_exact and capnp_resolve_text
+    const uint8_t *resolved_data = NULL;
+    TEST_ASSERT_TRUE(capnp_resolve_data_exact(words, 8, 1, 4, &resolved_data));
+    TEST_ASSERT_EQUAL_MEMORY(test_data, resolved_data, 4);
+
+    char resolved_text[16] = {0};
+    TEST_ASSERT_TRUE(capnp_resolve_text(words, 8, 2, resolved_text, sizeof(resolved_text)));
+    TEST_ASSERT_EQUAL_STRING("hello", resolved_text);
+
+    // Buffer overflow check: attempting to append 32 bytes (4 words) when only 3 words remain (5 + 4 > 8)
+    uint8_t large_data[32] = {0};
+    TEST_ASSERT_FALSE(capnp_append_data(words, 8, 0, &cur_word, large_data, 32));
+}
+
 
 
 TEST_CASE("stratum_local decode mining job closed mode and template graffiti", "[stratum_local]")

@@ -123,20 +123,6 @@ static inline uint64_t capnp_make_single_segment_header(uint32_t seg_words)
 esp_err_t capnp_parse_single_segment_header(const uint8_t *payload, size_t payload_len, size_t *out_seg_words);
 
 /**
- * @brief Resolve a struct pointer at words[ptr_idx].
- * Validates pointer type and boundary within total_words.
- *
- * @param words Pointer to 64-bit word array.
- * @param total_words Total number of words in the frame.
- * @param ptr_idx Index of the pointer word.
- * @param min_needed_words Minimum number of words required after target index (0 to skip).
- * @param[out] out_struct_idx Target index in words array.
- * @return true if pointer is a valid struct pointer within bounds, false otherwise.
- */
-bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
-                             size_t min_needed_words, size_t *out_struct_idx);
-
-/**
  * @brief Resolve a struct pointer, validate minimum data and pointer word sections,
  * and calculate the base word index for both sections.
  *
@@ -214,6 +200,43 @@ bool capnp_resolve_data_copy(const uint64_t *words, size_t total_words, size_t p
  */
 bool capnp_resolve_text(const uint64_t *words, size_t total_words, size_t ptr_idx,
                         char *out_buf, size_t buf_cap);
+
+// --- Dynamic List Encoding & Appending ---
+
+/**
+ * @brief Append a dynamic Data blob to an encoding buffer at words[*cur_word],
+ * set the list pointer at words[ptr_idx], and advance *cur_word.
+ *
+ * If data is NULL or data_len is 0, writes 0 (Cap'n Proto null pointer) to words[ptr_idx]
+ * without advancing *cur_word.
+ *
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
+ * @param total_words Total capacity of words buffer.
+ * @param ptr_idx Index of the pointer word within words.
+ * @param[in,out] cur_word In/out pointer to current payload word index.
+ * @param data Byte buffer to append.
+ * @param data_len Number of bytes to append.
+ * @return true on success; false if buffer overflow or invalid arguments.
+ */
+bool capnp_append_data(uint64_t *words, size_t total_words, size_t ptr_idx,
+                       size_t *cur_word, const uint8_t *data, size_t data_len);
+
+/**
+ * @brief Append a dynamic Text string to an encoding buffer at words[*cur_word],
+ * set the list pointer at words[ptr_idx], and advance *cur_word.
+ * In accordance with Cap'n Proto specification, text length includes a trailing null terminator.
+ *
+ * If str is NULL, writes 0 (Cap'n Proto null pointer) to words[ptr_idx] without advancing *cur_word.
+ *
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
+ * @param total_words Total capacity of words buffer.
+ * @param ptr_idx Index of the pointer word within words.
+ * @param[in,out] cur_word In/out pointer to current payload word index.
+ * @param str Null-terminated string to append.
+ * @return true on success; false if buffer overflow or invalid arguments.
+ */
+bool capnp_append_text(uint64_t *words, size_t total_words, size_t ptr_idx,
+                       size_t *cur_word, const char *str);
 
 // --- Framing & Transport I/O ---
 

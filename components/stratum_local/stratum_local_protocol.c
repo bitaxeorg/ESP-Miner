@@ -277,17 +277,10 @@ size_t stratum_local_encode_register_request(const stratum_local_register_req_t 
     // Word 4: RegisterRequest Data Section: nominalHashRate (UInt64, 8 bytes)
     words[4] = req->nominal_hash_rate;
 
-    // Word 5: userIdentity Text Pointer -> points to Word 7
-    // offset = 7 - (5 + 1) = 1
-    words[5] = capnp_make_list_ptr(1, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)user_len);
-
-    // Word 6: userAgent Text Pointer -> points to Word 7 + user_words
-    // offset = (7 + user_words) - (6 + 1) = user_words
-    words[6] = capnp_make_list_ptr((int32_t)user_words, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)agent_len);
-
-    // Word 7+: Copy string data
-    memcpy(&words[7], user, strlen(user));
-    memcpy(&words[7 + user_words], agent, strlen(agent));
+    // Word 5 & 6: userIdentity and userAgent Text Pointers (payloads at Word 7+)
+    size_t cur_word = 7;
+    capnp_append_text(words, total_words, 5, &cur_word, user);
+    capnp_append_text(words, total_words, 6, &cur_word, agent);
 
     // Word 0: Stream Header [0, seg0_words] (written last using actual word count)
     words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
@@ -345,45 +338,11 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 6: version (uint32, bytes 0..3) + padding (bytes 4..7)
     words[6] = (uint64_t)share->version;
 
-    // Word 7: minerExtranonce Data Pointer -> points to Word 10 (offset = 10 - (7 + 1) = 2)
-    words[7] = capnp_make_list_ptr(2, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)miner_extranonce_len);
-
-    // Word 8: minerGraffiti Data Pointer
-    if (has_miner_graffiti) {
-        // Starts at Word (10 + miner_extranonce_words)
-        // offset = (10 + miner_extranonce_words) - (8 + 1) = 1 + miner_extranonce_words
-        size_t graf_offset = 1 + miner_extranonce_words;
-        words[8] = capnp_make_list_ptr((int32_t)graf_offset, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)miner_graffiti_len);
-    } else {
-        // Minimal delegated submit: empty graffiti represented as null pointer
-        words[8] = 0;
-    }
-
-    // Word 9: minerVouts Data Pointer
-    if (has_miner_vouts) {
-        // Starts at Word (10 + miner_extranonce_words + (has_miner_graffiti ? miner_graffiti_words : 0))
-        // offset = (10 + miner_extranonce_words + (has_miner_graffiti ? miner_graffiti_words : 0)) - (9 + 1)
-        size_t vout_offset = miner_extranonce_words + (has_miner_graffiti ? miner_graffiti_words : 0);
-        words[9] = capnp_make_list_ptr((int32_t)vout_offset, CAPNP_ELEM_SIZE_1BYTE, (uint32_t)miner_vouts_len);
-    } else {
-        // Minimal delegated submit: empty minerVouts represented as null pointer
-        words[9] = 0;
-    }
-
-    // Word 10+: Copy minerExtranonce bytes
-    memcpy(&words[10], share->miner_extranonce, miner_extranonce_len);
-
-    // Word (10 + miner_extranonce_words)+: Copy minerGraffiti bytes
-    if (has_miner_graffiti) {
-        size_t graf_word_idx = 10 + miner_extranonce_words;
-        memcpy(&words[graf_word_idx], share->miner_graffiti, miner_graffiti_len);
-    }
-
-    // Word (10 + miner_extranonce_words + (has_miner_graffiti ? miner_graffiti_words : 0))+: Copy minerVouts bytes
-    if (has_miner_vouts) {
-        size_t vout_word_idx = 10 + miner_extranonce_words + (has_miner_graffiti ? miner_graffiti_words : 0);
-        memcpy(&words[vout_word_idx], share->miner_vouts, miner_vouts_len);
-    }
+    // Word 7, 8, 9: minerExtranonce, minerGraffiti, minerVouts Data Pointers (payloads at Word 10+)
+    size_t cur_word = 10;
+    capnp_append_data(words, total_words, 7, &cur_word, share->miner_extranonce, share->miner_extranonce_len);
+    capnp_append_data(words, total_words, 8, &cur_word, has_miner_graffiti ? share->miner_graffiti : NULL, has_miner_graffiti ? share->miner_graffiti_len : 0);
+    capnp_append_data(words, total_words, 9, &cur_word, has_miner_vouts ? share->miner_vouts : NULL, has_miner_vouts ? share->miner_vouts_len : 0);
 
     // Word 0: Stream Header (written last with exact total_words)
     words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
