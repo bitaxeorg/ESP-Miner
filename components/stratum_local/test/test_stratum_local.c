@@ -683,6 +683,35 @@ TEST_CASE("capnp_wire null pointer resolution", "[stratum_local]")
     TEST_ASSERT_EQUAL(0, data_len);
 }
 
+TEST_CASE("capnp_wire text resolution", "[stratum_local]")
+{
+    // Word 0: null pointer
+    // Word 1: Text list pointer -> Word 2 (offset = 2 - (1 + 1) = 0, len=6: "hello\0")
+    // Word 2: "hello\0"
+    uint64_t words[3] __attribute__((aligned(8))) = {
+        0,
+        capnp_make_list_ptr(0, CAPNP_ELEM_SIZE_1BYTE, 6),
+        0
+    };
+    memcpy(&words[2], "hello\0", 6);
+
+    char out[16] = {0};
+
+    // Resolving null text pointer -> empty string
+    TEST_ASSERT_TRUE(capnp_resolve_text(words, 3, 0, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("", out);
+
+    // Resolving valid text pointer -> "hello"
+    TEST_ASSERT_TRUE(capnp_resolve_text(words, 3, 1, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("hello", out);
+
+    // Resolving text pointer with small buffer capacity -> truncated safely
+    char small_out[4] = {0};
+    TEST_ASSERT_TRUE(capnp_resolve_text(words, 3, 1, small_out, sizeof(small_out)));
+    TEST_ASSERT_EQUAL_STRING("hel", small_out);
+}
+
+
 TEST_CASE("stratum_local decode mining job closed mode and template graffiti", "[stratum_local]")
 {
     // MiningJob with scriptSigLen = 16 and templateGraffiti = "/Ocean/" (7 bytes)

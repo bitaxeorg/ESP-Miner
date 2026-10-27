@@ -7,22 +7,6 @@
 
 static const char *TAG = "stratum_local_proto";
 
-static void capnp_copy_text(char *dest, size_t dest_cap, const uint8_t *src, size_t src_len)
-{
-    if (!dest || dest_cap == 0) return;
-    if (!src || src_len == 0) {
-        dest[0] = '\0';
-        return;
-    }
-    if (src[src_len - 1] == '\0') {
-        src_len--;
-    }
-    size_t cpy = (src_len < dest_cap - 1) ? src_len : dest_cap - 1;
-    memcpy(dest, src, cpy);
-    dest[cpy] = '\0';
-}
-
-
 static void log_decode_failure(const char *msg_name, const uint8_t *payload, size_t payload_len)
 {
     if (!payload || payload_len == 0) return;
@@ -108,9 +92,7 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     size_t ptr_len = 0;
 
     // ptr 0: serverAgent (Text)
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &ptr_data, &ptr_len)) {
-        capnp_copy_text(resp->server_agent, sizeof(resp->server_agent), ptr_data, ptr_len);
-    }
+    capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_agent, sizeof(resp->server_agent));
 
     // ptr 1: sessionExtranonce (Data)
     if (ptr_words >= 2 && capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &ptr_data, &ptr_len) && ptr_data && ptr_len > 0) {
@@ -128,8 +110,8 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     }
 
     // ptr 2: rejectReason (Text, optional)
-    if (ptr_words >= 3 && capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &ptr_data, &ptr_len)) {
-        capnp_copy_text(resp->reject_reason, sizeof(resp->reject_reason), ptr_data, ptr_len);
+    if (ptr_words >= 3) {
+        capnp_resolve_text(words, total_words, ptr_base + 2, resp->reject_reason, sizeof(resp->reject_reason));
     }
 
     return ESP_OK;
@@ -265,11 +247,7 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
     resp->status = (stratum_local_share_status_t)capnp_read_u16_le(d + 2);
     resp->job_id = capnp_read_u32_le(d + 4);
 
-    const uint8_t *ptr_data = NULL;
-    size_t ptr_len = 0;
-    if (capnp_resolve_data_ptr(words, total_words, struct_idx + data_words, &ptr_data, &ptr_len)) {
-        capnp_copy_text(resp->reason, sizeof(resp->reason), ptr_data, ptr_len);
-    }
+    capnp_resolve_text(words, total_words, struct_idx + data_words, resp->reason, sizeof(resp->reason));
 
     return ESP_OK;
 }

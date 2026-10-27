@@ -152,6 +152,21 @@ bool capnp_resolve_struct_ptr(const uint64_t *words, size_t total_words, size_t 
 bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t ptr_idx,
                             const uint8_t **out_data, size_t *out_len);
 
+/**
+ * @brief Resolve a Cap'n Proto Text list pointer directly into a null-terminated C string buffer.
+ * Strips the wire trailing null terminator if present and guarantees null-termination.
+ * In accordance with Cap'n Proto rules, a null pointer resolves successfully as an empty string.
+ *
+ * @param words Pointer to 64-bit word array (must be 8-byte aligned).
+ * @param total_words Total number of words in the frame.
+ * @param ptr_idx Index of the pointer word.
+ * @param[out] out_buf Destination character buffer.
+ * @param buf_cap Capacity of destination buffer in bytes (including null terminator).
+ * @return true if pointer is a valid text list pointer or null within bounds, false otherwise.
+ */
+bool capnp_resolve_text(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                        char *out_buf, size_t buf_cap);
+
 // --- Framing & Transport I/O ---
 
 /**

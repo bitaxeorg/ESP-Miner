@@ -93,6 +93,33 @@ bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t pt
     return true;
 }
 
+bool capnp_resolve_text(const uint64_t *words, size_t total_words, size_t ptr_idx,
+                        char *out_buf, size_t buf_cap)
+{
+    if (!out_buf || buf_cap == 0) {
+        return false;
+    }
+    out_buf[0] = '\0';
+
+    const uint8_t *data = NULL;
+    size_t len = 0;
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_idx, &data, &len)) {
+        return false;
+    }
+    if (!data || len == 0) {
+        return true;
+    }
+
+    if (data[len - 1] == '\0') {
+        len--;
+    }
+    size_t to_copy = (len < buf_cap - 1) ? len : buf_cap - 1;
+    memcpy(out_buf, data, to_copy);
+    out_buf[to_copy] = '\0';
+    return true;
+}
+
+
 int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len, int timeout_ms)
 {
     size_t total = 0;
