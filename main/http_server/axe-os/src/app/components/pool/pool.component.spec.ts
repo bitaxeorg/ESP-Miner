@@ -199,5 +199,24 @@ describe('PoolComponent', () => {
     expect(component['previousSec']).toBe(0);
     expect(component.form.pristine).toBe(true);
   });
+
+  it('should correctly determine whether advanced options should be displayed', () => {
+    // SV1 pool should have advanced options
+    expect(component.hasAdvancedOptions(0)).toBe(true);
+
+    // Switch pool 0 to SV2 Standard channel -> should NOT have advanced options
+    component.poolsArray.at(0).get('stratumProtocol')?.setValue('SV2');
+    component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('standard');
+    expect(component.hasAdvancedOptions(0)).toBe(false);
+
+    // Switch pool 0 to SV2 Extended channel -> should have advanced options
+    component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('extended');
+    expect(component.hasAdvancedOptions(0)).toBe(true);
+
+    // Switch pool 0 to LOCAL -> should have advanced options
+    component.poolsArray.at(0).get('stratumProtocol')?.setValue('LOCAL');
+    expect(component.hasAdvancedOptions(0)).toBe(true);
+  });
 });
+
 

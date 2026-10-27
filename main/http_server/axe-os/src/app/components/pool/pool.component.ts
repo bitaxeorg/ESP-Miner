@@ -523,6 +523,10 @@ export class PoolComponent implements OnInit {
     return poolGroup?.get('stratumProtocol')?.value === 'LOCAL';
   }
 
+  hasAdvancedOptions(index: number): boolean {
+    return !this.isPoolV2Enabled(index) || this.isPoolV2Extended(index);
+  }
+
   getProtocolLabel(value: string): string {
     const option = this.protocolOptions.find(opt => opt.value === value);
     return option ? option.label : value;
