@@ -29,6 +29,7 @@ static const char *TAG = "stratum_local";
 
 #define STRATUM_LOCAL_REGISTRATION_TIMEOUT_US (10ULL * 1000000ULL)
 #define STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US (60ULL * 1000000ULL)
+#define STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS 16
 
 typedef struct stratum_local_conn {
     bool registered;
@@ -43,10 +44,47 @@ typedef struct stratum_local_conn {
     uint8_t last_prev_hash[32];
     uint8_t *last_job_frame;
     size_t last_job_frame_len;
+    uint32_t active_job_ids[STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS];
+    int active_job_ids_count;
 } stratum_local_conn_t;
 
 static stratum_local_conn_t *s_local_conn = NULL;
 static stratum_timing_tracker_t s_local_timing = {0};
+
+static bool add_active_job_id(uint32_t *active_job_ids, int *count, uint32_t job_id)
+{
+    for (int i = 0; i < *count; i++) {
+        if (active_job_ids[i] == job_id) {
+            return false;
+        }
+    }
+    if (*count < STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS) {
+        active_job_ids[*count] = job_id;
+        (*count)++;
+    } else {
+        for (int i = 1; i < STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS; i++) {
+            active_job_ids[i - 1] = active_job_ids[i];
+        }
+        active_job_ids[STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS - 1] = job_id;
+    }
+    return true;
+}
+
+static void clear_active_job_ids(uint32_t *active_job_ids, int *count)
+{
+    memset(active_job_ids, 0, sizeof(uint32_t) * STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS);
+    *count = 0;
+}
+
+static bool is_active_job_id(const uint32_t *active_job_ids, int count, uint32_t job_id)
+{
+    for (int i = 0; i < count; i++) {
+        if (active_job_ids[i] == job_id) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static size_t write_compact_size(uint8_t *dest, uint64_t val)
 {
@@ -153,6 +191,7 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
         if (conn->last_job_frame) {
             free(conn->last_job_frame);
         }
+        clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         free(conn);
     }
     pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
@@ -311,6 +350,13 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     bool is_clean = force_clean ||
                     !conn->has_received_job ||
                     (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
+    if (is_clean) {
+        clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
+    }
+    if (!add_active_job_id(conn->active_job_ids, &conn->active_job_ids_count, job.job_id)) {
+        ESP_LOGW(TAG, "Ignoring duplicate Local Job %" PRIu32, job.job_id);
+        return ESP_OK;
+    }
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
     conn->has_received_job = true;
 
@@ -513,6 +559,11 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     }
 
     uint32_t job_id = (uint32_t)strtoul(active_job->job_id, NULL, 10);
+    if (!is_active_job_id(conn->active_job_ids, conn->active_job_ids_count, job_id)) {
+        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        ESP_LOGW(TAG, "Dropping stale share for job %" PRIu32 " (not in active jobs)", job_id);
+        return -1;
+    }
     uint8_t en2_bin[ASIC_JOB_EXTRANONCE2_SIZE];
     size_t en2_len = strlen(active_job->extranonce2) / 2;
     if (en2_len > sizeof(en2_bin)) {
