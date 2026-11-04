@@ -621,11 +621,16 @@ esp_err_t coinbase_process_miner_job(const miner_job_t *job,
     
     uint8_t block_height_len = job->coinbase_prefix[coinbase_1_offset++];
 
-    if (block_height_len == 0 || block_height_len > 4 || coinbase_1_len < coinbase_1_offset + block_height_len) return ESP_ERR_INVALID_ARG;
-
-    result->block_height = 0;
-    memcpy(&result->block_height, job->coinbase_prefix + coinbase_1_offset, block_height_len);
-    coinbase_1_offset += block_height_len;
+    if (block_height_len >= 0x51 && block_height_len <= 0x60) {
+        result->block_height = block_height_len - 0x50; // encoded as OP_1..OP_16
+        block_height_len = 0; // no push data to account for
+    } else if (block_height_len == 0 || block_height_len > 4 || coinbase_1_len < coinbase_1_offset + block_height_len) {
+        return ESP_ERR_INVALID_ARG;
+    } else {
+        result->block_height = 0;
+        memcpy(&result->block_height, job->coinbase_prefix + coinbase_1_offset, block_height_len);
+        coinbase_1_offset += block_height_len;
+    }
 
     // Detect BIP-110 signaling: check if bit 4 (0x00000010) is set in version
     result->bip110_signaling = decode_coinbase_tx && result->block_height < BIP110_SIGNAL_EXPIRY_BLOCK && (job->version & (1U << BIP110_SIGNAL_BIT)) != 0;
