@@ -572,6 +572,7 @@ void SYSTEM_reset_pool_session(GlobalState * GLOBAL_STATE)
     module->last_response_time_max = 0.0f;
     module->response_share_batch = 0;
     module->pool_difficulty = 0.0;
+    module->pool_banner[0] = '\0';
 
     clean_jobs_queue(GLOBAL_STATE);
     SYSTEM_reset_coinbase_ui_state(GLOBAL_STATE);
@@ -634,6 +635,8 @@ void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_jo
     if (result->block_height != 0 && (uint32_t)GLOBAL_STATE->block_height != result->block_height) {
         ESP_LOGI(TAG, "Block height %d", result->block_height);
         GLOBAL_STATE->block_height = result->block_height;
+    } else if (result->block_height == 0 && GLOBAL_STATE->block_height > 0) {
+        result->block_height = (uint32_t)GLOBAL_STATE->block_height;
     }
 
     // Update block signals (BIP-110, BIP-54, etc.)

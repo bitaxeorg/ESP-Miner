@@ -820,6 +820,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     } else if (reg_resp.server_agent[0] != '\0') {
         strlcpy(GLOBAL_STATE->SYSTEM_MODULE.pool_banner, reg_resp.server_agent,
                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_banner));
+    } else {
+        GLOBAL_STATE->SYSTEM_MODULE.pool_banner[0] = '\0';
     }
     ESP_LOGI(TAG, "Registered successfully! serverIdentity: %s, serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtranonce len: %zu",
              reg_resp.server_identity[0] ? reg_resp.server_identity : "none",
