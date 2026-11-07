@@ -628,15 +628,17 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
              share.share_id, share.job_id, share.miner_extranonce_len, session_en_len, en2_len,
              active_job->unallocated_reward_sats, share.miner_vout_count, share.miner_vouts_len, share.miner_graffiti_len);
 
+    uint64_t now_us = esp_timer_get_time();
+    stratum_timing_record(&s_local_timing, share.share_id, now_us);
+
     esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 2000);
     if (err != ESP_OK) {
+        stratum_timing_record(&s_local_timing, share.share_id, 0);
         pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
         ESP_LOGW(TAG, "Failed to write SubmitShare frame: %s", esp_err_to_name(err));
         return -1;
     }
 
-    uint64_t now_us = esp_timer_get_time();
-    stratum_timing_record(&s_local_timing, share.share_id, now_us);
     if (sent_time_us) *sent_time_us = now_us;
 
     SYSTEM_notify_submitted_share(GLOBAL_STATE);
