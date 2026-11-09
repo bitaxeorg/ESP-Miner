@@ -9,6 +9,16 @@
 #define STRATUM_LOCAL_MAX_SCRIPTSIG_LEN 100 // BIP 34 standardness budget ceiling
 #define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte
 
+// Coinbase witness: marker + flag, one stack item, its CompactSize length, and
+// the 32-byte witness reserved value.
+#define STRATUM_LOCAL_COINBASE_WITNESS_WU (2 + 1 + 1 + 32)
+
+// Exact BIP 141 weight of a coinbase with a 32-byte witness reserved value.
+static inline uint32_t stratum_local_coinbase_weight(size_t legacy_cb_len)
+{
+    return (uint32_t)(legacy_cb_len * BIP141_WITNESS_SCALE_FACTOR + STRATUM_LOCAL_COINBASE_WITNESS_WU);
+}
+
 // Top-Level Discriminants (stratum.capnp union)
 typedef enum {
     STRATUM_LOCAL_MSG_REGISTER_REQUEST  = 0,
@@ -95,6 +105,7 @@ typedef struct {
     uint16_t miner_vout_count;
     const uint8_t *miner_vouts;                 // serialized TxOuts concatenated
     size_t miner_vouts_len;
+    uint32_t coinbase_weight_need;              // Absolute BIP 141 weight of the full coinbase (must be > 0)
 } stratum_local_submit_share_t;
 
 typedef struct {

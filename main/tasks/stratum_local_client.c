@@ -29,7 +29,9 @@ static const char *TAG = "stratum_local";
 
 #define STRATUM_LOCAL_REGISTRATION_TIMEOUT_US (10ULL * 1000000ULL)
 #define STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US (60ULL * 1000000ULL)
-#define STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS 16
+// A share is rebuilt from the job's ring slot, so a job is usable only until
+// its slot is reused. Keep the stale check within that same window.
+#define STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS MINER_JOB_POOL_SIZE
 
 typedef struct stratum_local_conn {
     bool registered;
@@ -582,14 +584,20 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     size_t payout_count = (payout_len > 0) ? 1 : 0;
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
-    size_t graffiti_len = 0;
+    const miner_job_t *job_slot = NULL;
     for (size_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
         const miner_job_t *slot = miner_job_get_slot(i);
         if (slot && strcmp(slot->job_id, active_job->job_id) == 0) {
-            graffiti_len = slot->miner_graffiti_len;
+            job_slot = slot;
             break;
         }
     }
+    if (!job_slot || job_slot->coinbase_prefix_len == 0) {
+        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        ESP_LOGW(TAG, "Dropping share for job %" PRIu32 " (coinbase no longer reconstructible)", job_id);
+        return -1;
+    }
+    size_t graffiti_len = job_slot->miner_graffiti_len;
 
     uint8_t miner_en[ASIC_JOB_EXTRANONCE2_SIZE + 32];
     size_t session_en_len = conn->session_extranonce_len;
@@ -600,6 +608,13 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     memcpy(miner_en, conn->session_extranonce, session_en_len);
     memcpy(miner_en + session_en_len, en2_bin, en2_len);
     size_t miner_en_len = session_en_len + en2_len;
+
+    // Restate the exact weight of the coinbase this share builds, including the
+    // base coinbase the server published and the 32-byte witness reserved value.
+    // The job suffix carries a payout output only when the job left
+    // unallocatedSats for it, so this never counts a vout the share omits.
+    const uint32_t coinbase_weight_need = stratum_local_coinbase_weight(
+        (size_t)job_slot->coinbase_prefix_len + miner_en_len + job_slot->coinbase_suffix_len);
 
     stratum_local_submit_share_t share = {
         .share_id = ++conn->share_id,
@@ -613,7 +628,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .miner_graffiti = (graffiti_len > 0) ? (const uint8_t *)graffiti : NULL,
         .miner_graffiti_len = graffiti_len,
         .miner_vouts = (payout_count > 0) ? payout_buf : NULL,
-        .miner_vouts_len = payout_len
+        .miner_vouts_len = payout_len,
+        .coinbase_weight_need = coinbase_weight_need
     };
 
     uint8_t tx_buf[512] __attribute__((aligned(8)));
@@ -624,9 +640,10 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (minerExtranonce len: %zu [session: %zu + en2: %zu], reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes)",
+    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (minerExtranonce len: %zu [session: %zu + en2: %zu], reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes, need: %" PRIu32 " WU)",
              share.share_id, share.job_id, share.miner_extranonce_len, session_en_len, en2_len,
-             active_job->unallocated_reward_sats, share.miner_vout_count, share.miner_vouts_len, share.miner_graffiti_len);
+             active_job->unallocated_reward_sats, share.miner_vout_count, share.miner_vouts_len,
+             share.miner_graffiti_len, share.coinbase_weight_need);
 
     uint64_t now_us = esp_timer_get_time();
     stratum_timing_record(&s_local_timing, share.share_id, now_us);

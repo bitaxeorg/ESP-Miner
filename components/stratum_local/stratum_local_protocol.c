@@ -353,8 +353,8 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 5: nonce (uint32, bytes 0..3) + ntime (uint32, bytes 4..7)
     words[5] = (uint64_t)share->nonce | ((uint64_t)share->ntime << 32);
 
-    // Word 6: version (uint32, bytes 0..3) + padding (bytes 4..7)
-    words[6] = (uint64_t)share->version;
+    // Word 6: version (uint32, bytes 0..3) + coinbaseWeightNeed (uint32, bytes 4..7)
+    words[6] = (uint64_t)share->version | ((uint64_t)share->coinbase_weight_need << 32);
 
     // Word 7, 8, 9: minerExtranonce, minerGraffiti, minerVouts Data Pointers (payloads at Word 10+)
     size_t cur_word = 10;

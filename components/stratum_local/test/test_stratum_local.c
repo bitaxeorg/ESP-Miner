@@ -296,10 +296,11 @@ TEST_CASE("stratum_local decode mining job rejects merklePath exceeding max bran
 
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")
 {
-    // Minimal delegated submit matching BIP Test Vector 4:
+    // Minimal delegated submit in the shape of BIP Test Vector 4:
     // shareId = 83 (0x53), minerVoutCount = 0, jobId = 101 (0x65),
     // nonce = 0x12345678, ntime = 1700000010 (0x6553f10a), version = 0x20002000,
-    // minerExtranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01} (8 bytes), empty graffiti and empty minerVouts
+    // minerExtranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01} (8 bytes), empty graffiti and empty minerVouts.
+    // The 8-byte extranonce makes the legacy coinbase 110 bytes, so the need is 110 * 4 + 36 = 476 WU.
     static const uint8_t miner_en[8] = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01};
     stratum_local_submit_share_t share = {
         .share_id = 83,
@@ -313,10 +314,11 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
         .miner_graffiti = NULL,
         .miner_graffiti_len = 0,
         .miner_vouts = NULL,
-        .miner_vouts_len = 0
+        .miner_vouts_len = 0,
+        .coinbase_weight_need = 476
     };
 
-    // Golden wire vector from BIP test-vectors.md (Test Vector 4: 88 bytes, 11 words)
+    // Golden wire vector in the shape of BIP Test Vector 4 (88 bytes, 11 words)
     static const uint8_t golden_delegated[88] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, // Word 0: Stream Header (10 words)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
@@ -324,7 +326,7 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
         0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00, // Word 3: ptr to SubmitShare (data=3, ptr=3)
         0x53, 0x00, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=83, minerVoutCount=0, jobId=101
         0x78, 0x56, 0x34, 0x12, 0x0a, 0xf1, 0x53, 0x65, // Word 5: nonce=0x12345678, ntime=1700000010
-        0x00, 0x20, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, // Word 6: version=0x20002000, padding=0
+        0x00, 0x20, 0x00, 0x20, 0xdc, 0x01, 0x00, 0x00, // Word 6: version=0x20002000, coinbaseWeightNeed=476
         0x09, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, // Word 7: minerExtranonce ptr -> Word 10 (len=8)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 8: null graffiti ptr
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: null minerVouts ptr
@@ -344,7 +346,8 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
 {
     // Decentralized / Solo mode matching BIP Test Vector 5:
     // shareId = 84, jobId = 101, nonce = 0x12345679, ntime = 1700000010, version = 0x20002000,
-    // minerExtranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01} (8 bytes), graffiti = "axe01", minerVouts = 34-byte TxOut
+    // minerExtranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01} (8 bytes), graffiti = "axe01", minerVouts = 34-byte TxOut,
+    // coinbaseWeightNeed = 2436 WU
     static const uint8_t dummy_txout[34] = {
         0xa0, 0x4f, 0x9b, 0x15, 0x00, 0x00, 0x00, 0x00, // 362,500,000 sats
         0x19, 0x76, 0xa9, 0x14,                          // scriptPubKey len + prefix
@@ -367,7 +370,8 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
         .miner_graffiti = (const uint8_t *)"axe01",
         .miner_graffiti_len = 5,
         .miner_vouts = dummy_txout,
-        .miner_vouts_len = sizeof(dummy_txout)
+        .miner_vouts_len = sizeof(dummy_txout),
+        .coinbase_weight_need = 2436
     };
 
     // Golden wire vector from BIP test-vectors.md (Test Vector 5: 136 bytes, 17 words)
@@ -378,7 +382,7 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
         0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00, // Word 3: ptr to SubmitShare (data=3, ptr=3)
         0x54, 0x00, 0x01, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, minerVoutCount=1, jobId=101
         0x79, 0x56, 0x34, 0x12, 0x0a, 0xf1, 0x53, 0x65, // Word 5: nonce=0x12345679, ntime=1700000010
-        0x00, 0x20, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, // Word 6: version=0x20002000, padding=0
+        0x00, 0x20, 0x00, 0x20, 0x84, 0x09, 0x00, 0x00, // Word 6: version=0x20002000, coinbaseWeightNeed=2436
         0x09, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, // Word 7: minerExtranonce ptr -> Word 10 (len=8)
         0x09, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 8: graffiti ptr -> Word 11 (len=5)
         0x09, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x00, // Word 9: minerVouts ptr -> Word 12 (len=34)
@@ -395,6 +399,12 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
     size_t len = stratum_local_encode_submit_share(&share, buf, sizeof(buf));
     TEST_ASSERT_EQUAL(sizeof(golden_submit), len);
     TEST_ASSERT_EQUAL_MEMORY(golden_submit, buf, sizeof(golden_submit));
+}
+
+TEST_CASE("stratum_local coinbase weight includes the witness reserved value", "[stratum_local]")
+{
+    TEST_ASSERT_EQUAL_UINT32(400, stratum_local_coinbase_weight(91));
+    TEST_ASSERT_EQUAL_UINT32(2436, stratum_local_coinbase_weight(600));
 }
 
 TEST_CASE("stratum_local decode share response", "[stratum_local]")
