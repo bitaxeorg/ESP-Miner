@@ -1,14 +1,15 @@
 #include "stratum_local_client.h"
+#include "stratum_driver.h"
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
 #include "script_builder.h"
 #include "global_state.h"
 #include "miner_job.h"
+#include "pool.h"
 #include "system.h"
 #include "utils.h"
 #include "stratum_task.h"
 #include "stratum_socket.h"
-#include "stratum_timing.h"
 #include "connect.h"
 #include "esp_log.h"
 #include "esp_transport.h"
@@ -20,6 +21,8 @@
 #include "esp_psram.h"
 #include "difficulty_controller.h"
 #include "power_management_task.h"
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <inttypes.h>
@@ -34,6 +37,7 @@ static const char *TAG = "stratum_local";
 #define STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS MINER_JOB_POOL_SIZE
 
 typedef struct stratum_local_conn {
+    esp_transport_handle_t transport;
     bool registered;
     bool has_target;
     bool has_received_job;
@@ -50,8 +54,8 @@ typedef struct stratum_local_conn {
     int active_job_ids_count;
 } stratum_local_conn_t;
 
-static stratum_local_conn_t *s_local_conn = NULL;
-static stratum_timing_tracker_t s_local_timing = {0};
+static stratum_local_conn_t *s_local_conns[MAX_POOLS] = {0};
+static pthread_mutex_t s_local_conn_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static bool add_active_job_id(uint32_t *active_job_ids, int *count, uint32_t job_id)
 {
@@ -177,36 +181,49 @@ static esp_transport_handle_t stratum_local_transport_init(tls_mode tls, const c
     return transport;
 }
 
-void stratum_local_close_connection(GlobalState *GLOBAL_STATE)
+void stratum_local_abort_connection(uint16_t pool_idx)
 {
-    pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
-    esp_transport_handle_t transport = GLOBAL_STATE->transport;
-    GLOBAL_STATE->transport = NULL;
-    stratum_local_conn_t *conn = s_local_conn;
-    s_local_conn = NULL;
-
-    if (transport != NULL) {
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
+    if (pool_idx >= MAX_POOLS) return;
+    pthread_mutex_lock(&s_local_conn_mutex);
+    stratum_local_conn_t *conn = s_local_conns[pool_idx];
+    if (conn != NULL && conn->transport != NULL) {
+        int sock = esp_transport_get_socket(conn->transport);
+        if (sock >= 0) {
+            shutdown(sock, SHUT_RDWR);
+        }
     }
+    pthread_mutex_unlock(&s_local_conn_mutex);
+}
+
+void stratum_local_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
+{
+    (void)GLOBAL_STATE;
+    if (pool_idx >= MAX_POOLS) return;
+    pthread_mutex_lock(&s_local_conn_mutex);
+    stratum_local_conn_t *conn = s_local_conns[pool_idx];
+    s_local_conns[pool_idx] = NULL;
+    pthread_mutex_unlock(&s_local_conn_mutex);
+
     if (conn != NULL) {
+        if (conn->transport != NULL) {
+            esp_transport_close(conn->transport);
+            esp_transport_destroy(conn->transport);
+            conn->transport = NULL;
+        }
         if (conn->last_job_frame) {
             free(conn->last_job_frame);
+            conn->last_job_frame = NULL;
         }
         clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         free(conn);
     }
-    pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
-
-    SYSTEM_reset_pool_session(GLOBAL_STATE);
-    stratum_timing_reset(&s_local_timing);
 }
 
-static esp_err_t send_registration(esp_transport_handle_t transport, const GlobalState *GLOBAL_STATE, const PoolConfig *pool)
+static esp_err_t send_registration(esp_transport_handle_t transport, const GlobalState *GLOBAL_STATE, const char *user)
 {
     char ident[128];
-    if (pool && pool->user && pool->user[0] != '\0') {
-        strlcpy(ident, pool->user, sizeof(ident));
+    if (user && user[0] != '\0') {
+        strlcpy(ident, user, sizeof(ident));
     } else {
         uint8_t mac[6] = {0};
         esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -349,6 +366,13 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
+    uint8_t slot = (uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE);
+    miner_job_t *mjob = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
+    if (!mjob) {
+        ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
+        return ESP_FAIL;
+    }
+
     bool is_clean = force_clean ||
                     !conn->has_received_job ||
                     (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
@@ -362,7 +386,12 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     memcpy(conn->last_prev_hash, job.prev_hash, 32);
     conn->has_received_job = true;
 
-    miner_job_t *mjob = miner_job_get_slot(conn->job_slot_idx);
+    uint8_t *p_buf = mjob->coinbase_prefix;
+    uint8_t *s_buf = mjob->coinbase_suffix;
+    memset(mjob, 0, sizeof(*mjob));
+    mjob->coinbase_prefix = p_buf;
+    mjob->coinbase_suffix = s_buf;
+
     mjob->type = JOB_TYPE_LOCAL;
     mjob->pool_id = (uint8_t)pool_idx;
     snprintf(mjob->job_id, sizeof(mjob->job_id), "%" PRIu32, job.job_id);
@@ -453,16 +482,23 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     if (!force_clean) {
-        GLOBAL_STATE->SYSTEM_MODULE.work_received++;
+        POOL_notify_work_received(GLOBAL_STATE, pool_idx);
     }
-    if (!GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
-        GLOBAL_STATE->SYSTEM_MODULE.primary_pool_error[0] = '\0';
+    bool is_active_pool = stratum_check_primary_handover(GLOBAL_STATE, pool_idx);
+    if (GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].pool_difficulty == 0.0) {
+        POOL_set_difficulty(GLOBAL_STATE, pool_idx, target_to_diff(conn->pool_target));
     }
-    if (job.height > 0) {
-        GLOBAL_STATE->block_height = (int)job.height;
+    if (is_active_pool) {
+        if (job.height > 0) {
+            GLOBAL_STATE->block_height = (int)job.height;
+        }
+        SYSTEM_notify_new_ntime(GLOBAL_STATE, job.ntime);
+        if (GLOBAL_STATE->create_jobs_task_handle) {
+            xTaskNotify(GLOBAL_STATE->create_jobs_task_handle,
+                        POOL_encode_job_notification(pool_idx, slot),
+                        eSetValueWithOverwrite);
+        }
     }
-    SYSTEM_notify_new_ntime(GLOBAL_STATE, job.ntime);
-    xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, conn->job_slot_idx, eSetValueWithOverwrite);
 
     ESP_LOGI(TAG, "Activated Local Job %s (diff: %.2f, clean: %d, height: %" PRIu32 ", outs: %zu)",
              mjob->job_id, target_to_diff(mjob->pool_target), mjob->clean_jobs, job.height,
@@ -473,7 +509,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     return ESP_OK;
 }
 
-static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
 {
     stratum_local_share_resp_t resp;
     esp_err_t err = stratum_local_decode_share_response(rx_buf, rx_len, &resp);
@@ -482,18 +518,18 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
         return ESP_FAIL;
     }
 
-    float response_time_ms = stratum_timing_calculate_ms(&s_local_timing, resp.share_id, esp_timer_get_time());
+    float response_time_ms = POOL_timing_calculate_ms(GLOBAL_STATE, pool_idx, resp.share_id, esp_timer_get_time());
 
     if (resp.status == STRATUM_LOCAL_SHARE_ACCEPTED) {
         if (response_time_ms >= 0) {
-            SYSTEM_record_response_time(GLOBAL_STATE, response_time_ms, 1);
+            POOL_record_response_time(GLOBAL_STATE, pool_idx, response_time_ms, 1);
             ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu8 ", job: %" PRIu32 ", %.1f ms)",
                      resp.share_id, resp.job_id, response_time_ms);
         } else {
             ESP_LOGI(TAG, "Share ACCEPTED (share: %" PRIu8 ", job: %" PRIu32 ")",
                      resp.share_id, resp.job_id);
         }
-        SYSTEM_notify_accepted_share(GLOBAL_STATE);
+        POOL_notify_accepted_share(GLOBAL_STATE, pool_idx);
         if (resp.block_found) {
             GLOBAL_STATE->SYSTEM_MODULE.block_found++;
             GLOBAL_STATE->SYSTEM_MODULE.show_new_block = true;
@@ -508,19 +544,19 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, stratum_local_
         }
         const char *status_str = (resp.status == STRATUM_LOCAL_SHARE_STALE) ? "STALE" : "REJECTED";
         if (response_time_ms >= 0) {
-            SYSTEM_record_response_time(GLOBAL_STATE, response_time_ms, 1);
+            POOL_record_response_time(GLOBAL_STATE, pool_idx, response_time_ms, 1);
             ESP_LOGW(TAG, "Share %s (share: %" PRIu8 ", status: %u, reason: %s, %.1f ms)",
                      status_str, resp.share_id, resp.status, reason, response_time_ms);
         } else {
             ESP_LOGW(TAG, "Share %s (share: %" PRIu8 ", status: %u, reason: %s)",
                      status_str, resp.share_id, resp.status, reason);
         }
-        SYSTEM_notify_rejected_share(GLOBAL_STATE, reason);
+        POOL_notify_rejected_share(GLOBAL_STATE, pool_idx, reason);
     }
     return ESP_OK;
 }
 
-static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
 {
     stratum_local_set_target_t target_msg;
     esp_err_t err = stratum_local_decode_set_target(rx_buf, rx_len, &target_msg);
@@ -538,7 +574,7 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
     if (conn) {
         memcpy(conn->pool_target, target_msg.target, 32);
         conn->has_target = true;
-        GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty = pdiff;
+        POOL_set_difficulty(GLOBAL_STATE, pool_idx, pdiff);
         ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
         difficulty_controller_update(GLOBAL_STATE);
     }
@@ -548,35 +584,33 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
 int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job,
                                uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us)
 {
-    if (!GLOBAL_STATE || !active_job || !active_job->job_id[0] || !active_job->extranonce2[0]) {
+    if (!GLOBAL_STATE || !active_job || active_job->pool_id >= MAX_POOLS ||
+        !active_job->job_id[0] || !active_job->extranonce2[0]) {
         return -1;
     }
 
-    pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
-    esp_transport_handle_t transport = GLOBAL_STATE->transport;
-    stratum_local_conn_t *conn = s_local_conn;
-    if (!transport || !conn || !conn->registered) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+    pthread_mutex_lock(&s_local_conn_mutex);
+    stratum_local_conn_t *conn = s_local_conns[active_job->pool_id];
+    if (!conn || !conn->transport || !conn->registered) {
+        pthread_mutex_unlock(&s_local_conn_mutex);
         return -1;
     }
 
     uint32_t job_id = (uint32_t)strtoul(active_job->job_id, NULL, 10);
     if (!is_active_job_id(conn->active_job_ids, conn->active_job_ids_count, job_id)) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGW(TAG, "Dropping stale share for job %" PRIu32 " (not in active jobs)", job_id);
         return -1;
     }
     uint8_t en2_bin[ASIC_JOB_EXTRANONCE2_SIZE];
     size_t en2_len = strlen(active_job->extranonce2) / 2;
     if (en2_len > sizeof(en2_bin)) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         return -1;
     }
     hex2bin(active_job->extranonce2, en2_bin, en2_len);
 
-    const PoolConfig *pool = (active_job->pool_id < MAX_POOLS)
-        ? &GLOBAL_STATE->SYSTEM_MODULE.pools[active_job->pool_id]
-        : NULL;
+    const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[active_job->pool_id];
 
     // Dynamically construct payout output on the fly from active_job reward and pool config
     uint8_t payout_buf[128];
@@ -585,15 +619,16 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     const miner_job_t *job_slot = NULL;
-    for (size_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
-        const miner_job_t *slot = miner_job_get_slot(i);
+    for (size_t step = 0; step < MINER_JOB_POOL_SIZE; step++) {
+        size_t idx = (conn->job_slot_idx + MINER_JOB_POOL_SIZE - 1 - step) % MINER_JOB_POOL_SIZE;
+        const miner_job_t *slot = POOL_get_job_slot(GLOBAL_STATE, active_job->pool_id, idx);
         if (slot && strcmp(slot->job_id, active_job->job_id) == 0) {
             job_slot = slot;
             break;
         }
     }
     if (!job_slot || job_slot->coinbase_prefix_len == 0) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGW(TAG, "Dropping share for job %" PRIu32 " (coinbase no longer reconstructible)", job_id);
         return -1;
     }
@@ -602,7 +637,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     uint8_t miner_en[ASIC_JOB_EXTRANONCE2_SIZE + 32];
     size_t session_en_len = conn->session_extranonce_len;
     if (session_en_len + en2_len > sizeof(miner_en)) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         return -1;
     }
     memcpy(miner_en, conn->session_extranonce, session_en_len);
@@ -635,7 +670,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     uint8_t tx_buf[512] __attribute__((aligned(8)));
     size_t enc_len = stratum_local_encode_submit_share(&share, tx_buf, sizeof(tx_buf));
     if (enc_len == 0) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGE(TAG, "Failed to encode SubmitShare");
         return -1;
     }
@@ -646,125 +681,99 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
              share.miner_graffiti_len, share.coinbase_weight_need);
 
     uint64_t now_us = esp_timer_get_time();
-    stratum_timing_record(&s_local_timing, share.share_id, now_us);
+    POOL_timing_record(GLOBAL_STATE, active_job->pool_id, share.share_id, now_us);
 
-    esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, 2000);
+    esp_err_t err = capnp_write_frame(conn->transport, tx_buf, enc_len, 2000);
     if (err != ESP_OK) {
-        stratum_timing_record(&s_local_timing, share.share_id, 0);
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        POOL_timing_record(GLOBAL_STATE, active_job->pool_id, share.share_id, 0);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGW(TAG, "Failed to write SubmitShare frame: %s", esp_err_to_name(err));
         return -1;
     }
 
     if (sent_time_us) *sent_time_us = now_us;
 
-    SYSTEM_notify_submitted_share(GLOBAL_STATE);
-    pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+    POOL_notify_submitted_share(GLOBAL_STATE, active_job->pool_id);
+    pthread_mutex_unlock(&s_local_conn_mutex);
     return 0;
-}
-
-bool stratum_local_probe_pool(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
-{
-    if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) return false;
-    const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
-    if (!pool->url || pool->url[0] == '\0' || pool->port == 0) return false;
-
-    stratum_connection_info_t conn_info;
-    if (stratum_socket_resolve(pool->url, pool->port, &conn_info) != ESP_OK) {
-        return false;
-    }
-
-    tls_mode tls = (tls_mode)pool->tls;
-    esp_transport_handle_t transport = stratum_local_transport_init(tls, pool->cert);
-    if (!transport) return false;
-
-    if (tls != DISABLED) {
-        esp_transport_ssl_set_common_name(transport, pool->url);
-    }
-
-    if (esp_transport_connect(transport, conn_info.host_ip, pool->port, 3000) != ESP_OK) {
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
-        return false;
-    }
-    stratum_socket_set_options(transport);
-
-    if (send_registration(transport, GLOBAL_STATE, pool) != ESP_OK) {
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
-        return false;
-    }
-
-    uint8_t rx_buf[256] __attribute__((aligned(8)));
-    size_t rx_len = 0;
-    esp_err_t err = capnp_read_frame(transport, rx_buf, sizeof(rx_buf), 3000, &rx_len);
-    esp_transport_close(transport);
-    esp_transport_destroy(transport);
-
-    if (err != ESP_OK) return false;
-    if (stratum_local_get_msg_type(rx_buf, rx_len) != STRATUM_LOCAL_MSG_REGISTER_RESPONSE) return false;
-
-    stratum_local_register_resp_t resp;
-    if (stratum_local_decode_register_response(rx_buf, rx_len, &resp) != ESP_OK) return false;
-    return (resp.status == STRATUM_LOCAL_REG_ACCEPTED);
 }
 
 esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 {
     if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) return ESP_ERR_INVALID_ARG;
     PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
-    if (!pool->url || pool->url[0] == '\0' || pool->port == 0) return ESP_ERR_INVALID_ARG;
 
-    ESP_LOGI(TAG, "Starting Stratum Local client for pool %u (%s:%u)", pool_idx, pool->url, pool->port);
+    char stratum_url[256] = {0};
+    char username[256] = {0};
+    if (pool->url) strlcpy(stratum_url, pool->url, sizeof(stratum_url));
+    if (pool->user) strlcpy(username, pool->user, sizeof(username));
+    uint16_t port = pool->port;
+    tls_mode tls = (tls_mode)pool->tls;
 
-    stratum_local_close_connection(GLOBAL_STATE);
+    if (stratum_url[0] == '\0' || port == 0) return ESP_ERR_INVALID_ARG;
+
+    char *cert_copy = (tls == CUSTOM_CRT && pool->cert) ? strdup(pool->cert) : NULL;
+    if (tls == CUSTOM_CRT && (!cert_copy || cert_copy[0] == '\0')) {
+        free(cert_copy);
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No TLS cert");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ESP_LOGI(TAG, "Starting Stratum Local client for pool %u (%s:%u)", pool_idx, stratum_url, port);
+
+    if (s_local_conns[pool_idx] != NULL) {
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+    }
+
+    stratum_local_conn_t *conn = calloc(1, sizeof(stratum_local_conn_t));
+    if (!conn) {
+        ESP_LOGE(TAG, "Failed to allocate stratum_local_conn");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No memory");
+        free(cert_copy);
+        return ESP_ERR_NO_MEM;
+    }
+
+    pthread_mutex_lock(&s_local_conn_mutex);
+    s_local_conns[pool_idx] = conn;
+    pthread_mutex_unlock(&s_local_conn_mutex);
 
     stratum_connection_info_t conn_info;
-    esp_err_t err = stratum_socket_resolve(pool->url, pool->port, &conn_info);
+    esp_err_t err = stratum_socket_resolve(stratum_url, port, &conn_info);
     if (err != ESP_OK) {
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "DNS failed");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "DNS failed");
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return err;
     }
 
-    tls_mode tls = (tls_mode)pool->tls;
-    esp_transport_handle_t transport = stratum_local_transport_init(tls, pool->cert);
+    esp_transport_handle_t transport = stratum_local_transport_init(tls, cert_copy);
     if (!transport) {
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Transport init failed");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Transport init failed");
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return ESP_ERR_NO_MEM;
     }
 
     if (tls != DISABLED) {
-        esp_transport_ssl_set_common_name(transport, pool->url);
+        esp_transport_ssl_set_common_name(transport, stratum_url);
     }
 
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-             sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connecting...");
+    POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Connecting...");
 
-    if (esp_transport_connect(transport, conn_info.host_ip, pool->port, TRANSPORT_TIMEOUT_MS) != ESP_OK) {
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Connection failed");
+    if (esp_transport_connect(transport, conn_info.host_ip, port, TRANSPORT_TIMEOUT_MS) != ESP_OK) {
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection failed");
         esp_transport_close(transport);
         esp_transport_destroy(transport);
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return ESP_FAIL;
     }
 
     stratum_socket_set_options(transport);
 
-    stratum_local_conn_t *conn = calloc(1, sizeof(stratum_local_conn_t));
-    if (!conn) {
-        ESP_LOGE(TAG, "Failed to allocate stratum_local_conn");
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "No memory");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
-        return ESP_ERR_NO_MEM;
-    }
-    pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
-    GLOBAL_STATE->transport = transport;
-    s_local_conn = conn;
-    pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+    pthread_mutex_lock(&s_local_conn_mutex);
+    conn->transport = transport;
+    pthread_mutex_unlock(&s_local_conn_mutex);
 
     size_t rx_buf_size = CAPNP_MAX_FRAME_SIZE;
     uint8_t *rx_buf = NULL;
@@ -776,17 +785,20 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     }
     if (!rx_buf) {
         ESP_LOGE(TAG, "Failed to allocate frame RX buffer");
-        stratum_local_close_connection(GLOBAL_STATE);
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No memory");
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return ESP_ERR_NO_MEM;
     }
 
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-             sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Registering...");
+    POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Registering...");
 
-    err = send_registration(transport, GLOBAL_STATE, pool);
+    err = send_registration(transport, GLOBAL_STATE, username);
     if (err != ESP_OK) {
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
         free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE);
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return err;
     }
 
@@ -794,21 +806,28 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     size_t rx_len = 0;
     err = capnp_read_frame(transport, rx_buf, rx_buf_size, TRANSPORT_TIMEOUT_MS, &rx_len);
     if (err != ESP_OK) {
+        if (stratum_reconnect_requested()) {
+            ESP_LOGI(TAG, "Reconnect requested while awaiting RegisterResponse");
+            free(rx_buf);
+            stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+            free(cert_copy);
+            return ESP_OK;
+        }
         ESP_LOGE(TAG, "Failed to receive RegisterResponse: %s", esp_err_to_name(err));
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Reg timeout");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg timeout");
         free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE);
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return err;
     }
 
     if (stratum_local_get_msg_type(rx_buf, rx_len) != STRATUM_LOCAL_MSG_REGISTER_RESPONSE) {
         ESP_LOGE(TAG, "Unexpected message type %d while awaiting RegisterResponse",
                  stratum_local_get_msg_type(rx_buf, rx_len));
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Protocol mismatch");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Protocol mismatch");
         free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE);
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return ESP_FAIL;
     }
 
@@ -817,10 +836,10 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (err != ESP_OK || reg_resp.status != STRATUM_LOCAL_REG_ACCEPTED) {
         const char *reason = reg_resp.reject_reason[0] ? reg_resp.reject_reason : "Admission rejected";
         ESP_LOGE(TAG, "Registration rejected: status %u (%s)", reg_resp.status, reason);
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info), "Reg rejected");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg rejected");
         free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE);
+        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+        free(cert_copy);
         return ESP_FAIL;
     }
 
@@ -828,19 +847,19 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     conn->session_extranonce_len = reg_resp.session_extranonce_len;
     conn->registered = true;
     conn->last_job_time_us = esp_timer_get_time();
+
     const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
     const char *tls_status = (tls == BUNDLED_CRT) ? " (TLS)" : (tls == CUSTOM_CRT) ? " (TLS Cert)" : "";
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info,
-             sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_connection_info),
-             "%s%s", protocol, tls_status);
+    char conn_str[64];
+    snprintf(conn_str, sizeof(conn_str), "%s%s", protocol, tls_status);
+    POOL_set_connection_info(GLOBAL_STATE, pool_idx, conn_str);
+
     if (reg_resp.server_identity[0] != '\0') {
-        strlcpy(GLOBAL_STATE->SYSTEM_MODULE.pool_banner, reg_resp.server_identity,
-                sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_banner));
+        POOL_set_banner(GLOBAL_STATE, pool_idx, reg_resp.server_identity);
     } else if (reg_resp.server_agent[0] != '\0') {
-        strlcpy(GLOBAL_STATE->SYSTEM_MODULE.pool_banner, reg_resp.server_agent,
-                sizeof(GLOBAL_STATE->SYSTEM_MODULE.pool_banner));
+        POOL_set_banner(GLOBAL_STATE, pool_idx, reg_resp.server_agent);
     } else {
-        GLOBAL_STATE->SYSTEM_MODULE.pool_banner[0] = '\0';
+        POOL_set_banner(GLOBAL_STATE, pool_idx, "");
     }
     ESP_LOGI(TAG, "Registered successfully! serverIdentity: %s, serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtranonce len: %zu",
              reg_resp.server_identity[0] ? reg_resp.server_identity : "none",
@@ -871,9 +890,15 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         rx_len = 0;
         err = capnp_read_frame(transport, rx_buf, rx_buf_size, TRANSPORT_TIMEOUT_MS, &rx_len);
         if (err == ESP_ERR_TIMEOUT) {
+            if (stratum_reconnect_requested()) {
+                ESP_LOGI(TAG, "Reconnect requested");
+                run_result = ESP_OK;
+                break;
+            }
             if (conn->last_job_time_us > 0 &&
                 (esp_timer_get_time() - conn->last_job_time_us) > STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US) {
                 ESP_LOGW(TAG, "Job watchdog timeout (no new jobs in 60s), reconnecting...");
+                stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Job timeout");
                 run_result = ESP_FAIL;
                 break;
             }
@@ -881,26 +906,35 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         }
 
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Connection lost or read error: %s", esp_err_to_name(err));
-            run_result = ESP_FAIL;
+            if (stratum_reconnect_requested()) {
+                ESP_LOGI(TAG, "Reconnect requested during read");
+                run_result = ESP_OK;
+            } else {
+                ESP_LOGW(TAG, "Connection lost or read error: %s", esp_err_to_name(err));
+                stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+                run_result = ESP_FAIL;
+            }
             break;
         }
 
         stratum_local_msg_type_t msg_type = stratum_local_get_msg_type(rx_buf, rx_len);
         switch (msg_type) {
             case STRATUM_LOCAL_MSG_MINING_JOB:
-                pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
+                pthread_mutex_lock(&s_local_conn_mutex);
                 err = handle_mining_job(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len, false);
-                pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+                pthread_mutex_unlock(&s_local_conn_mutex);
                 if (err != ESP_OK) run_result = err;
                 break;
 
             case STRATUM_LOCAL_MSG_SHARE_RESPONSE:
-                handle_share_response(GLOBAL_STATE, conn, rx_buf, rx_len);
+                handle_share_response(GLOBAL_STATE, pool_idx, rx_buf, rx_len);
                 break;
 
             case STRATUM_LOCAL_MSG_SET_TARGET:
-                handle_set_target(GLOBAL_STATE, conn, rx_buf, rx_len);
+                pthread_mutex_lock(&s_local_conn_mutex);
+                err = handle_set_target(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len);
+                pthread_mutex_unlock(&s_local_conn_mutex);
+                if (err != ESP_OK) run_result = err;
                 break;
 
             case STRATUM_LOCAL_MSG_UNSUPPORTED:
@@ -916,23 +950,34 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     }
 
     free(rx_buf);
-    stratum_local_close_connection(GLOBAL_STATE);
+    stratum_local_close_connection(GLOBAL_STATE, pool_idx);
+    free(cert_copy);
     return run_result;
 }
 
 bool stratum_local_apply_payout_update(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 {
-    if (!GLOBAL_STATE) return false;
-    pthread_mutex_lock(&GLOBAL_STATE->transport_mutex);
-    stratum_local_conn_t *conn = s_local_conn;
+    if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) return false;
+    pthread_mutex_lock(&s_local_conn_mutex);
+    stratum_local_conn_t *conn = s_local_conns[pool_idx];
     if (!conn || !conn->registered || !conn->last_job_frame || conn->last_job_frame_len == 0) {
-        pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+        pthread_mutex_unlock(&s_local_conn_mutex);
         return false;
     }
 
-    ESP_LOGI(TAG, "Applying immediate payout update for active Stratum Local job");
+    ESP_LOGI(TAG, "Applying immediate payout update for active Stratum Local job on pool %u", pool_idx);
     esp_err_t err = handle_mining_job(GLOBAL_STATE, conn, pool_idx,
                                       conn->last_job_frame, conn->last_job_frame_len, true);
-    pthread_mutex_unlock(&GLOBAL_STATE->transport_mutex);
+    pthread_mutex_unlock(&s_local_conn_mutex);
     return (err == ESP_OK);
 }
+
+const stratum_driver_t g_stratum_local_driver = {
+    .protocol = STRATUM_PROTOCOL_LOCAL,
+    .name = "Stratum Local",
+    .run = stratum_local_run,
+    .close_connection = stratum_local_close_connection,
+    .abort_connection = stratum_local_abort_connection,
+    .submit_share = stratum_local_submit_share,
+    .apply_payout_update = stratum_local_apply_payout_update,
+};
