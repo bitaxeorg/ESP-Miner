@@ -1255,6 +1255,8 @@ paths:
         Fan and chip temperature metrics are exported as labeled series:
         `espminer_fan_rpm{fan="1|2"}` and `espminer_chip_temp_celsius{chip="1|2"}`.
         Secondary series are emitted only when the active hardware configuration supports them.
+        Pool difficulty, block height, network difficulty, and coinbase samples are omitted
+        when the active pool has no live work or the corresponding value is unavailable.
       operationId: getSystemMetrics
       tags:
         - system
@@ -1265,6 +1267,8 @@ paths:
             text/plain:
               schema:
                 $ref: '#/components/schemas/PrometheusMetrics'
+        '401':
+          description: Unauthorized - Client not in allowed network range
         '500':
           description: Internal server error
 

@@ -130,3 +130,14 @@ TEST_CASE("format_labels: output always ends with '}'", "[prometheus_format]")
     TEST_ASSERT_GREATER_THAN(0, len);
     TEST_ASSERT_EQUAL('}', buf[len - 1]);
 }
+
+TEST_CASE("format_labels: truncated sets contain only complete labels", "[prometheus_format]")
+{
+    char buf[8];
+    const char *keys[] = {"a", "b"};
+    const char *values[] = {"1", "2"};
+    prometheus_format_labels(buf, sizeof(buf), keys, values, 2);
+    TEST_ASSERT_EQUAL_STRING("{a=\"1\"}", buf);
+    prometheus_format_labels(buf, sizeof(buf) - 1, keys, values, 2);
+    TEST_ASSERT_EQUAL_STRING("", buf);
+}

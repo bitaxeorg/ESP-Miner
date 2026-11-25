@@ -10,6 +10,7 @@
 #include "stratum_v2_client.h"
 #include "connect.h"
 #include "system.h"
+#include <stdatomic.h>
 #include <string.h>
 
 #define TAG "stratum_task"
@@ -19,7 +20,16 @@
 static TaskHandle_t s_primary_task_handle = NULL;
 static TaskHandle_t s_fallback_task_handle = NULL;
 static GlobalState *s_global_state = NULL;
-static volatile bool s_should_reconnect[MAX_POOLS] = {false};
+static atomic_bool s_should_reconnect[MAX_POOLS];
+static atomic_bool s_pool_has_work[MAX_POOLS];
+
+bool stratum_active_pool_has_work(const GlobalState *gs)
+{
+    uint16_t pool_idx = gs->SYSTEM_MODULE.is_using_fallback
+        ? gs->SYSTEM_MODULE.secondary_pool_index
+        : gs->SYSTEM_MODULE.primary_pool_index;
+    return pool_idx < MAX_POOLS && s_pool_has_work[pool_idx] && !s_should_reconnect[pool_idx];
+}
 
 void stratum_abort_pool(uint16_t pool_idx)
 {
@@ -70,7 +80,8 @@ bool stratum_is_pool_configured(const GlobalState *gs, uint16_t pool_idx)
 
 bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
 {
-    if (!gs) return false;
+    if (!gs || pool_idx >= MAX_POOLS) return false;
+    s_pool_has_work[pool_idx] = true;
     if (pool_idx == gs->SYSTEM_MODULE.primary_pool_index &&
         !gs->SYSTEM_MODULE.use_fallback_stratum) {
         if (gs->SYSTEM_MODULE.is_using_fallback) {
@@ -107,7 +118,9 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
     }
 
     s_should_reconnect[pool_idx] = false;
-    return driver->run(gs, pool_idx);
+    esp_err_t err = driver->run(gs, pool_idx);
+    s_pool_has_work[pool_idx] = false;
+    return err;
 }
 
 static void start_fallback_if_needed(GlobalState *gs)
