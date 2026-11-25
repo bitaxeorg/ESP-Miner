@@ -12,6 +12,7 @@
 #include "stratum_socket.h"
 #include "esp_timer.h"
 #include "system.h"
+#include <stdatomic.h>
 #include <string.h>
 
 #define TAG "stratum_task"
@@ -22,8 +23,17 @@
 static TaskHandle_t s_primary_task_handle = NULL;
 static TaskHandle_t s_fallback_task_handle = NULL;
 static GlobalState *s_global_state = NULL;
-static volatile bool s_should_reconnect[MAX_POOLS] = {false};
+static atomic_bool s_should_reconnect[MAX_POOLS];
+static atomic_bool s_pool_has_work[MAX_POOLS];
 static int64_t s_ipv6_retry_after_us[MAX_POOLS] = {0};
+
+bool stratum_active_pool_has_work(const GlobalState *gs)
+{
+    uint16_t pool_idx = gs->SYSTEM_MODULE.is_using_fallback
+        ? gs->SYSTEM_MODULE.secondary_pool_index
+        : gs->SYSTEM_MODULE.primary_pool_index;
+    return pool_idx < MAX_POOLS && s_pool_has_work[pool_idx] && !s_should_reconnect[pool_idx];
+}
 
 void stratum_abort_pool(uint16_t pool_idx)
 {
@@ -74,7 +84,8 @@ bool stratum_is_pool_configured(const GlobalState *gs, uint16_t pool_idx)
 
 bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
 {
-    if (!gs) return false;
+    if (!gs || pool_idx >= MAX_POOLS) return false;
+    s_pool_has_work[pool_idx] = true;
     if (pool_idx == gs->SYSTEM_MODULE.primary_pool_index &&
         !gs->SYSTEM_MODULE.use_fallback_stratum) {
         if (gs->SYSTEM_MODULE.is_using_fallback) {
@@ -123,14 +134,11 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
         stratum_set_pool_error(gs, pool_idx, "Pool unreachable");
         return ESP_FAIL;
     }
-    if (!ipv6_preferred) {
-        return driver->run(gs, pool_idx, &addr);
-    }
-
     uint64_t work_before = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received;
     esp_err_t err = driver->run(gs, pool_idx, &addr);
+    s_pool_has_work[pool_idx] = false;
     bool had_work = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received > work_before;
-    if (err != ESP_FAIL || had_work || stratum_reconnect_requested()) {
+    if (!ipv6_preferred || err != ESP_FAIL || had_work || stratum_reconnect_requested()) {
         return err;
     }
 
@@ -143,6 +151,7 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
     ESP_LOGW(TAG, "Pool %u (%s) gave no work over IPv6, trying IPv4", pool_idx, pool->url);
     s_ipv6_retry_after_us[pool_idx] = esp_timer_get_time() + IPV6_RETRY_INTERVAL_US;
     err = driver->run(gs, pool_idx, &addr);
+    s_pool_has_work[pool_idx] = false;
     if (gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received <= work_before) {
         s_ipv6_retry_after_us[pool_idx] = 0;
     }

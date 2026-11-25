@@ -25,20 +25,22 @@ espminer_hashrate_hashes_per_second 123.4
 ```
 
 ### Metric families
-- `espminer_build_info{...}`: Build and device info (labels: firmware_version, device_model, asic_model, board, hostname)
+- `espminer_build_info{...}`: Build and device info (labels: hostname, firmware, axeos, idf, device_model, asic_model, board)
 - `espminer_uptime_seconds`: Device uptime
 - `espminer_heap_free_bytes`, `espminer_heap_min_free_bytes`: Heap memory
 - `espminer_wifi_rssi_dbm`, `espminer_wifi_connected`: WiFi status
 - `espminer_hashrate_hashes_per_second`: Current hashrate
 - `espminer_shares_accepted_total`, `espminer_shares_rejected_total`, `espminer_jobs_received_total`: Mining counters
 - `espminer_best_share`: Best share difficulty
-- `espminer_pool_connected`: Pool connection state
+- `espminer_pool_connected`: Active pool has live work (1=yes)
 - `espminer_mining_paused`: Mining paused state (1=paused)
 - `espminer_fan_rpm{fan="1|2"}`: Fan speeds (one series per detected fan)
 - `espminer_chip_temp_celsius{chip="1|2"}`, `espminer_vr_temp_celsius`: Temperatures (one chip series per detected sensor)
 - `espminer_voltage_volts`, `espminer_frequency_hz`, `espminer_power_watts`, `espminer_current_amps`: Power/frequency
 
-See the endpoint for the full list and current values.
+The exporter omits job-derived samples such as block height and network difficulty while the active pool has no live work. Use Prometheus's built-in `up` metric to monitor scrape availability.
+
+See the endpoint for the full list and current values. Import the [Grafana dashboard examples](../../../contrib) using your Prometheus datasource.
 
 ## Development server
 
