@@ -1168,7 +1168,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1m{instance=~\"${hostname}\"}",
+          "expr": "espminer_hashrate_1m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "hide": false,
           "legendFormat": "{{instance}} - 1m",
           "range": true,
@@ -1180,7 +1180,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_10m{instance=~\"${hostname}\"}",
+          "expr": "espminer_hashrate_10m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "hide": false,
           "legendFormat": "{{instance}} - 10m",
           "range": true,
@@ -1192,7 +1192,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1h{instance=~\"${hostname}\"}",
+          "expr": "espminer_hashrate_1h_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "hide": false,
           "legendFormat": "{{instance}} - 1h",
           "range": true,
@@ -1204,7 +1204,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_expected_hashrate{instance=~\"${hostname}\"}",
+          "expr": "espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "hide": false,
           "legendFormat": "{{instance}} - expected hashrate",
           "range": true,
@@ -1216,7 +1216,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "builder",
-          "expr": "sum by(instance) (espminer_asic_hashrate{instance=~\"${hostname}\"})",
+          "expr": "sum by(instance) (espminer_asic_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
           "hide": false,
           "legendFormat": "{{instance}} - hashrate",
           "range": true,
@@ -1283,7 +1283,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "GHs"
         },
         "overrides": []
       },
@@ -1312,7 +1313,7 @@
         {
           "editorMode": "builder",
           "exemplar": false,
-          "expr": "avg by(asic) (espminer_asic_domain_hashrate{instance=~\"${hostname}\"})",
+          "expr": "avg by(asic) (espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
           "format": "time_series",
           "hide": true,
           "instant": false,
@@ -1327,7 +1328,7 @@
           },
           "editorMode": "builder",
           "exemplar": false,
-          "expr": "avg by(asic, instance) (espminer_asic_domain_hashrate{instance=~\"${hostname}\"})",
+          "expr": "avg by(asic, instance) (espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
           "format": "time_series",
           "hide": false,
           "instant": false,
@@ -1342,7 +1343,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "quantile(\n  0.95,\n    espminer_asic_domain_hashrate{instance=~\"${hostname}\"}\n)",
+          "expr": "quantile(\n  0.95,\n    espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}\n) / 1e9",
           "format": "time_series",
           "hide": true,
           "instant": false,
@@ -1357,7 +1358,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "quantile(\n  0.99,\n    espminer_asic_domain_hashrate{instance=~\"${hostname}\"}\n)",
+          "expr": "quantile(\n  0.99,\n    espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}\n) / 1e9",
           "format": "time_series",
           "hide": true,
           "instant": false,
@@ -1372,7 +1373,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "quantile(\n  0.50,\n    espminer_asic_domain_hashrate{instance=~\"${hostname}\"}\n)",
+          "expr": "quantile(\n  0.50,\n    espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}\n) / 1e9",
           "format": "time_series",
           "hide": true,
           "instant": false,

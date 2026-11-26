@@ -424,7 +424,7 @@
       "targets": [
         {
           "editorMode": "builder",
-          "expr": "espminer_asic_domain_hashrate{instance=~\"${hostname}\"}",
+          "expr": "espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "legendFormat": "{{instance}} - {{asic}}-{{domain}}",
           "range": true,
           "refId": "A",
@@ -802,7 +802,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1m{instance=~\"${hostname}\"}",
+          "expr": "espminer_hashrate_1m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "legendFormat": "{{instance}} - 1m",
           "range": true,
           "refId": "hash_per_min"
@@ -813,7 +813,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_10m{instance=~\"${hostname}\"}",
+          "expr": "espminer_hashrate_10m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "legendFormat": "{{instance}} - 10m",
           "range": true,
           "refId": "hash_per_10min"
@@ -824,7 +824,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1h{instance=~\"${hostname}\"}",
+          "expr": "espminer_hashrate_1h_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "legendFormat": "{{instance}} - 1h",
           "range": true,
           "refId": "hash_per_1h"
@@ -835,7 +835,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_expected_hashrate{instance=~\"${hostname}\"}",
+          "expr": "espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "legendFormat": "{{instance}} - expected hashrate",
           "range": true,
           "refId": "A"
@@ -846,7 +846,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "builder",
-          "expr": "sum by(instance) (espminer_asic_hashrate{instance=~\"${hostname}\"})",
+          "expr": "sum by(instance) (espminer_asic_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
           "legendFormat": "{{instance}} - {{asic}} hashrate",
           "range": true,
           "refId": "B"

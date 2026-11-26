@@ -158,10 +158,10 @@ esp_err_t GET_system_metrics(httpd_req_t *req)
     const PoolSession *session = POOL_get_active_session(state);
     const bool pool_connected = sys->is_connected && !sys->mining_paused &&
                                 !sys->hardware_fault && stratum_active_pool_has_work(state);
-    write_metric(&writer, "espminer_hashrate_hashes_per_second", "Current hashrate", "gauge", NULL, sys->current_hashrate * 1e9);
-    write_metric(&writer, "espminer_hashrate_1m", "Hashrate 1m avg", "gauge", NULL, sys->hashrate_1m);
-    write_metric(&writer, "espminer_hashrate_10m", "Hashrate 10m avg", "gauge", NULL, sys->hashrate_10m);
-    write_metric(&writer, "espminer_hashrate_1h", "Hashrate 1h avg", "gauge", NULL, sys->hashrate_1h);
+    write_metric(&writer, "espminer_hashrate_hashes_per_second", "Current hashrate (H/s)", "gauge", NULL, sys->current_hashrate * 1e9);
+    write_metric(&writer, "espminer_hashrate_1m_hashes_per_second", "Hashrate 1m avg (H/s)", "gauge", NULL, sys->hashrate_1m * 1e9);
+    write_metric(&writer, "espminer_hashrate_10m_hashes_per_second", "Hashrate 10m avg (H/s)", "gauge", NULL, sys->hashrate_10m * 1e9);
+    write_metric(&writer, "espminer_hashrate_1h_hashes_per_second", "Hashrate 1h avg (H/s)", "gauge", NULL, sys->hashrate_1h * 1e9);
     write_metric(&writer, "espminer_error_percentage", "Hash error percentage", "gauge", NULL, sys->error_percentage);
     write_metric(&writer, "espminer_shares_accepted_total", "Accepted shares", "counter", NULL, session->shares_accepted);
     write_metric(&writer, "espminer_shares_rejected_total", "Rejected shares", "counter", NULL, session->shares_rejected);
@@ -217,7 +217,7 @@ esp_err_t GET_system_metrics(httpd_req_t *req)
     write_metric(&writer, "espminer_core_voltage_mv", "ASIC core voltage (configured, mV)", "gauge", NULL, nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE));
     write_metric(&writer, "espminer_core_voltage_actual_mv", "ASIC core voltage (measured, mV)", "gauge", NULL, pm->core_voltage);
     write_metric(&writer, "espminer_frequency_hz", "Frequency (Hz)", "gauge", NULL, pm->actual_frequency * 1e6);
-    write_metric(&writer, "espminer_expected_hashrate", "Expected hashrate (GH/s)", "gauge", NULL, pm->expected_hashrate);
+    write_metric(&writer, "espminer_expected_hashrate_hashes_per_second", "Expected hashrate (H/s)", "gauge", NULL, pm->expected_hashrate * 1e9);
     write_metric(&writer, "espminer_power_watts", "Power (W)", "gauge", NULL, pm->power);
     write_metric(&writer, "espminer_current_amps", "Current (A)", "gauge", NULL, pm->current / 1000.0);
 
@@ -257,16 +257,16 @@ esp_err_t GET_system_metrics(httpd_req_t *req)
     }
 
     if (hm->is_initialized) {
-        const char *hashrate = "espminer_asic_hashrate";
+        const char *hashrate = "espminer_asic_hashrate_hashes_per_second";
         const char *errors = "espminer_asic_errors";
-        const char *domain_hashrate = "espminer_asic_domain_hashrate";
+        const char *domain_hashrate = "espminer_asic_domain_hashrate_hashes_per_second";
         const int asic_count = cfg->family.asic_count;
         const int hash_domains = cfg->family.asic.hash_domains;
 
-        write_metadata(&writer, hashrate, "ASIC hashrate (GH/s)", "gauge");
+        write_metadata(&writer, hashrate, "ASIC hashrate (H/s)", "gauge");
         for (int asic = 0; asic < asic_count; asic++) {
             snprintf(label_buf, sizeof(label_buf), "{asic=\"%d\"}", asic);
-            write_sample(&writer, hashrate, label_buf, hm->total_measurement[asic].hashrate);
+            write_sample(&writer, hashrate, label_buf, hm->total_measurement[asic].hashrate * 1e9);
         }
 
         write_metadata(&writer, errors, "ASIC error count", "gauge");
@@ -275,11 +275,11 @@ esp_err_t GET_system_metrics(httpd_req_t *req)
             write_sample(&writer, errors, label_buf, hm->error_measurement[asic].value);
         }
 
-        write_metadata(&writer, domain_hashrate, "ASIC domain hashrate (GH/s)", "gauge");
+        write_metadata(&writer, domain_hashrate, "ASIC domain hashrate (H/s)", "gauge");
         for (int asic = 0; asic < asic_count; asic++) {
             for (int domain = 0; domain < hash_domains; domain++) {
                 snprintf(label_buf, sizeof(label_buf), "{asic=\"%d\",domain=\"%d\"}", asic, domain);
-                write_sample(&writer, domain_hashrate, label_buf, hm->domain_measurements[asic][domain].hashrate);
+                write_sample(&writer, domain_hashrate, label_buf, hm->domain_measurements[asic][domain].hashrate * 1e9);
             }
         }
     }
