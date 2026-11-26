@@ -248,9 +248,9 @@ components:
           # HELP espminer_uptime_seconds Device uptime in seconds
           # TYPE espminer_uptime_seconds gauge
           espminer_uptime_seconds 12345.67
-          # HELP espminer_hashrate_hashes_per_second Current hashrate
+          # HELP espminer_hashrate_hashes_per_second Current hashrate (H/s)
           # TYPE espminer_hashrate_hashes_per_second gauge
-          espminer_hashrate_hashes_per_second 123.4
+          espminer_hashrate_hashes_per_second 123400000000
 
     SystemInfo:
       type: object

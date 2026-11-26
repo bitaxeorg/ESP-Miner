@@ -18,9 +18,9 @@ curl http://<device_ip>/api/system/metrics
 # HELP espminer_uptime_seconds Device uptime in seconds
 # TYPE espminer_uptime_seconds gauge
 espminer_uptime_seconds 12345.67
-# HELP espminer_hashrate_hashes_per_second Current hashrate
+# HELP espminer_hashrate_hashes_per_second Current hashrate (H/s)
 # TYPE espminer_hashrate_hashes_per_second gauge
-espminer_hashrate_hashes_per_second 123.4
+espminer_hashrate_hashes_per_second 123400000000
 ...
 ```
 
@@ -29,7 +29,10 @@ espminer_hashrate_hashes_per_second 123.4
 - `espminer_uptime_seconds`: Device uptime
 - `espminer_heap_free_bytes`, `espminer_heap_min_free_bytes`: Heap memory
 - `espminer_wifi_rssi_dbm`, `espminer_wifi_connected`: WiFi status
-- `espminer_hashrate_hashes_per_second`: Current hashrate
+- `espminer_hashrate_hashes_per_second`: Current hashrate in H/s
+- `espminer_hashrate_1m_hashes_per_second`, `espminer_hashrate_10m_hashes_per_second`, `espminer_hashrate_1h_hashes_per_second`: Rolling hashrate averages in H/s
+- `espminer_expected_hashrate_hashes_per_second`: Expected hashrate in H/s
+- `espminer_asic_hashrate_hashes_per_second{asic}`, `espminer_asic_domain_hashrate_hashes_per_second{asic,domain}`: Per-ASIC and per-domain hashrates in H/s
 - `espminer_shares_accepted_total`, `espminer_shares_rejected_total`, `espminer_jobs_received_total`: Mining counters
 - `espminer_best_share`: Best share difficulty
 - `espminer_pool_connected`: Active pool has live work (1=yes)
