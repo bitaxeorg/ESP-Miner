@@ -6,8 +6,11 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-#define STRATUM_LOCAL_MAX_SCRIPTSIG_LEN 100 // BIP 34 standardness budget ceiling
-#define BIP141_WITNESS_SCALE_FACTOR    4 // BIP 141: 4 weight units per non-witness serialized byte
+#define STRATUM_LOCAL_MAX_SCRIPTSIG_LEN          100 // BIP 34 standardness budget ceiling
+#define STRATUM_LOCAL_MAX_SESSION_EXTRANONCE_LEN 8   // BIP Appendix B.1: 1..8 bytes
+#define STRATUM_LOCAL_MAX_MINER_EXTRANONCE_LEN   16  // BIP Section 4.1 / Appendix B.1: 1..16 bytes
+#define STRATUM_LOCAL_MAX_MERKLE_BRANCHES        16  // BIP Appendix B.1: 0..16 branches (0..512 bytes)
+#define BIP141_WITNESS_SCALE_FACTOR              4   // BIP 141: 4 weight units per non-witness serialized byte
 
 // Coinbase witness: marker + flag, one stack item, its CompactSize length, and
 // the 32-byte witness reserved value.
@@ -54,11 +57,11 @@ typedef struct {
 
 typedef struct {
     stratum_local_reg_status_t status;
-    char server_identity[64];                   // Logical server, pool, or proxy identifier (e.g. "ocean-primary", "farm-node-01")
-    char server_agent[64];
-    uint8_t session_extranonce[32];             // Extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
+    char server_identity[65];                   // Logical server, pool, or proxy identifier (0..64 bytes + NUL)
+    char server_agent[129];                     // Server software/version banner (0..128 bytes + NUL)
+    uint8_t session_extranonce[STRATUM_LOCAL_MAX_SESSION_EXTRANONCE_LEN]; // Assigned extranonce prefix (1..8 bytes)
     size_t session_extranonce_len;
-    char reject_reason[64];
+    char reject_reason[129];                    // Diagnostic explanation (0..128 bytes + NUL)
     uint32_t network_magic;
 } stratum_local_register_resp_t;
 
@@ -112,7 +115,7 @@ typedef struct {
     uint8_t share_id;
     uint32_t job_id;
     stratum_local_share_status_t status;
-    char reason[64];
+    char reason[129];
     bool block_found;
 } stratum_local_share_resp_t;
 

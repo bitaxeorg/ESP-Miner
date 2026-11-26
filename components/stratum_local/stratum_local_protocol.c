@@ -7,6 +7,82 @@
 
 static const char *TAG = "stratum_local_proto";
 
+static uint8_t expected_merkle_depth(uint16_t tx_count)
+{
+    uint8_t depth = 0;
+    uint32_t n = tx_count;
+    while (n > 1) {
+        n = (n + 1) / 2;
+        depth++;
+    }
+    return depth;
+}
+
+static bool read_compact_size(const uint8_t *buf, size_t len, size_t *offset, uint64_t *out_val)
+{
+    if (*offset >= len) {
+        return false;
+    }
+    uint8_t first = buf[(*offset)++];
+    if (first < 0xFD) {
+        *out_val = first;
+        return true;
+    }
+    if (first == 0xFD) {
+        if (len - *offset < 2) return false;
+        *out_val = capnp_read_u16_le(buf + *offset);
+        *offset += 2;
+        return (*out_val >= 0xFD);
+    }
+    if (first == 0xFE) {
+        if (len - *offset < 4) return false;
+        *out_val = capnp_read_u32_le(buf + *offset);
+        *offset += 4;
+        return (*out_val > 0xFFFF);
+    }
+    if (len - *offset < 8) return false;
+    *out_val = capnp_read_u64_le(buf + *offset);
+    *offset += 8;
+    return (*out_val > 0xFFFFFFFFULL);
+}
+
+static bool validate_template_vouts(const uint8_t *vouts, size_t vouts_len,
+                                    uint16_t vout_count, uint64_t *out_sum_sats)
+{
+    if (!vouts || vouts_len == 0 || vout_count == 0 || !out_sum_sats) {
+        return false;
+    }
+
+    size_t offset = 0;
+    uint64_t total = 0;
+    for (uint16_t i = 0; i < vout_count; i++) {
+        if (vouts_len - offset < 8) {
+            return false;
+        }
+        uint64_t value = capnp_read_u64_le(vouts + offset);
+        offset += 8;
+        if (value > UINT64_MAX - total) {
+            return false;
+        }
+        total += value;
+
+        uint64_t script_len = 0;
+        if (!read_compact_size(vouts, vouts_len, &offset, &script_len)) {
+            return false;
+        }
+        if (script_len > vouts_len - offset) {
+            return false;
+        }
+        offset += (size_t)script_len;
+    }
+
+    if (offset != vouts_len) {
+        return false;
+    }
+    *out_sum_sats = total;
+    return true;
+}
+
 static void log_decode_failure(const char *msg_name, const uint8_t *payload, size_t payload_len)
 {
     if (!payload || payload_len == 0) return;
@@ -80,37 +156,52 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
 
     if (ptr_words >= 4) {
         // ptr 0: serverIdentity (Text)
-        capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_identity, sizeof(resp->server_identity));
+        if (!capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_identity, sizeof(resp->server_identity))) {
+            log_decode_failure("RegisterResponse (serverIdentity)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
 
         // ptr 1: serverAgent (Text)
-        capnp_resolve_text(words, total_words, ptr_base + 1, resp->server_agent, sizeof(resp->server_agent));
+        if (!capnp_resolve_text(words, total_words, ptr_base + 1, resp->server_agent, sizeof(resp->server_agent))) {
+            log_decode_failure("RegisterResponse (serverAgent)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
 
-        // ptr 2: sessionExtranonce (Data)
+        // ptr 2: sessionExtranonce (Data, 1..8 bytes per Appendix B.1)
         if (!capnp_resolve_data_copy(words, total_words, ptr_base + 2,
                                      resp->session_extranonce, sizeof(resp->session_extranonce),
                                      &resp->session_extranonce_len)) {
-            log_decode_failure("RegisterResponse (sessionExtranonce > 32)", payload, payload_len);
+            log_decode_failure("RegisterResponse (sessionExtranonce > 8)", payload, payload_len);
             return ESP_ERR_INVALID_SIZE;
         }
 
         // ptr 3: rejectReason (Text, optional)
-        capnp_resolve_text(words, total_words, ptr_base + 3, resp->reject_reason, sizeof(resp->reject_reason));
+        if (!capnp_resolve_text(words, total_words, ptr_base + 3, resp->reject_reason, sizeof(resp->reject_reason))) {
+            log_decode_failure("RegisterResponse (rejectReason)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
     } else {
         // Legacy 3-pointer schema (ptr 0: serverAgent, ptr 1: sessionExtranonce, ptr 2: rejectReason)
         resp->server_identity[0] = '\0';
-        capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_agent, sizeof(resp->server_agent));
+        if (!capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_agent, sizeof(resp->server_agent))) {
+            log_decode_failure("RegisterResponse (serverAgent)", payload, payload_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
 
         if (ptr_words >= 2) {
             if (!capnp_resolve_data_copy(words, total_words, ptr_base + 1,
                                          resp->session_extranonce, sizeof(resp->session_extranonce),
                                          &resp->session_extranonce_len)) {
-                log_decode_failure("RegisterResponse (sessionExtranonce > 32)", payload, payload_len);
+                log_decode_failure("RegisterResponse (sessionExtranonce > 8)", payload, payload_len);
                 return ESP_ERR_INVALID_SIZE;
             }
         }
 
         if (ptr_words >= 3) {
-            capnp_resolve_text(words, total_words, ptr_base + 2, resp->reject_reason, sizeof(resp->reject_reason));
+            if (!capnp_resolve_text(words, total_words, ptr_base + 2, resp->reject_reason, sizeof(resp->reject_reason))) {
+                log_decode_failure("RegisterResponse (rejectReason)", payload, payload_len);
+                return ESP_ERR_INVALID_SIZE;
+            }
         }
     }
 
@@ -164,30 +255,75 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     job->graffiti_budget = d[60];                               // Word 7 (byte 60)
     job->script_sig_len = d[61];                                // Word 7 (byte 61)
 
+    if (job->script_sig_len == 1 || job->script_sig_len > STRATUM_LOCAL_MAX_SCRIPTSIG_LEN) {
+        log_decode_failure("MiningJob (invalid scriptSigLen)", payload, payload_len);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    if (job->tx_count == 0) {
+        log_decode_failure("MiningJob (txCount == 0)", payload, payload_len);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
     // Pointer section (6 pointers at ptr_base .. ptr_base + 5)
-    // ptr 0: scriptSigHead (Data)
-    capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &job->scriptsig_head, &job->scriptsig_head_len);
+    // ptr 0: scriptSigHead (Data, mandatory non-empty per Appendix B.1)
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &job->scriptsig_head, &job->scriptsig_head_len) ||
+        job->scriptsig_head_len == 0) {
+        log_decode_failure("MiningJob (scriptSigHead)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
     // ptr 1: templateGraffiti (Data, optional)
-    capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &job->template_graffiti, &job->template_graffiti_len);
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 1, &job->template_graffiti, &job->template_graffiti_len)) {
+        log_decode_failure("MiningJob (templateGraffiti)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
     // ptr 2: scriptSigTail (Data, optional)
-    capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &job->scriptsig_tail, &job->scriptsig_tail_len);
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 2, &job->scriptsig_tail, &job->scriptsig_tail_len)) {
+        log_decode_failure("MiningJob (scriptSigTail)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
-    // ptr 3: templateVouts (Data)
-    capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &job->template_vouts, &job->template_vouts_len);
+    // ptr 3: templateVouts (Data, mandatory non-empty and reward-balanced per Section 4.3 / Appendix B.1)
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &job->template_vouts, &job->template_vouts_len)) {
+        log_decode_failure("MiningJob (templateVouts)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
-    // ptr 4: merklePath (Data, concatenated 32-byte hashes)
+    uint64_t template_sats_sum = 0;
+    if (!validate_template_vouts(job->template_vouts, job->template_vouts_len,
+                                 job->template_vout_count, &template_sats_sum)) {
+        log_decode_failure("MiningJob (malformed templateVouts)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (job->unallocated_sats > job->total_sats ||
+        template_sats_sum > job->total_sats ||
+        job->unallocated_sats + template_sats_sum != job->total_sats) {
+        log_decode_failure("MiningJob (reward balance mismatch)", payload, payload_len);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    // ptr 4: merklePath (Data, concatenated 32-byte hashes, consistent with txCount)
     const uint8_t *merkle_data = NULL;
     size_t merkle_len = 0;
-    if (capnp_resolve_data_ptr(words, total_words, ptr_base + 4, &merkle_data, &merkle_len)) {
-        if ((merkle_len % 32) != 0 || (merkle_len / 32) > MAX_MERKLE_BRANCHES) {
-            log_decode_failure("MiningJob (merklePath invalid len)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
-        job->merkle_path = merkle_data;
-        job->merkle_path_count = merkle_len / 32;
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 4, &merkle_data, &merkle_len)) {
+        log_decode_failure("MiningJob (merklePath ptr)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
     }
+    if ((merkle_len % 32) != 0 ||
+        (merkle_len / 32) > STRATUM_LOCAL_MAX_MERKLE_BRANCHES ||
+        (merkle_len / 32) > MAX_MERKLE_BRANCHES) {
+        log_decode_failure("MiningJob (merklePath invalid len)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    size_t branch_count = merkle_len / 32;
+    if (branch_count != expected_merkle_depth(job->tx_count)) {
+        log_decode_failure("MiningJob (merklePath/txCount mismatch)", payload, payload_len);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    job->merkle_path = merkle_data;
+    job->merkle_path_count = branch_count;
 
     // ptr 5: prevHash (Data, MUST be exactly 32 bytes)
     if (!capnp_resolve_data_exact(words, total_words, ptr_base + 5, 32, &job->prev_hash)) {
@@ -226,7 +362,10 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
     resp->status = (stratum_local_share_status_t)capnp_read_u16_le(d + 2);
     resp->job_id = capnp_read_u32_le(d + 4);
 
-    capnp_resolve_text(words, total_words, ptr_base + 0, resp->reason, sizeof(resp->reason));
+    if (!capnp_resolve_text(words, total_words, ptr_base + 0, resp->reason, sizeof(resp->reason))) {
+        log_decode_failure("ShareResponse (reason)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
     return ESP_OK;
 }

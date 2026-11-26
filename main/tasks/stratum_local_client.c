@@ -91,6 +91,14 @@ static bool is_active_job_id(const uint32_t *active_job_ids, int count, uint32_t
     return false;
 }
 
+static size_t compact_size_len(uint64_t val)
+{
+    if (val < 253) return 1;
+    if (val <= 0xFFFF) return 3;
+    if (val <= 0xFFFFFFFF) return 5;
+    return 9;
+}
+
 static size_t write_compact_size(uint8_t *dest, uint64_t val)
 {
     if (val < 253) {
@@ -220,7 +228,7 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx
 
 static esp_err_t send_registration(esp_transport_handle_t transport, const GlobalState *GLOBAL_STATE, const char *user)
 {
-    char ident[128];
+    char ident[65];
     if (user && user[0] != '\0') {
         strlcpy(ident, user, sizeof(ident));
     } else {
@@ -355,9 +363,16 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     // Safeguard candidate coinbase additions against coinbase_weight_budget (BIP Stratum Local Section 4.3):
-    // Invariant: added_wu = (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
+    // Invariant: added_wu = (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + deltaCompactSize) * BIP141_WITNESS_SCALE_FACTOR <= coinbaseWeightBudget
     size_t miner_en_len = session_en_len + en2_len;
-    size_t added_wu = (miner_en_len + graffiti_len + (payout_count ? payout_len : 0)) * BIP141_WITNESS_SCALE_FACTOR;
+    if (miner_en_len == 0 || miner_en_len > STRATUM_LOCAL_MAX_MINER_EXTRANONCE_LEN) {
+        ESP_LOGE(TAG, "Candidate minerExtranonce len %zu outside [1..%d]; dropping job",
+                 miner_en_len, STRATUM_LOCAL_MAX_MINER_EXTRANONCE_LEN);
+        return ESP_OK;
+    }
+    size_t total_outs = payout_count + job.template_vout_count;
+    size_t delta_compact_size = compact_size_len(total_outs) - compact_size_len(job.template_vout_count);
+    size_t added_wu = (miner_en_len + graffiti_len + (payout_count ? payout_len : 0) + delta_compact_size) * BIP141_WITNESS_SCALE_FACTOR;
 
     if (added_wu > job.coinbase_weight_budget) {
         ESP_LOGE(TAG, "Coinbase additions weight %zu exceeds budget %" PRIu32 "; rejecting job",
@@ -535,7 +550,7 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, uint16_t pool_
             ESP_LOGI(TAG, "SERVER CONFIRMED BLOCK FOUND! (count: %d)", GLOBAL_STATE->SYSTEM_MODULE.block_found);
         }
     } else {
-        char reason[64];
+        char reason[129];
         if (resp.reason[0] != '\0') {
             strlcpy(reason, resp.reason, sizeof(reason));
         } else {
@@ -834,7 +849,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (err != ESP_OK || reg_resp.status != STRATUM_LOCAL_REG_ACCEPTED) {
         const char *reason = reg_resp.reject_reason[0] ? reg_resp.reject_reason : "Admission rejected";
         ESP_LOGE(TAG, "Registration rejected: status %u (%s)", reg_resp.status, reason);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg rejected");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx,
+                               (err == ESP_OK && reg_resp.status == STRATUM_LOCAL_REG_UNAUTHORIZED)
+                                   ? "Unauthorized" : "Reg rejected");
         free(rx_buf);
         stratum_local_close_connection(GLOBAL_STATE, pool_idx);
         free(cert_copy);

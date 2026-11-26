@@ -12,8 +12,9 @@ extern "C" {
 #endif
 
 /**
- * Cap'n Proto Maximum Frame Size for Stratum Local.
- * BIP Appendix B specifies that MiningJob messages MUST NOT exceed 16 KiB (16,384 bytes).
+ * Constrained client receive cap for Stratum Local frames (16 KiB).
+ * BIP Section 1.1 defines a 1 MiB protocol ceiling while permitting constrained
+ * non-streaming clients to enforce a lower local receive cap.
  */
 #define CAPNP_MAX_FRAME_SIZE 16384
 
