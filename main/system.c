@@ -514,9 +514,7 @@ void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_jo
 
     uint16_t pool_idx = (job->pool_id < MAX_POOLS) ? job->pool_id : 0;
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
-    const char *user = (job->type == JOB_TYPE_LOCAL)
-                     ? pool->payout_address
-                     : ((pool->payout_address && pool->payout_address[0] != '\0') ? pool->payout_address : pool->user);
+    const char *user = (job->type == JOB_TYPE_LOCAL) ? pool->payout_address : pool->user;
     bool decode_coinbase_tx = pool->decode_coinbase_tx;
 
     if (coinbase_process_miner_job(job, user, decode_coinbase_tx, result) != ESP_OK) {

@@ -208,6 +208,7 @@ static void setup_ble_apply_pool_url(cJSON *root, const char *value)
 {
     const char *tcp_prefix = "stratum+tcp://";
     const char *tls_prefix = "stratum+tls://";
+    const char *ssl_prefix = "stratum+ssl://";
     const char *local_prefix = "stratum-local://";
     const char *local_tls_prefix = "stratum-local+tls://";
     const char *host = value;
@@ -230,6 +231,11 @@ static void setup_ble_apply_pool_url(cJSON *root, const char *value)
         default_port = 3333;
     } else if (strncasecmp(host, tls_prefix, strlen(tls_prefix)) == 0) {
         host += strlen(tls_prefix);
+        setup_ble_json_set_string(root, "stratumProtocol", "SV1");
+        setup_ble_json_set_number(root, "stratumTLS", BUNDLED_CRT);
+        default_port = 3333;
+    } else if (strncasecmp(host, ssl_prefix, strlen(ssl_prefix)) == 0) {
+        host += strlen(ssl_prefix);
         setup_ble_json_set_string(root, "stratumProtocol", "SV1");
         setup_ble_json_set_number(root, "stratumTLS", BUNDLED_CRT);
         default_port = 3333;
