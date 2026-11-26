@@ -1,5 +1,6 @@
 #include "bm13xx_test_harness.h"
 #include "bm1397_test_harness.h"
+#include "bm_job_packet.h"
 #include "global_state.h"
 #include "mining.h"
 #include "utils.h"
@@ -116,8 +117,7 @@ TEST_CASE("ASIC results preserve complete matched jobs across slot reuse for eve
             queue_response(bm1397, wire_job_id, nonce + 1);
             result = process_work(state);
             TEST_ASSERT_NOT_NULL(result);
-            assert_result_job(&replacement, result, nonce + 1,
-                               bm1397 ? 0x21000004 : 0x21002004);
+            assert_result_job(&replacement, result, nonce + 1, 0x21000004);
             replace_slot(state, NULL);
             assert_result_job(&original, &saved, nonce, rolled_version);
         }
@@ -162,43 +162,11 @@ TEST_CASE("BM1366 and BM1397 reject response job IDs outside the active slots",
     }
 }
 
-TEST_CASE("BM1397 deduplicates repeated and previously found nonces",
-          "[asic][result][bm1397]")
-{
-    GlobalState *state = bm1397_harness_begin();
-    TEST_ASSERT_EQUAL_UINT8(2, bm1397_harness_driver.init(state));
-
-    asic_job_t job = make_job(JOB_TYPE_V1);
-    bm1397_harness_install_job(0, &job);
-    uint8_t wire_job_id = 0;
-
-    // First nonce should succeed
-    queue_response(true, wire_job_id, 0x12345678);
-    task_result *res = bm1397_harness_driver.process_work(state);
-    TEST_ASSERT_NOT_NULL(res);
-    TEST_ASSERT_EQUAL_HEX32(0x12345678, res->nonce);
-
-    // Immediate duplicate nonce should be rejected
-    queue_response(true, wire_job_id, 0x12345678);
-    TEST_ASSERT_NULL(bm1397_harness_driver.process_work(state));
-
-    // A different nonce should succeed
-    queue_response(true, wire_job_id, 0x87654321);
-    res = bm1397_harness_driver.process_work(state);
-    TEST_ASSERT_NOT_NULL(res);
-    TEST_ASSERT_EQUAL_HEX32(0x87654321, res->nonce);
-
-    // The first nonce re-emitted later should still be rejected (in ring buffer)
-    queue_response(true, wire_job_id, 0x12345678);
-    TEST_ASSERT_NULL(bm1397_harness_driver.process_work(state));
-
-    bm1397_harness_end();
-}
-
 TEST_CASE("BM1397 software rolled starting_version decodes rolled_version and computes correct version_bits",
           "[asic][bm1397][result-job]")
 {
     GlobalState *state = bm1397_harness_begin();
+    TEST_ASSERT_EQUAL_UINT8(2, bm1397_harness_driver.init(state));
 
     asic_job_t job = make_job(JOB_TYPE_V1);
     job.version = 0x207D8000;      // Software-rolled version for this midstate batch
@@ -229,4 +197,104 @@ TEST_CASE("BM1397 software rolled starting_version decodes rolled_version and co
     TEST_ASSERT_EQUAL_HEX32(res->rolled_version, pool_reconstructed);
 
     bm1397_harness_end();
+}
+
+TEST_CASE("BM1397 ignores wrapped nonces per slot across in-flight send_work overlap and slot reuse",
+          "[asic][bm1397][result-job]")
+{
+    GlobalState *state = bm1397_harness_begin();
+    TEST_ASSERT_EQUAL_UINT8(2, bm1397_harness_driver.init(state));
+    bm1397_harness_clear_packets();
+
+    asic_job_t job_a = make_job(JOB_TYPE_V1);
+    bm1397_harness_driver.send_work(state, &job_a);
+    uint8_t job_id_a = bm1397_harness_packet(0)->bytes[4];
+
+    const uint32_t nonce_1 = 0x11223344;
+    const uint32_t nonce_2 = 0x55667788;
+    const uint32_t nonce_3 = 0x99AABBCC;
+
+    // First pass on job_a: nonce_1 and nonce_2 are both accepted
+    queue_response(true, job_id_a, nonce_1);
+    task_result *res = bm1397_harness_driver.process_work(state);
+    TEST_ASSERT_NOT_NULL(res);
+    TEST_ASSERT_EQUAL_HEX32(nonce_1, res->nonce);
+
+    queue_response(true, job_id_a, nonce_2);
+    res = bm1397_harness_driver.process_work(state);
+    TEST_ASSERT_NOT_NULL(res);
+    TEST_ASSERT_EQUAL_HEX32(nonce_2, res->nonce);
+
+    // Next job_b is queued via send_work BEFORE job_a's wrapped responses finish arriving
+    bm1397_harness_clear_packets();
+    asic_job_t job_b = make_job(JOB_TYPE_V1);
+    job_b.ntime = 0x64658bd9;
+    bm1397_harness_driver.send_work(state, &job_b);
+    uint8_t job_id_b = bm1397_harness_packet(0)->bytes[4];
+
+    // Late wrapped responses on job_a still match job_a's first_nonce and get dropped
+    queue_response(true, job_id_a, nonce_1);
+    TEST_ASSERT_NULL(bm1397_harness_driver.process_work(state));
+
+    queue_response(true, job_id_a, nonce_2);
+    TEST_ASSERT_NULL(bm1397_harness_driver.process_work(state));
+
+    queue_response(true, job_id_a, nonce_3);
+    TEST_ASSERT_NULL(bm1397_harness_driver.process_work(state));
+
+    // Meanwhile, the same nonces on job_b are accepted independently
+    queue_response(true, job_id_b, nonce_1);
+    res = bm1397_harness_driver.process_work(state);
+    TEST_ASSERT_NOT_NULL(res);
+    TEST_ASSERT_EQUAL_HEX32(nonce_1, res->nonce);
+    TEST_ASSERT_EQUAL_HEX32(job_b.ntime, res->job.ntime);
+
+    queue_response(true, job_id_b, nonce_2);
+    res = bm1397_harness_driver.process_work(state);
+    TEST_ASSERT_NOT_NULL(res);
+    TEST_ASSERT_EQUAL_HEX32(nonce_2, res->nonce);
+
+    // Reclaiming job_a's slot 32 jobs later resets its wrap state
+    uint8_t reclaimed_id = 0;
+    asic_job_t job_reclaimed = make_job(JOB_TYPE_V1);
+    job_reclaimed.ntime = 0x64658bda;
+    for (int i = 0; i < BM1397_JOB_SLOT_COUNT - 1; ++i) {
+        bm1397_harness_clear_packets();
+        bm1397_harness_driver.send_work(state, &job_reclaimed);
+        reclaimed_id = bm1397_harness_packet(0)->bytes[4];
+    }
+    TEST_ASSERT_EQUAL_HEX8(job_id_a, reclaimed_id);
+
+    queue_response(true, reclaimed_id, nonce_1);
+    res = bm1397_harness_driver.process_work(state);
+    TEST_ASSERT_NOT_NULL(res);
+    TEST_ASSERT_EQUAL_HEX32(nonce_1, res->nonce);
+    TEST_ASSERT_EQUAL_HEX32(job_reclaimed.ntime, res->job.ntime);
+
+    bm1397_harness_end();
+}
+
+TEST_CASE("BM13xx combines software-rolled BIP323 bits with hardware-rolled BIP320 bits",
+          "[asic][result-job][bip323]")
+{
+    GlobalState *state = bm13xx_harness_begin(&bm13xx_harness_drivers[2]);
+    TEST_ASSERT_EQUAL_UINT8(2, bm13xx_harness_drivers[2].init(state));
+
+    asic_job_t job = make_job(JOB_TYPE_SV2_STANDARD);
+    job.version = 0x200015a4;
+    job.version_mask = BIP323_VERSION_ROLLING_MASK;
+    bm13xx_harness_install_job(2, &job);
+
+    uint8_t wire_job_id = (uint8_t)((2 << 4) | 3);
+    uint8_t response[BM13XX_HARNESS_RESPONSE_SIZE] = {
+        0xaa, 0x55, 0x78, 0x56, 0x34, 0x12, 0x00, wire_job_id, 0xa5, 0x5a, 0x80,
+    };
+    bm13xx_harness_queue_response(response);
+
+    task_result *res = bm13xx_harness_drivers[2].process_work(state);
+    TEST_ASSERT_NOT_NULL(res);
+    TEST_ASSERT_EQUAL_HEX32(0x200015a4, res->job.version);
+    TEST_ASSERT_EQUAL_HEX32(0x200015a4 | (0xa55aU << 13), res->rolled_version);
+
+    bm13xx_harness_end();
 }

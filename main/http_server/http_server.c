@@ -112,10 +112,10 @@ static esp_err_t GET_wifi_scan(httpd_req_t *req)
     // Give some time for the connected flag to take effect
     vTaskDelay(100 / portTICK_PERIOD_MS);
     
-    wifi_ap_record_simple_t ap_records[20];
+    wifi_ap_record_simple_t ap_records[WIFI_SCAN_MAX_AP_COUNT];
     uint16_t ap_count = 0;
 
-    esp_err_t err = wifi_scan(ap_records, &ap_count);
+    esp_err_t err = wifi_scan(ap_records, sizeof(ap_records) / sizeof(ap_records[0]), &ap_count);
     if (err != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "WiFi scan failed");
         return ESP_OK;
@@ -988,19 +988,12 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
         }
 
         cJSON *use_fallback_item = cJSON_GetObjectItem(root, "useFallbackStratum");
-        bool has_selection_fields = (cJSON_GetObjectItem(root, "primaryPoolIndex") != NULL) ||
-                                    (cJSON_GetObjectItem(root, "secondaryPoolIndex") != NULL) ||
-                                    (use_fallback_item != NULL);
-        if (pools_item != NULL || has_selection_fields) {
-            uint16_t old_prim = GLOBAL_STATE->SYSTEM_MODULE.primary_pool_index;
-            uint16_t old_sec = GLOBAL_STATE->SYSTEM_MODULE.secondary_pool_index;
+        if (pools_item != NULL || use_fallback_item != NULL) {
             bool old_use_fallback = GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum;
 
             SYSTEM_reload_pool_config(GLOBAL_STATE);
 
-            bool pool_selection_changed = (GLOBAL_STATE->SYSTEM_MODULE.primary_pool_index != old_prim) ||
-                                          (GLOBAL_STATE->SYSTEM_MODULE.secondary_pool_index != old_sec) ||
-                                          (GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum != old_use_fallback) ||
+            bool pool_selection_changed = (GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum != old_use_fallback) ||
                                           (use_fallback_item != NULL);
 
             if (pool_selection_changed) {
@@ -1280,9 +1273,7 @@ static esp_err_t DELETE_system_pool(httpd_req_t *req)
     }
 
     // Check if the index is selected as primary or fallback
-    uint16_t prim = nvs_config_get_u16(NVS_CONFIG_PRIMARY_POOL_INDEX);
-    uint16_t sec = nvs_config_get_u16(NVS_CONFIG_SECONDARY_POOL_INDEX);
-    if (idx == prim || idx == sec) {
+    if (idx == 0 || idx == 1) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Cannot delete a pool that is currently selected as primary or fallback");
     }
 

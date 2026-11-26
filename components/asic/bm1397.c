@@ -72,30 +72,17 @@ typedef struct __attribute__((__packed__))
 
 static const char * TAG = "bm1397";
 
-#define BM1397_RECENT_NONCES_COUNT 16
-
-static uint32_t s_recent_nonces[BM1397_RECENT_NONCES_COUNT];
-static size_t s_recent_nonce_count = 0;
-static size_t s_recent_nonce_idx = 0;
-
-static bool bm1397_is_duplicate_nonce(uint32_t nonce)
-{
-    for (size_t i = 0; i < s_recent_nonce_count; i++) {
-        if (s_recent_nonces[i] == nonce) {
-            return true;
-        }
-    }
-    s_recent_nonces[s_recent_nonce_idx] = nonce;
-    s_recent_nonce_idx = (s_recent_nonce_idx + 1) % BM1397_RECENT_NONCES_COUNT;
-    if (s_recent_nonce_count < BM1397_RECENT_NONCES_COUNT) {
-        s_recent_nonce_count++;
-    }
-    return false;
-}
-
 static task_result result;
 
 static uint16_t address_interval;
+
+typedef struct {
+    uint32_t first_nonce;
+    bool nonce_found;
+    bool nonce_wrapped;
+} bm1397_slot_nonce_state_t;
+
+static bm1397_slot_nonce_state_t slot_nonce_state[BM1397_JOB_SLOT_COUNT];
 
 /// @brief
 /// @param ftdi
@@ -201,9 +188,7 @@ float BM1397_send_hash_frequency(float target_freq)
 
 uint8_t BM1397_init(GlobalState * GLOBAL_STATE)
 {
-    s_recent_nonce_count = 0;
-    s_recent_nonce_idx = 0;
-    memset(s_recent_nonces, 0, sizeof(s_recent_nonces));
+    memset(slot_nonce_state, 0, sizeof(slot_nonce_state));
 
     // send the init command
     _send_read_address();
@@ -276,8 +261,12 @@ void BM1397_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 {
     bm1397_job_packet_t job;
     bm1397_build_job_packet(&GLOBAL_STATE->job_store,
-                           GLOBAL_STATE->DEVICE_CONFIG.family.asic.software_midstates,
+                           GLOBAL_STATE->DEVICE_CONFIG.family.asic.packet_midstates,
                            next_job, &job);
+    uint8_t slot = bm_decode_wire_job_slot(job.chip_slot, BM1397_TX_SLOT_SHIFT);
+    if (slot < BM1397_JOB_SLOT_COUNT) {
+        slot_nonce_state[slot] = (bm1397_slot_nonce_state_t){0};
+    }
     _send_BM1397((TYPE_JOB | GROUP_SINGLE | CMD_WRITE), (uint8_t *)&job, sizeof(job), BM1397_DEBUG_WORK);
 }
 
@@ -311,12 +300,24 @@ task_result *BM1397_process_work(GlobalState * GLOBAL_STATE)
         return NULL;
     }
 
-    // ASIC may return the same nonce multiple times
-    // or one that was already found
-    // most of the time it behaves however
-    if (bm1397_is_duplicate_nonce(asic_result.job.nonce))
-    {
-        return NULL;
+    uint8_t slot = bm_decode_wire_job_slot(asic_result.job.chip_slot, BM1397_MIDSTATE_BITS);
+    if (slot < BM1397_JOB_SLOT_COUNT) {
+        bm1397_slot_nonce_state_t *state = &slot_nonce_state[slot];
+        if (state->nonce_wrapped) {
+            return NULL;
+        }
+
+        // ASIC may return the same nonce multiple times
+        // or one that was already found
+        // most of the time it behaves however
+        if (!state->nonce_found) {
+            state->first_nonce = asic_result.job.nonce;
+            state->nonce_found = true;
+        } else if (asic_result.job.nonce == state->first_nonce) {
+            // stop if we've already seen this nonce
+            state->nonce_wrapped = true;
+            return NULL;
+        }
     }
 
     return &result;

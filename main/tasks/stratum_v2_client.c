@@ -16,7 +16,6 @@
 #include "libbase58.h"
 #include "device_config.h"
 #include "esp_heap_caps.h"
-#include "difficulty_controller.h"
 #include "power_management_task.h"
 
 #include <string.h>
@@ -425,7 +424,6 @@ static void stratum_v2_handle_set_target(GlobalState *GLOBAL_STATE, uint16_t poo
     POOL_set_difficulty(GLOBAL_STATE, pool_idx, pdiff);
 
     ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
-    difficulty_controller_update(GLOBAL_STATE);
 }
 
 static void stratum_v2_handle_set_extranonce_prefix(sv2_conn_t *conn,
@@ -499,7 +497,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         ESP_LOGE(TAG, "Failed to allocate sv2_conn");
         return ESP_ERR_NO_MEM;
     }
-    conn->version_mask = BIP320_VERSION_ROLLING_MASK;
+    conn->version_mask = BIP323_VERSION_ROLLING_MASK;
 
     pthread_mutex_lock(&s_v2_conn_mutex);
     s_v2_conns[pool_idx] = conn;
@@ -538,8 +536,15 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     int64_t connect_start_us = esp_timer_get_time();
 
-    esp_err_t ret = esp_transport_connect(transport, conn_info.host_ip, port, TRANSPORT_TIMEOUT_MS);
-    if (ret != ESP_OK) {
+    esp_err_t ret = stratum_socket_connect_async(transport, conn_info.host_ip, port,
+                                                 TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested);
+    if (ret == ESP_ERR_INVALID_STATE) {
+        ESP_LOGI(TAG, "Shutdown/reconnect requested during connection attempt");
+        esp_transport_close(transport);
+        esp_transport_destroy(transport);
+        run_result = ESP_ERR_INVALID_STATE;
+        goto cleanup;
+    } else if (ret != ESP_OK) {
         ESP_LOGE(TAG, "TCP connect failed to %s:%d (%s) (err %d)", stratum_url, port, conn_info.host_ip, ret);
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
         esp_transport_close(transport);
@@ -578,9 +583,12 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         ESP_LOGW(TAG, "No authority pubkey configured, server identity will not be verified");
     }
 
-    if (sv2_noise_handshake(noise_ctx, transport, has_auth ? auth_key : NULL) != 0) {
+    int hs_ret = sv2_noise_handshake(noise_ctx, transport, has_auth ? auth_key : NULL);
+    if (hs_ret != 0) {
         ESP_LOGE(TAG, "Noise handshake failed, reconnecting...");
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Auth failed - check key");
+        // A date failure means the key matched, so don't point the user at it.
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx,
+                               hs_ret == SV2_NOISE_ERR_CERT_DATES ? "Certificate invalid" : "Auth failed - check key");
         goto cleanup;
     }
 
@@ -740,7 +748,6 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                  channel_id, group_channel_id,
                  sv2_channel_type_to_string(channel_type));
         ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
-        difficulty_controller_update(GLOBAL_STATE);
     }
 
     {

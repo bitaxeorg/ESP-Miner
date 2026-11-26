@@ -10,63 +10,55 @@
         </div>
       }
 
-      <h2 class="mb-3 text-main">Active Pool Selection</h2>
-      <div class="flex flex-col mb-4 gap-4">
-        <div class="flex flex-col md:flex-row md:items-center gap-2">
-          <label for="primaryPoolSelect" class="w-full md:w-2/12 font-semibold">Primary Pool</label>
-          <div class="w-full md:w-10/12">
-            <app-dropdown
-              id="primaryPoolSelect"
-              [options]="poolDropdownOptions"
-              formControlName="primaryPoolIndex">
-            </app-dropdown>
-          </div>
-        </div>
-        <div class="flex flex-col md:flex-row md:items-center gap-2">
-          <label for="secondaryPoolSelect" class="w-full md:w-2/12 font-semibold">Fallback Pool</label>
-          <div class="w-full md:w-10/12">
-            <app-dropdown
-              id="secondaryPoolSelect"
-              [options]="poolDropdownOptions"
-              formControlName="secondaryPoolIndex">
-            </app-dropdown>
-          </div>
-        </div>
-      </div>
-
       <h2 class="mb-3 text-main">Pool Configurations <span class="text-sm text-secondary font-normal ml-2">({{ poolsArray.length }}/8)</span></h2>
 
       <div formArrayName="pools" class="flex flex-col gap-4 mb-4">
         @for (poolControl of poolsArray.controls; track poolControl; let i = $index) {
           <div [formGroupName]="i" class="border border-surface bg-bg-card rounded shadow hover:shadow-md transition-shadow duration-200 overflow-hidden">
             <!-- Card Header -->
-            <div class="flex justify-between items-center p-3 cursor-pointer bg-bg-hover border-b border-surface" (click)="toggleCard(i)">
-              <div class="flex items-center gap-2">
-                <i class="pi mr-1 text-secondary transition-transform duration-200" [class]="activeCardIndex === i ? 'pi-chevron-up' : 'pi-chevron-down'" style="font-size: 0.9rem;"></i>
-                <span class="font-bold text-lg text-main">Pool {{ poolControl.get('id')?.value + 1 }}</span>
+            <div class="flex justify-between items-center p-3 cursor-pointer bg-bg-hover border-b border-surface gap-2" (click)="toggleCard(i)">
+              <div class="flex items-center gap-2 min-w-0">
+                <i class="pi mr-1 text-secondary transition-transform duration-200 shrink-0" [class]="activeCardIndex === i ? 'pi-chevron-up' : 'pi-chevron-down'" style="font-size: 0.9rem;"></i>
+                @if (poolControl.get('stratumURL')?.value?.trim()) {
+                  <span class="font-bold text-lg text-main truncate">{{ poolControl.get('stratumURL')?.value.trim() }}{{ poolControl.get('stratumPort')?.value != null && poolControl.get('stratumPort')?.value !== '' ? ':' + poolControl.get('stratumPort')?.value : '' }}</span>
+                } @else {
+                  <span class="text-lg text-secondary/60 font-normal italic truncate">(not configured)</span>
+                }
                 <!-- Status / Protocol Badges -->
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-blue-500 text-white">{{ getProtocolLabel(poolControl.get('stratumProtocol')?.value) }}</span>
-                @if (poolControl.get('id')?.value === form.get('primaryPoolIndex')?.value) {
-                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-green-500 text-white">Primary</span>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-blue-500 text-white shrink-0">{{ getProtocolLabel(poolControl.get('stratumProtocol')?.value) }}</span>
+                @if (i === 0) {
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-green-500 text-white shrink-0">Primary</span>
                 }
-                @if (poolControl.get('id')?.value === form.get('secondaryPoolIndex')?.value) {
-                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-500 text-white">Fallback</span>
-                }
-
-                <!-- Quick Summary when collapsed -->
-                @if (activeCardIndex !== i && poolControl.get('stratumURL')?.value) {
-                  <span class="text-sm text-secondary ml-2 font-medium">
-                    {{ poolControl.get('stratumURL')?.value }}:{{ poolControl.get('stratumPort')?.value }}
-                  </span>
-                }
-                @if (activeCardIndex !== i && !poolControl.get('stratumURL')?.value) {
-                  <span class="text-sm text-secondary/60 ml-2 font-normal italic">
-                    (not configured)
-                  </span>
+                @if (i === 1) {
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-500 text-white shrink-0">Fallback</span>
                 }
               </div>
-              <div>
-                <button type="button" class="btn btn-secondary border-none p-1 text-red-500 hover:text-red-700 bg-transparent disabled:opacity-50" [disabled]="isDeleteDisabled(poolControl.get('id')?.value)" (click)="deletePool(i); $event.stopPropagation();" appTooltip="Delete Pool" tooltipPosition="left">
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  class="btn btn-secondary border-none p-1 text-secondary hover:text-main bg-transparent disabled:opacity-30 disabled:cursor-not-allowed"
+                  [disabled]="i === 0"
+                  (click)="movePoolUp(i); $event.stopPropagation();"
+                  appTooltip="Move Pool Up"
+                  tooltipPosition="left">
+                  <i class="pi pi-arrow-up text-base"></i>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary border-none p-1 text-secondary hover:text-main bg-transparent disabled:opacity-30 disabled:cursor-not-allowed"
+                  [disabled]="i === poolsArray.length - 1"
+                  (click)="movePoolDown(i); $event.stopPropagation();"
+                  appTooltip="Move Pool Down"
+                  tooltipPosition="left">
+                  <i class="pi pi-arrow-down text-base"></i>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary border-none p-1 text-red-500 hover:text-red-700 bg-transparent disabled:opacity-50"
+                  [disabled]="isDeleteDisabled()"
+                  (click)="deletePool(i); $event.stopPropagation();"
+                  appTooltip="Delete Pool"
+                  tooltipPosition="left">
                   <i class="pi pi-trash text-lg"></i>
                 </button>
               </div>
@@ -105,9 +97,8 @@
                         <app-radio-button
                           name="stratumProtocol_{{poolControl.get('id')?.value}}"
                           [value]="option.value"
-                          [ngModel]="poolControl.get('stratumProtocol')?.value"
-                          [ngModelOptions]="{standalone: true}"
-                          (ngModelChange)="poolControl.get('stratumProtocol')?.setValue($event); poolControl.get('stratumProtocol')?.markAsDirty()"
+                          [checked]="poolControl.get('stratumProtocol')?.value === option.value"
+                          (onClick)="poolControl.get('stratumProtocol')?.setValue(option.value); poolControl.get('stratumProtocol')?.markAsDirty()"
                           [inputId]="'stratumProtocol_' + poolControl.get('id')?.value + '_' + option.value">
                         </app-radio-button>
                         <label [for]="'stratumProtocol_' + poolControl.get('id')?.value + '_' + option.value" class="ml-2 cursor-pointer">
@@ -163,9 +154,8 @@
                           <app-radio-button
                             name="stratumV2ChannelType_{{poolControl.get('id')?.value}}"
                             [value]="option.value"
-                            [ngModel]="poolControl.get('stratumV2ChannelType')?.value"
-                            [ngModelOptions]="{standalone: true}"
-                            (ngModelChange)="poolControl.get('stratumV2ChannelType')?.setValue($event); poolControl.get('stratumV2ChannelType')?.markAsDirty()"
+                            [checked]="poolControl.get('stratumV2ChannelType')?.value === option.value"
+                            (onClick)="poolControl.get('stratumV2ChannelType')?.setValue(option.value); poolControl.get('stratumV2ChannelType')?.markAsDirty()"
                             [inputId]="'stratumV2ChannelType_' + poolControl.get('id')?.value + '_' + option.value">
                           </app-radio-button>
                           <label [for]="'stratumV2ChannelType_' + poolControl.get('id')?.value + '_' + option.value"
@@ -284,6 +274,11 @@
                           </label>
                           <div class="w-full md:w-10/12">
                             <input class="input-text" [id]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" formControlName="stratumSuggestedDifficulty" type="number" />
+                            @if (asicDifficulty > 0 && poolControl.get('stratumSuggestedDifficulty')?.value > 0 && poolControl.get('stratumSuggestedDifficulty')?.value < asicDifficulty) {
+                              <small class="block text-orange-600 mt-2">
+                                Below current ASIC difficulty ({{asicDifficulty}}). Shares below {{asicDifficulty}} are filtered by the ASIC, which may under-report pool hashrate if the pool honors this value.
+                              </small>
+                            }
                           </div>
                         </div>
 
@@ -312,9 +307,8 @@
                                 <app-radio-button
                                   name="stratumTLS_{{poolControl.get('id')?.value}}"
                                   [value]="option.value"
-                                  [ngModel]="poolControl.get('stratumTLS')?.value"
-                                  [ngModelOptions]="{standalone: true}"
-                                  (ngModelChange)="poolControl.get('stratumTLS')?.setValue($event); poolControl.get('stratumTLS')?.markAsDirty()"
+                                  [checked]="poolControl.get('stratumTLS')?.value === option.value"
+                                  (onClick)="poolControl.get('stratumTLS')?.setValue(option.value); poolControl.get('stratumTLS')?.markAsDirty()"
                                   [inputId]="'stratumTLS_' + poolControl.get('id')?.value + '_' + option.value">
                                 </app-radio-button>
                                 <label [for]="'stratumTLS_' + poolControl.get('id')?.value + '_' + option.value" class="ml-2 cursor-pointer">

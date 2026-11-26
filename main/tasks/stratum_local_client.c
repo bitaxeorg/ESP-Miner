@@ -19,7 +19,6 @@
 #include "esp_timer.h"
 #include "esp_mac.h"
 #include "esp_psram.h"
-#include "difficulty_controller.h"
 #include "power_management_task.h"
 #include <pthread.h>
 #include <stdlib.h>
@@ -576,7 +575,6 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
         conn->has_target = true;
         POOL_set_difficulty(GLOBAL_STATE, pool_idx, pdiff);
         ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
-        difficulty_controller_update(GLOBAL_STATE);
     }
     return ESP_OK;
 }

@@ -170,6 +170,7 @@ export class SystemApiService {
         fallbackGraffiti: "",
         fallbackPayoutAddress: "",
         poolDifficulty: 1000,
+        asicDifficulty: 256,
         responseTime: 10,
         responseTimeMin: 10,
         responseTimeMax: 10,
