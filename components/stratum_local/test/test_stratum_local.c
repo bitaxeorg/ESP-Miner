@@ -996,3 +996,50 @@ TEST_CASE("stratum_local decode mining job enforces spec validation bounds", "[s
     memcpy(buf + 96, &bad_ptr, sizeof(bad_ptr));
     TEST_ASSERT_NOT_EQUAL(ESP_OK, stratum_local_decode_job(buf, sizeof(buf), &job));
 }
+
+TEST_CASE("capnp_wire rejects segment word count overflow and non-word-aligned lengths", "[stratum_local]")
+{
+    uint64_t hdr[2] __attribute__((aligned(8))) = {0};
+    size_t seg_words = 0;
+
+    // seg_words = 0xFFFFFFFF would overflow (seg_words + 1) * 8 to 0 on 32-bit platforms
+    hdr[0] = capnp_make_single_segment_header(0xFFFFFFFFU);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE,
+                      capnp_parse_single_segment_header((const uint8_t *)hdr, sizeof(hdr), &seg_words));
+
+    // seg_words = 0x20000000 would overflow * 8 on 32-bit platforms
+    hdr[0] = capnp_make_single_segment_header(0x20000000U);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE,
+                      capnp_parse_single_segment_header((const uint8_t *)hdr, sizeof(hdr), &seg_words));
+
+    // seg_words = 0 is empty segment
+    hdr[0] = capnp_make_single_segment_header(0);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE,
+                      capnp_parse_single_segment_header((const uint8_t *)hdr, sizeof(hdr), &seg_words));
+
+    // Non-8-byte-multiple payload length
+    hdr[0] = capnp_make_single_segment_header(1);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      capnp_parse_single_segment_header((const uint8_t *)hdr, 12, &seg_words));
+}
+
+TEST_CASE("stratum_local skips unknown root envelope data words per schema evolution", "[stratum_local]")
+{
+    // StratumMessage with 2 data words (extra future data word at Word 3) and 1 pointer word (Word 4 -> SetTarget)
+    uint64_t words[10] __attribute__((aligned(8))) = {0};
+    words[0] = capnp_make_single_segment_header(9);
+    words[1] = capnp_make_struct_ptr(0, 2, 1); // data=2, ptr=1
+    words[2] = STRATUM_LOCAL_MSG_SET_TARGET;   // disc = 5
+    words[3] = 0xDEADBEEF12345678ULL;          // unknown future data word
+    words[4] = capnp_make_struct_ptr(0, 0, 1); // SetTarget struct (data=0, ptr=1) at Word 5
+    words[5] = capnp_make_list_ptr(0, CAPNP_ELEM_SIZE_1BYTE, 32); // target bytes at Words 6..9
+    ((uint8_t *)&words[9])[6] = 0x42;
+
+    TEST_ASSERT_EQUAL(STRATUM_LOCAL_MSG_SET_TARGET,
+                      stratum_local_get_msg_type((const uint8_t *)words, sizeof(words)));
+
+    stratum_local_set_target_t target;
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      stratum_local_decode_set_target((const uint8_t *)words, sizeof(words), &target));
+    TEST_ASSERT_EQUAL_HEX8(0x42, target.target[30]);
+}

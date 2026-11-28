@@ -7,7 +7,7 @@ static const char *TAG = "capnp_wire";
 
 esp_err_t capnp_parse_single_segment_header(const uint8_t *payload, size_t payload_len, size_t *out_seg_words)
 {
-    if (!payload || payload_len < 8 || ((uintptr_t)payload & 0x7) != 0) {
+    if (!payload || payload_len < 8 || (payload_len % 8) != 0 || ((uintptr_t)payload & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -17,7 +17,8 @@ esp_err_t capnp_parse_single_segment_header(const uint8_t *payload, size_t paylo
     }
 
     uint32_t seg_words = capnp_read_u32_le(payload + 4);
-    if ((size_t)(seg_words + 1) * 8 > payload_len) {
+    size_t max_seg_words = (payload_len / 8) - 1;
+    if (seg_words == 0 || seg_words > max_seg_words) {
         return ESP_ERR_INVALID_SIZE;
     }
 

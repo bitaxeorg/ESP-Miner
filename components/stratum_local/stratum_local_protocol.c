@@ -124,26 +124,60 @@ stratum_local_msg_type_t stratum_local_get_msg_type(const uint8_t *payload, size
     return STRATUM_LOCAL_MSG_UNSUPPORTED;
 }
 
+static bool resolve_envelope_payload_ptr(const uint8_t *payload, size_t payload_len,
+                                         stratum_local_msg_type_t expected_type,
+                                         size_t *out_total_words, size_t *out_payload_ptr_idx)
+{
+    if (!payload || !out_total_words || !out_payload_ptr_idx ||
+        payload_len < 24 || ((uintptr_t)payload & 0x7) != 0) {
+        return false;
+    }
+
+    size_t seg_words = 0;
+    if (capnp_parse_single_segment_header(payload, payload_len, &seg_words) != ESP_OK) {
+        return false;
+    }
+
+    const uint64_t *words = (const uint64_t *)payload;
+    size_t total_words = seg_words + 1;
+    size_t root_data_idx = 0;
+    size_t root_ptr_base = 0;
+    if (!capnp_resolve_struct(words, total_words, 1, 1, 1, &root_data_idx, &root_ptr_base, NULL)) {
+        return false;
+    }
+
+    uint16_t disc = capnp_read_u16_le((const uint8_t *)&words[root_data_idx]);
+    if (disc != (uint16_t)expected_type) {
+        return false;
+    }
+
+    *out_total_words = total_words;
+    *out_payload_ptr_idx = root_ptr_base;
+    return true;
+}
+
 esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t payload_len,
                                                  stratum_local_register_resp_t *resp)
 {
     if (!payload || !resp || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_REGISTER_RESPONSE) {
+    size_t total_words = 0;
+    size_t payload_ptr_idx = 0;
+    if (!resolve_envelope_payload_ptr(payload, payload_len, STRATUM_LOCAL_MSG_REGISTER_RESPONSE,
+                                      &total_words, &payload_ptr_idx)) {
         log_decode_failure("RegisterResponse", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
     memset(resp, 0, sizeof(*resp));
     const uint64_t *words = (const uint64_t *)payload;
-    size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to RegisterResponse struct (data >= 1, ptr >= 1)
+    // Pointer to RegisterResponse struct (data >= 1, ptr >= 1)
     size_t struct_idx = 0;
     size_t ptr_base = 0;
     uint16_t ptr_words = 0;
-    if (!capnp_resolve_struct(words, total_words, 3, 1, 1, &struct_idx, &ptr_base, &ptr_words)) {
+    if (!capnp_resolve_struct(words, total_words, payload_ptr_idx, 1, 1, &struct_idx, &ptr_base, &ptr_words)) {
         log_decode_failure("RegisterResponse (struct)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -219,19 +253,21 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     if (!payload || !job || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_MINING_JOB) {
+    size_t total_words = 0;
+    size_t payload_ptr_idx = 0;
+    if (!resolve_envelope_payload_ptr(payload, payload_len, STRATUM_LOCAL_MSG_MINING_JOB,
+                                      &total_words, &payload_ptr_idx)) {
         log_decode_failure("MiningJob", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
     memset(job, 0, sizeof(*job));
     const uint64_t *words = (const uint64_t *)payload;
-    size_t total_words = payload_len / 8;
 
-    // Word 3: pointer to MiningJob struct (8 data words + 6 pointer words)
+    // Pointer to MiningJob struct (8 data words + 6 pointer words)
     size_t struct_idx = 0;
     size_t ptr_base = 0;
-    if (!capnp_resolve_struct(words, total_words, 3, 8, 6, &struct_idx, &ptr_base, NULL)) {
+    if (!capnp_resolve_struct(words, total_words, payload_ptr_idx, 8, 6, &struct_idx, &ptr_base, NULL)) {
         log_decode_failure("MiningJob (struct)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -340,18 +376,20 @@ esp_err_t stratum_local_decode_share_response(const uint8_t *payload, size_t pay
     if (!payload || !resp || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_SHARE_RESPONSE) {
+    size_t total_words = 0;
+    size_t payload_ptr_idx = 0;
+    if (!resolve_envelope_payload_ptr(payload, payload_len, STRATUM_LOCAL_MSG_SHARE_RESPONSE,
+                                      &total_words, &payload_ptr_idx)) {
         log_decode_failure("ShareResponse", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
     memset(resp, 0, sizeof(*resp));
     const uint64_t *words = (const uint64_t *)payload;
-    size_t total_words = payload_len / 8;
 
     size_t struct_idx = 0;
     size_t ptr_base = 0;
-    if (!capnp_resolve_struct(words, total_words, 3, 1, 1, &struct_idx, &ptr_base, NULL)) {
+    if (!capnp_resolve_struct(words, total_words, payload_ptr_idx, 1, 1, &struct_idx, &ptr_base, NULL)) {
         log_decode_failure("ShareResponse (struct)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -376,18 +414,20 @@ esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload
     if (!payload || !target || payload_len < 32 || ((uintptr_t)payload & 0x7) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (stratum_local_get_msg_type(payload, payload_len) != STRATUM_LOCAL_MSG_SET_TARGET) {
+    size_t total_words = 0;
+    size_t payload_ptr_idx = 0;
+    if (!resolve_envelope_payload_ptr(payload, payload_len, STRATUM_LOCAL_MSG_SET_TARGET,
+                                      &total_words, &payload_ptr_idx)) {
         log_decode_failure("SetTarget", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
     memset(target, 0, sizeof(*target));
     const uint64_t *words = (const uint64_t *)payload;
-    size_t total_words = payload_len / 8;
 
     size_t struct_idx = 0;
     size_t ptr_base = 0;
-    if (!capnp_resolve_struct(words, total_words, 3, 0, 1, &struct_idx, &ptr_base, NULL)) {
+    if (!capnp_resolve_struct(words, total_words, payload_ptr_idx, 0, 1, &struct_idx, &ptr_base, NULL)) {
         log_decode_failure("SetTarget (struct)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
