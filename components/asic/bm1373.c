@@ -237,13 +237,6 @@ bool BM1373_set_hash_counting_number(uint32_t hcn)
     return true;
 }
 
-// Extract the 7-bit chip address A[6:0] from nonce[22:16],
-// directly below the 9-bit core ID in nonce[31:23].
-static uint8_t bm1373_extract_nonce_addr(uint32_t nonce_h)
-{
-    return (uint8_t)((nonce_h >> 16) & 0x7F);
-}
-
 float BM1373_send_hash_frequency(float target_freq)
 {
     uint8_t fb_divider, refdiv, postdiv1, postdiv2;
@@ -467,7 +460,8 @@ task_result * BM1373_process_work(GlobalState * GLOBAL_STATE)
                                   &result)) {
         return NULL;
     }
-    result.asic_nr = bm1373_extract_nonce_addr(ntohl(asic_result.job.nonce)) / address_stride;
+    // 7-bit chip address A[6:0] sits in nonce[22:16], below the 9-bit core ID in nonce[31:23]
+    result.asic_nr = (uint8_t)(((ntohl(asic_result.job.nonce) >> 16) & 0x7F) / address_stride);
 
     return &result;
 }
