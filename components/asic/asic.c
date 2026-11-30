@@ -1,6 +1,7 @@
 #include "asic_internal.h"
 
 #include <esp_log.h>
+#include <inttypes.h>
 
 #include "bm1397.h"
 #include "bm1366.h"
@@ -167,15 +168,20 @@ void ASIC_set_frequency(GlobalState * GLOBAL_STATE)
 static bool asic_apply_nonce_space(GlobalState * GLOBAL_STATE)
 {
     const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
+    int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
+    uint16_t stride = bm_address_stride(asic->addr_space, asic->max_addr_stride, asic_count);
+    float freq = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency;
+
     if (asic->id == BM1397) {
         s_active_hcn = 0;
+        ESP_LOGI(TAG, "%s x%d: %u cores (%u small), stride %u/%u @ %.1f MHz",
+                 asic->name, asic_count, asic->core_count, asic->small_core_count,
+                 stride, asic->addr_space, freq);
         return true;
     }
 
     uint32_t hcn = calculate_bm_hcn(asic->addr_space, asic->max_addr_stride, 1.0,
-                                    GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency,
-                                    GLOBAL_STATE->DEVICE_CONFIG.family.asic_count,
-                                    asic->core_count);
+                                    freq, asic_count, asic->core_count);
     if (hcn == 0) {
         ESP_LOGE(TAG, "Failed to compute HCN for %s", asic->name);
         return false;
@@ -202,6 +208,9 @@ static bool asic_apply_nonce_space(GlobalState * GLOBAL_STATE)
     }
 
     s_active_hcn = hcn;
+    ESP_LOGI(TAG, "%s x%d: %u cores (%u small), stride %u/%u, HCN 0x%08" PRIX32 " (%" PRIu32 ") @ %.1f MHz",
+             asic->name, asic_count, asic->core_count, asic->small_core_count,
+             stride, asic->addr_space, hcn, hcn, freq);
     return true;
 }
 
