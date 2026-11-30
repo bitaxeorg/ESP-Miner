@@ -254,15 +254,21 @@ static void run_script(GlobalState * GLOBAL_STATE, const char * script, lab_out_
             first_ms = atoi(a1);
             gap_ms = atoi(a2);
         } else if (strcmp(op, "reset") == 0) {
+            // A reset chip no longer routes its temperature diode: no reading until the next init
+            GLOBAL_STATE->ASIC_initalized = false;
             asic_reset(atoi(a1), atoi(a2));
             out_line(out, "OK", "reset %s %s", a1, a2);
         } else if (strcmp(op, "hold") == 0) {
+            GLOBAL_STATE->ASIC_initalized = false;
             asic_hold_reset_low();
             out_line(out, "OK", "hold");
         } else if (strcmp(op, "power") == 0) {
             float volts = strtof(a1, NULL);
             bool can_cut = GLOBAL_STATE->DEVICE_CONFIG.asic_enable || GLOBAL_STATE->DEVICE_CONFIG.TPS546;
             esp_err_t err = (volts == 0.0f && !can_cut) ? ESP_ERR_NOT_SUPPORTED : VCORE_set_voltage(GLOBAL_STATE, volts);
+            if (volts == 0.0f && err == ESP_OK) {
+                GLOBAL_STATE->ASIC_initalized = false;
+            }
             out_line(out, err == ESP_OK ? "OK" : "ERR", "power %.3f: %s", volts, esp_err_to_name(err));
         } else if (strcmp(op, "w") == 0 || strcmp(op, "r") == 0 || strcmp(op, "cmd") == 0) {
             uint8_t frame[11] = {0x55, 0xAA};
