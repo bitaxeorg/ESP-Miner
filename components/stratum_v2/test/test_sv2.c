@@ -277,7 +277,7 @@ TEST_CASE("SV2 error acknowledgement requires a submitted sequence number", "[sv
 
 TEST_CASE("SV2 parse CloseChannel reason and framing", "[sv2]")
 {
-    uint8_t payload[5 + 255] = {0};
+    uint8_t payload[5 + SV2_STR0_255_MAX_LEN] = {0};
     uint32_t channel_id = 0;
     char reason[16];
 
@@ -297,8 +297,8 @@ TEST_CASE("SV2 parse CloseChannel reason and framing", "[sv2]")
                                                   &channel_id, reason, sizeof(reason)));
     TEST_ASSERT_EQUAL_STRING("", reason);
 
-    payload[4] = 255;
-    memset(payload + 5, 'R', 255);
+    payload[4] = SV2_STR0_255_MAX_LEN;
+    memset(payload + 5, 'R', SV2_STR0_255_MAX_LEN);
     char small_reason[8];
     TEST_ASSERT_EQUAL(0, sv2_parse_close_channel(payload, sizeof(payload),
                                                   &channel_id, small_reason, sizeof(small_reason)));

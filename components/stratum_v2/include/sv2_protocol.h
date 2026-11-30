@@ -39,6 +39,10 @@
 // Stratum V2 B0_32 wire type maximum length (spec 5.4.5 & 5.4.11)
 #define SV2_MAX_EXTRANONCE_SIZE 32
 
+// Stratum V2 STR0_255 wire type max payload length and NUL-terminated buffer size
+#define SV2_STR0_255_MAX_LEN 255
+#define SV2_STR0_255_BUF_SIZE (SV2_STR0_255_MAX_LEN + 1)
+
 // Authority public key size (32-byte x-only pubkey, spec 4.1.1)
 #define SV2_AUTHORITY_PUBKEY_SIZE 32
 // Decoded Base58Check authority key length: 2-byte version + 32-byte pubkey + 4-byte checksum (spec 4.1.2)
