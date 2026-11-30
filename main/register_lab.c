@@ -49,7 +49,7 @@
 #define RX_MAX 1024
 #define LOOP_DEPTH 4
 #define RUN_LIMIT_US (300LL * 1000 * 1000)
-#define LINE_MAX 256
+#define LAB_LINE_MAX 256
 
 static const char * TAG = "register_lab";
 
@@ -85,7 +85,7 @@ static void out_printf(lab_out_t * out, const char * fmt, ...)
 
 static void out_line(lab_out_t * out, const char * tag, const char * fmt, ...)
 {
-    char text[LINE_MAX];
+    char text[LAB_LINE_MAX];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(text, sizeof(text), fmt, ap);
@@ -194,7 +194,7 @@ static void run_script(GlobalState * GLOBAL_STATE, const char * script, lab_out_
         const char * eol = strchr(p, '\n');
         size_t len = eol ? (size_t) (eol - p) : strlen(p);
         const char * next = eol ? eol + 1 : p + len;
-        char line[LINE_MAX];
+        char line[LAB_LINE_MAX];
         if (len >= sizeof(line)) {
             out_line(out, "ERR", "line too long");
             return;
@@ -266,7 +266,7 @@ static void run_script(GlobalState * GLOBAL_STATE, const char * script, lab_out_
             out_line(out, err == ESP_OK ? "OK" : "ERR", "power %.3f: %s", volts, esp_err_to_name(err));
         } else if (strcmp(op, "w") == 0 || strcmp(op, "r") == 0 || strcmp(op, "cmd") == 0) {
             uint8_t frame[11] = {0x55, 0xAA};
-            uint8_t bit, addr;
+            uint8_t bit = 0, addr = 0;
             if (strcmp(op, "w") == 0) {
                 if (args < 4 || !parse_dest(a1, &bit, &addr)) {
                     out_line(out, "ERR", "bad line: %s", line);
@@ -324,7 +324,7 @@ static void run_script(GlobalState * GLOBAL_STATE, const char * script, lab_out_
             uint8_t chips = asic_initialize(GLOBAL_STATE, ASIC_INIT_RECOVERY, 0);
             uint32_t baud = 0;
             uart_get_baudrate(UART_NUM_1, &baud);
-            out_line(out, chips > 0 ? "OK" : "ERR", "init: %u chip(s), host at %lu baud", chips, (unsigned long) baud);
+            out_line(out, chips > 0 ? "OK" : "ERR", "init: %u chip(s), host at %lu baud", (unsigned) chips, (unsigned long) baud);
         } else {
             out_line(out, "ERR", "unknown command: %s", line);
             return;
@@ -360,7 +360,7 @@ esp_err_t POST_lab_run(httpd_req_t * req)
         res = httpd_resp_send_500(req);
         goto done;
     }
-    int got = 0;
+    size_t got = 0;
     while (got < req->content_len) {
         int n = httpd_req_recv(req, script + got, req->content_len - got);
         if (n <= 0) {
@@ -375,7 +375,7 @@ esp_err_t POST_lab_run(httpd_req_t * req)
     if (!SERIAL_is_initialized()) {
         SERIAL_init();
     }
-    ESP_LOGI(TAG, "Running a script of %d bytes", got);
+    ESP_LOGI(TAG, "Running a script of %u bytes", (unsigned) got);
     out.t0 = esp_timer_get_time();
     hook_out = &out;
     SERIAL_set_tx_hook(lab_tx_hook);
