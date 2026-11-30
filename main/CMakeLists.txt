@@ -5,6 +5,7 @@ SRCS
     "main.c"
     "log_buffer.c"
     "register_dump.c"
+    "register_lab.c"
     "nvs_config.c"
     "display.c"
     "display_oled.c"

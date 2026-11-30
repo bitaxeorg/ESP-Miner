@@ -46,6 +46,7 @@
 #include "system_api_json.h"
 #include "log_buffer.h"
 #include "register_dump.h"
+#include "register_lab.h"
 #include "utils.h"
 
 static const char * TAG = "http_server";
@@ -1826,6 +1827,7 @@ esp_err_t start_rest_server(GlobalState * GLOBAL_STATE)
         // System queries & telemetry
         { .uri = "/api/system/asic",               .method = HTTP_GET,     .handler = GET_system_asic },
         { .uri = "/api/system/asic/registers",     .method = HTTP_GET,     .handler = GET_system_asic_registers },
+        { .uri = "/api/lab/run",                   .method = HTTP_POST,    .handler = POST_lab_run },
         { .uri = "/api/system/firmware/checksum",  .method = HTTP_GET,     .handler = GET_system_firmware_checksum },
         { .uri = "/api/system/info",               .method = HTTP_GET,     .handler = GET_system_info },
         { .uri = "/api/system/logs",               .method = HTTP_GET,     .handler = GET_system_logs },
