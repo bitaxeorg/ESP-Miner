@@ -151,7 +151,8 @@ TEST_CASE("BM13xx response version bits reconstruct rolled block versions",
             TEST_ASSERT_EQUAL_HEX32(cases[c].expected_version, result->rolled_version);
             TEST_ASSERT_EQUAL_HEX32(cases[c].base_version, result->job.version);
             TEST_ASSERT_EQUAL_HEX32(0x0a4c049b, result->nonce);
-            TEST_ASSERT_EQUAL_UINT8(1, result->asic_nr);
+            uint8_t expected_asic_nr = (strcmp(driver->name, "BM1373") == 0) ? 0 : 1;
+            TEST_ASSERT_EQUAL_UINT8(expected_asic_nr, result->asic_nr);
             TEST_ASSERT_EQUAL_UINT8(77, result->core_id);
             TEST_ASSERT_EQUAL_UINT8(3, result->small_core_id);
             /* ESP-IDF's Unity build does not enable the UINT64 assertions. */
@@ -361,6 +362,21 @@ TEST_CASE("BM1373 computes HCN and partitions chip addresses across nonce space"
     // floor((2^32 / 512) * (16 / 128) * 25 / 327 * 0.5) - 268 = 40083 - 268 = 39815 (0x00009B87)
     uint32_t expected_hcn = calculate_bm_hcn(128, 0x10, 1.0, 327.0f, 2, 432);
     TEST_ASSERT_EQUAL_HEX32(0x00009B87, expected_hcn);
+
+    // Chip address A[6:0] sits in nonce[22:16]; nonce[24] (Core[7]) must not affect asic_nr.
+    bm13xx_harness_set_job(0x20000000, true, true);
+    const uint8_t chip0_resp[] = {0xaa, 0x55, 0x9b, 0x04, 0x4c, 0x0a, 0x00, driver->response_job_id, 0x00, 0x00, 0x80};
+    bm13xx_harness_queue_response(chip0_resp);
+    const task_result *r0 = driver->process_work(state);
+    TEST_ASSERT_NOT_NULL(r0);
+    TEST_ASSERT_EQUAL_UINT8(0, r0->asic_nr);
+
+    bm13xx_harness_set_job(0x20000000, true, true);
+    const uint8_t chip1_resp[] = {0xaa, 0x55, 0x9a, 0x14, 0x4c, 0x0a, 0x00, driver->response_job_id, 0x00, 0x00, 0x80};
+    bm13xx_harness_queue_response(chip1_resp);
+    const task_result *r1 = driver->process_work(state);
+    TEST_ASSERT_NOT_NULL(r1);
+    TEST_ASSERT_EQUAL_UINT8(1, r1->asic_nr);
 
     bm13xx_harness_end();
 

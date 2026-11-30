@@ -237,16 +237,11 @@ bool BM1373_set_hash_counting_number(uint32_t hcn)
     return true;
 }
 
-// Reassemble the 7-bit chip address A[6:0] scattered across nonce[24:16]
-// around hardwired Core[8] (nonce[23]) and Core[7] (nonce[20]):
-//   nonce[24]    -> A[4]   (0x10)
-//   nonce[22:21] -> A[6:5] (0x20..0x40, inferred for >2 chips)
-//   nonce[19:16] -> A[3:0] (0x01..0x0F)
+// Extract the 7-bit chip address A[6:0] from nonce[22:16],
+// directly below the 9-bit core ID in nonce[31:23].
 static uint8_t bm1373_extract_nonce_addr(uint32_t nonce_h)
 {
-    return (uint8_t)(((nonce_h >> 20) & 0x10) |
-                     ((nonce_h >> 16) & 0x60) |
-                     ((nonce_h >> 16) & 0x0F));
+    return (uint8_t)((nonce_h >> 16) & 0x7F);
 }
 
 float BM1373_send_hash_frequency(float target_freq)
