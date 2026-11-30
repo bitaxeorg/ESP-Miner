@@ -451,15 +451,6 @@ void BM1373_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
     _send_BM1373((TYPE_JOB | GROUP_SINGLE | CMD_WRITE), (uint8_t *)&job, sizeof(job), BM1373_DEBUG_WORK);
 }
 
-// Reassemble the 9-bit core ID across nonce[31:25] (Core[6:0]),
-// nonce[24] (Core[7]), and nonce[23] (Core[8]).
-static uint16_t bm1373_extract_nonce_core_id(uint32_t nonce_h)
-{
-    return (uint16_t)(((nonce_h >> 15) & 0x100) |
-                      ((nonce_h >> 17) & 0x080) |
-                      ((nonce_h >> 25) & 0x07F));
-}
-
 task_result * BM1373_process_work(GlobalState * GLOBAL_STATE)
 {
     bm1373_asic_result_t asic_result = {0};
@@ -491,7 +482,8 @@ task_result * BM1373_process_work(GlobalState * GLOBAL_STATE)
                                   &result)) {
         return NULL;
     }
-    result.core_id = bm1373_extract_nonce_core_id(ntohl(asic_result.job.nonce));
+    // 9-bit core ID sits in nonce[31:23] (0..431)
+    result.core_id = (uint16_t)((ntohl(asic_result.job.nonce) >> 23) & 0x1FF);
 
     return &result;
 }
