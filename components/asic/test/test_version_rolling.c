@@ -152,7 +152,8 @@ TEST_CASE("BM13xx response version bits reconstruct rolled block versions",
             TEST_ASSERT_EQUAL_HEX32(cases[c].base_version, result->job.version);
             TEST_ASSERT_EQUAL_HEX32(0x0a4c049b, result->nonce);
             TEST_ASSERT_EQUAL_UINT8(1, result->asic_nr);
-            TEST_ASSERT_EQUAL_UINT8(77, result->core_id);
+            uint16_t expected_core_id = (strcmp(driver->name, "BM1373") == 0) ? 205 : 77;
+            TEST_ASSERT_EQUAL_UINT16(expected_core_id, result->core_id);
             TEST_ASSERT_EQUAL_UINT8(3, result->small_core_id);
             /* ESP-IDF's Unity build does not enable the UINT64 assertions. */
             TEST_ASSERT_TRUE(result->timestamp_us == UINT64_C(123456789));
@@ -322,7 +323,7 @@ TEST_CASE("BM13xx rolled version clears pre-set mask voting bits and formats BIP
     }
 }
 
-TEST_CASE("BM1373 decodes 9-bit core_id across nonce[31:25], nonce[23], and nonce[20]",
+TEST_CASE("BM1373 decodes 9-bit core_id across nonce[31:25], nonce[24], and nonce[23]",
           "[asic][bm1373]")
 {
     const bm13xx_harness_driver_t *bm1373 = NULL;
@@ -343,9 +344,9 @@ TEST_CASE("BM1373 decodes 9-bit core_id across nonce[31:25], nonce[23], and nonc
     } cases[] = {
         {0x00000000U, 0},
         {0xFE000000U, 127},                 // Core[6:0] = 127, Core[8:7] = 0
-        {0x00100000U, 128},                 // Core[7] at nonce[20]
+        {0x01000000U, 128},                 // Core[7] at nonce[24]
         {0x00800000U, 256},                 // Core[8] at nonce[23]
-        {0x9A901234U, 256 + 128 + 77},      // Core[8]=1, Core[7]=1, Core[6:0]=77 -> 461
+        {0x9B801234U, 256 + 128 + 77},      // Core[8]=1, Core[7]=1, Core[6:0]=77 -> 461
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

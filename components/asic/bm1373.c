@@ -452,11 +452,11 @@ void BM1373_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 }
 
 // Reassemble the 9-bit core ID across nonce[31:25] (Core[6:0]),
-// nonce[23] (Core[8]), and nonce[20] (Core[7]).
+// nonce[24] (Core[7]), and nonce[23] (Core[8]).
 static uint16_t bm1373_extract_nonce_core_id(uint32_t nonce_h)
 {
     return (uint16_t)(((nonce_h >> 15) & 0x100) |
-                      ((nonce_h >> 13) & 0x080) |
+                      ((nonce_h >> 17) & 0x080) |
                       ((nonce_h >> 25) & 0x07F));
 }
 
