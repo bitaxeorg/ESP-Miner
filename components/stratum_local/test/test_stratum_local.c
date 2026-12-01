@@ -42,19 +42,21 @@ TEST_CASE("stratum_local encode register request golden vector", "[stratum_local
 
 TEST_CASE("stratum_local decode register response", "[stratum_local]")
 {
-    // Canonical unpacked Cap'n Proto RegisterResponse frame matching BIP test-vectors.md (Test Vector 2: 80 bytes, 10 words)
-    // status=ACCEPTED (0), networkMagic=0xd9b4bef9, serverAgent="ready", extraNonce1 = {0x01, 0x02, 0x03, 0x04}
-    static const uint8_t resp_frame[80] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 9)
+    // Canonical unpacked Cap'n Proto RegisterResponse frame matching BIP test-vectors.md (Test Vector 2: 96 bytes, 12 words)
+    // status=ACCEPTED (0), serverIdentity="pool01", serverAgent="ready", networkMagic=0xd9b4bef9, sessionExtranonce={0x01, 0x02, 0x03, 0x04}
+    static const uint8_t resp_frame[96] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 11)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer (data=1, ptr=1, offset=0)
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1 (registerResponse)
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: ptr to RegisterResponse (data=1, ptr=3)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00, // Word 3: ptr to RegisterResponse (data=1, ptr=4)
         0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, padding=0, networkMagic=0xd9b4bef9
-        0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: serverAgent ptr -> Word 8 (len=6)
-        0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 6: extraNonce1 ptr -> Word 9 (len=4)
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 7: rejectReason null ptr
-        0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 8: serverAgent "ready\0"
-        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00  // Word 9: extraNonce1: 01 02 03 04
+        0x0d, 0x00, 0x00, 0x00, 0x3a, 0x00, 0x00, 0x00, // Word 5: serverIdentity ptr -> Word 9 (len=7)
+        0x0d, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 6: serverAgent ptr -> Word 10 (len=6)
+        0x0d, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, // Word 7: sessionExtranonce ptr -> Word 11 (len=4)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 8: rejectReason null ptr
+        0x70, 0x6f, 0x6f, 0x6c, 0x30, 0x31, 0x00, 0x00, // Word 9: "pool01\0"
+        0x72, 0x65, 0x61, 0x64, 0x79, 0x00, 0x00, 0x00, // Word 10: "ready\0"
+        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00  // Word 11: sessionExtranonce: 01 02 03 04
     };
 
     stratum_local_msg_type_t type = stratum_local_get_msg_type(resp_frame, sizeof(resp_frame));
@@ -64,7 +66,7 @@ TEST_CASE("stratum_local decode register response", "[stratum_local]")
     esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_REG_ACCEPTED, resp.status);
-    TEST_ASSERT_EQUAL_STRING("", resp.server_identity);
+    TEST_ASSERT_EQUAL_STRING("pool01", resp.server_identity);
     TEST_ASSERT_EQUAL_STRING("ready", resp.server_agent);
     TEST_ASSERT_EQUAL_HEX32(0xd9b4bef9, resp.network_magic);
     TEST_ASSERT_EQUAL(4, resp.session_extranonce_len);
@@ -108,44 +110,36 @@ TEST_CASE("stratum_local decode register response with serverIdentity", "[stratu
 
 TEST_CASE("stratum_local decode register response rejects empty sessionExtranonce on accept", "[stratum_local]")
 {
-    // RegisterResponse with status=ACCEPTED but null/empty extraNonce1
-    static const uint8_t resp_frame[72] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, // Word 0: Stream Header
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: ptr (data=1, ptr=3)
-        0x00, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=0, networkMagic=0xd9b4bef9
-        0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: serverAgent ptr -> Word 8
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 6: extraNonce1 null ptr
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 7: rejectReason null ptr
-        0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00  // Word 8: serverAgent "test\0"
-    };
+    // RegisterResponse with status=ACCEPTED but null/empty sessionExtranonce
+    uint64_t words[10] __attribute__((aligned(8))) = {0};
+    words[0] = capnp_make_single_segment_header(9);
+    words[1] = capnp_make_struct_ptr(0, 1, 1);
+    words[2] = STRATUM_LOCAL_MSG_REGISTER_RESPONSE;
+    words[3] = capnp_make_struct_ptr(0, 1, 4);
+    words[4] = ((uint64_t)0xd9b4bef9U << 32);
+    size_t cur = 9;
+    TEST_ASSERT_TRUE(capnp_append_text(words, 10, 6, &cur, "test"));
 
     stratum_local_register_resp_t resp;
-    esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
+    esp_err_t err = stratum_local_decode_register_response((const uint8_t *)words, sizeof(words), &resp);
     TEST_ASSERT_NOT_EQUAL(ESP_OK, err);
 }
 
 TEST_CASE("stratum_local decode register response rejected", "[stratum_local]")
 {
     // RegisterResponse with status=REJECTED (2), rejectReason="unauthorized-worker"
-    static const uint8_t resp_frame[96] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 11)
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root pointer
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 1
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, // Word 3: ptr (data=1, ptr=3)
-        0x02, 0x00, 0x00, 0x00, 0xf9, 0xbe, 0xb4, 0xd9, // Word 4: status=2 (rejected), networkMagic
-        0x09, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, // Word 5: serverAgent ptr -> Word 8
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 6: extraNonce1 null
-        0x05, 0x00, 0x00, 0x00, 0xa2, 0x00, 0x00, 0x00, // Word 7: rejectReason ptr -> Word 9 (len=20)
-        0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00, // Word 8: "test\0"
-        0x75, 0x6e, 0x61, 0x75, 0x74, 0x68, 0x6f, 0x72, // Word 9: "unauthor"
-        0x69, 0x7a, 0x65, 0x64, 0x2d, 0x77, 0x6f, 0x72, // Word 10: "ized-wor"
-        0x6b, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00  // Word 11: "ker\0"
-    };
+    uint64_t words[13] __attribute__((aligned(8))) = {0};
+    words[0] = capnp_make_single_segment_header(12);
+    words[1] = capnp_make_struct_ptr(0, 1, 1);
+    words[2] = STRATUM_LOCAL_MSG_REGISTER_RESPONSE;
+    words[3] = capnp_make_struct_ptr(0, 1, 4);
+    words[4] = (uint64_t)STRATUM_LOCAL_REG_REJECTED | ((uint64_t)0xd9b4bef9U << 32);
+    size_t cur = 9;
+    TEST_ASSERT_TRUE(capnp_append_text(words, 13, 6, &cur, "test"));
+    TEST_ASSERT_TRUE(capnp_append_text(words, 13, 8, &cur, "unauthorized-worker"));
 
     stratum_local_register_resp_t resp;
-    esp_err_t err = stratum_local_decode_register_response(resp_frame, sizeof(resp_frame), &resp);
+    esp_err_t err = stratum_local_decode_register_response((const uint8_t *)words, sizeof(words), &resp);
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_EQUAL(STRATUM_LOCAL_REG_REJECTED, resp.status);
     TEST_ASSERT_EQUAL_STRING("unauthorized-worker", resp.reject_reason);

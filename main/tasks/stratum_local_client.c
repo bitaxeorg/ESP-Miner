@@ -2,7 +2,7 @@
 #include "stratum_driver.h"
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
-#include "script_builder.h"
+#include "coinbase_decoder.h"
 #include "global_state.h"
 #include "miner_job.h"
 #include "pool.h"
@@ -125,46 +125,32 @@ static size_t write_compact_size(uint8_t *dest, uint64_t val)
     }
 }
 
-static bool get_payout_script(const PoolConfig *pool, uint8_t *script, size_t *script_len)
-{
-    if (pool && pool->payout_address && pool->payout_address[0] != '\0') {
-        char clean_addr[128];
-        const char *start = pool->payout_address;
-        while (isspace((unsigned char)*start)) start++;
-        size_t len = strlen(start);
-        while (len > 0 && isspace((unsigned char)start[len - 1])) len--;
-        if (len > 0 && len < sizeof(clean_addr)) {
-            memcpy(clean_addr, start, len);
-            clean_addr[len] = '\0';
-            if (address_to_scriptpubkey(clean_addr, script, script_len) == 0) {
-                ESP_LOGD(TAG, "Resolved payout address '%s' (script len: %zu)", clean_addr, *script_len);
-                return true;
-            }
-            ESP_LOGW(TAG, "Invalid payoutAddress '%s'", clean_addr);
-        }
-    }
-
-    return false;
-}
-
 static size_t build_miner_payout_output(const PoolConfig *pool, uint64_t unallocated_sats,
                                         uint8_t *payout_buf, size_t buf_cap)
 {
-    if (unallocated_sats == 0 || !pool) {
+    if (unallocated_sats == 0 || !pool || !pool->payout_address || pool->payout_address[0] == '\0') {
         return 0;
     }
+
     uint8_t script[MAX_SCRIPTPUBKEY_LEN];
-    size_t script_len = 0;
-    if (get_payout_script(pool, script, &script_len)) {
-        size_t len = build_coinbase_output(payout_buf, buf_cap, unallocated_sats, script, script_len);
-        if (len > 0) {
-            return len;
-        }
-        ESP_LOGE(TAG, "Failed to serialize coinbase payout output");
-    } else {
+    size_t script_len = coinbase_address_to_scriptpubkey(pool->payout_address, script, sizeof(script));
+    if (script_len == 0) {
         ESP_LOGW(TAG, "No valid payout address found for %" PRIu64 " unallocated sats", unallocated_sats);
+        return 0;
     }
-    return 0;
+
+    size_t total_len = 8 + 1 + script_len;
+    if (buf_cap < total_len) {
+        ESP_LOGE(TAG, "Payout buffer too small (%zu < %zu)", buf_cap, total_len);
+        return 0;
+    }
+
+    for (int i = 0; i < 8; i++) {
+        payout_buf[i] = (uint8_t)(unallocated_sats >> (i * 8));
+    }
+    payout_buf[8] = (uint8_t)script_len;
+    memcpy(payout_buf + 9, script, script_len);
+    return total_len;
 }
 
 static esp_transport_handle_t stratum_local_transport_init(tls_mode tls, const char *cert)
@@ -738,12 +724,16 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         stratum_local_close_connection(GLOBAL_STATE, pool_idx);
     }
 
+    esp_err_t run_result = ESP_OK;
+    uint8_t *rx_buf = NULL;
+    esp_transport_handle_t transport = NULL;
+
     stratum_local_conn_t *conn = calloc(1, sizeof(stratum_local_conn_t));
     if (!conn) {
         ESP_LOGE(TAG, "Failed to allocate stratum_local_conn");
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No memory");
-        free(cert_copy);
-        return ESP_ERR_NO_MEM;
+        run_result = ESP_ERR_NO_MEM;
+        goto cleanup;
     }
 
     pthread_mutex_lock(&s_local_conn_mutex);
@@ -754,17 +744,15 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     esp_err_t err = stratum_socket_resolve(stratum_url, port, &conn_info);
     if (err != ESP_OK) {
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "DNS failed");
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return err;
+        run_result = err;
+        goto cleanup;
     }
 
-    esp_transport_handle_t transport = stratum_local_transport_init(tls, cert_copy);
+    transport = stratum_local_transport_init(tls, cert_copy);
     if (!transport) {
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Transport init failed");
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return ESP_ERR_NO_MEM;
+        run_result = ESP_ERR_NO_MEM;
+        goto cleanup;
     }
 
     if (tls != DISABLED) {
@@ -777,9 +765,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection failed");
         esp_transport_close(transport);
         esp_transport_destroy(transport);
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return ESP_FAIL;
+        run_result = ESP_FAIL;
+        goto cleanup;
     }
 
     stratum_socket_set_options(transport);
@@ -789,7 +776,6 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     pthread_mutex_unlock(&s_local_conn_mutex);
 
     size_t rx_buf_size = CAPNP_MAX_FRAME_SIZE;
-    uint8_t *rx_buf = NULL;
     if (esp_psram_is_initialized()) {
         rx_buf = heap_caps_aligned_alloc(8, rx_buf_size, MALLOC_CAP_SPIRAM);
     }
@@ -799,9 +785,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (!rx_buf) {
         ESP_LOGE(TAG, "Failed to allocate frame RX buffer");
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No memory");
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return ESP_ERR_NO_MEM;
+        run_result = ESP_ERR_NO_MEM;
+        goto cleanup;
     }
 
     POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Registering...");
@@ -809,10 +794,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     err = send_registration(transport, GLOBAL_STATE, username);
     if (err != ESP_OK) {
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
-        free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return err;
+        run_result = err;
+        goto cleanup;
     }
 
     // Await RegisterResponse
@@ -821,27 +804,21 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (err != ESP_OK) {
         if (stratum_reconnect_requested()) {
             ESP_LOGI(TAG, "Reconnect requested while awaiting RegisterResponse");
-            free(rx_buf);
-            stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-            free(cert_copy);
-            return ESP_OK;
+            run_result = ESP_OK;
+        } else {
+            ESP_LOGE(TAG, "Failed to receive RegisterResponse: %s", esp_err_to_name(err));
+            stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg timeout");
+            run_result = err;
         }
-        ESP_LOGE(TAG, "Failed to receive RegisterResponse: %s", esp_err_to_name(err));
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg timeout");
-        free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return err;
+        goto cleanup;
     }
 
     if (stratum_local_get_msg_type(rx_buf, rx_len) != STRATUM_LOCAL_MSG_REGISTER_RESPONSE) {
         ESP_LOGE(TAG, "Unexpected message type %d while awaiting RegisterResponse",
                  stratum_local_get_msg_type(rx_buf, rx_len));
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Protocol mismatch");
-        free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return ESP_FAIL;
+        run_result = ESP_FAIL;
+        goto cleanup;
     }
 
     stratum_local_register_resp_t reg_resp;
@@ -852,10 +829,8 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         stratum_set_pool_error(GLOBAL_STATE, pool_idx,
                                (err == ESP_OK && reg_resp.status == STRATUM_LOCAL_REG_UNAUTHORIZED)
                                    ? "Unauthorized" : "Reg rejected");
-        free(rx_buf);
-        stratum_local_close_connection(GLOBAL_STATE, pool_idx);
-        free(cert_copy);
-        return ESP_FAIL;
+        run_result = ESP_FAIL;
+        goto cleanup;
     }
 
     memcpy(conn->session_extranonce, reg_resp.session_extranonce, reg_resp.session_extranonce_len);
@@ -882,7 +857,6 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
              reg_resp.network_magic, conn->session_extranonce_len);
 
     // Main frame loop
-    esp_err_t run_result = ESP_OK;
     while (1) {
         if (stratum_reconnect_requested()) {
             ESP_LOGI(TAG, "Reconnect requested");
@@ -964,6 +938,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         if (run_result != ESP_OK) break;
     }
 
+cleanup:
     free(rx_buf);
     stratum_local_close_connection(GLOBAL_STATE, pool_idx);
     free(cert_copy);

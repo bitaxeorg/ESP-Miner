@@ -10,7 +10,6 @@ SRCS
     "coinbase_decoder.c"
     "segwit_addr.c"
     "base58.c"
-    "script_builder.c"
 
 INCLUDE_DIRS
     "include"

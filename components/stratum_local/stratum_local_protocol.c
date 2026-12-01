@@ -173,11 +173,10 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     memset(resp, 0, sizeof(*resp));
     const uint64_t *words = (const uint64_t *)payload;
 
-    // Pointer to RegisterResponse struct (data >= 1, ptr >= 1)
+    // Pointer to RegisterResponse struct (data >= 1, ptr >= 4)
     size_t struct_idx = 0;
     size_t ptr_base = 0;
-    uint16_t ptr_words = 0;
-    if (!capnp_resolve_struct(words, total_words, payload_ptr_idx, 1, 1, &struct_idx, &ptr_base, &ptr_words)) {
+    if (!capnp_resolve_struct(words, total_words, payload_ptr_idx, 1, 4, &struct_idx, &ptr_base, NULL)) {
         log_decode_failure("RegisterResponse (struct)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -188,55 +187,30 @@ esp_err_t stratum_local_decode_register_response(const uint8_t *payload, size_t 
     resp->status = (stratum_local_reg_status_t)capnp_read_u16_le(data);
     resp->network_magic = capnp_read_u32_le(data + 4);
 
-    if (ptr_words >= 4) {
-        // ptr 0: serverIdentity (Text)
-        if (!capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_identity, sizeof(resp->server_identity))) {
-            log_decode_failure("RegisterResponse (serverIdentity)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
+    // ptr 0: serverIdentity (Text)
+    if (!capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_identity, sizeof(resp->server_identity))) {
+        log_decode_failure("RegisterResponse (serverIdentity)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
-        // ptr 1: serverAgent (Text)
-        if (!capnp_resolve_text(words, total_words, ptr_base + 1, resp->server_agent, sizeof(resp->server_agent))) {
-            log_decode_failure("RegisterResponse (serverAgent)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
+    // ptr 1: serverAgent (Text)
+    if (!capnp_resolve_text(words, total_words, ptr_base + 1, resp->server_agent, sizeof(resp->server_agent))) {
+        log_decode_failure("RegisterResponse (serverAgent)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
-        // ptr 2: sessionExtranonce (Data, 1..8 bytes per Appendix B.1)
-        if (!capnp_resolve_data_copy(words, total_words, ptr_base + 2,
-                                     resp->session_extranonce, sizeof(resp->session_extranonce),
-                                     &resp->session_extranonce_len)) {
-            log_decode_failure("RegisterResponse (sessionExtranonce > 8)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
+    // ptr 2: sessionExtranonce (Data, 1..8 bytes per Appendix B.1)
+    if (!capnp_resolve_data_copy(words, total_words, ptr_base + 2,
+                                 resp->session_extranonce, sizeof(resp->session_extranonce),
+                                 &resp->session_extranonce_len)) {
+        log_decode_failure("RegisterResponse (sessionExtranonce > 8)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
-        // ptr 3: rejectReason (Text, optional)
-        if (!capnp_resolve_text(words, total_words, ptr_base + 3, resp->reject_reason, sizeof(resp->reject_reason))) {
-            log_decode_failure("RegisterResponse (rejectReason)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
-    } else {
-        // Legacy 3-pointer schema (ptr 0: serverAgent, ptr 1: sessionExtranonce, ptr 2: rejectReason)
-        resp->server_identity[0] = '\0';
-        if (!capnp_resolve_text(words, total_words, ptr_base + 0, resp->server_agent, sizeof(resp->server_agent))) {
-            log_decode_failure("RegisterResponse (serverAgent)", payload, payload_len);
-            return ESP_ERR_INVALID_SIZE;
-        }
-
-        if (ptr_words >= 2) {
-            if (!capnp_resolve_data_copy(words, total_words, ptr_base + 1,
-                                         resp->session_extranonce, sizeof(resp->session_extranonce),
-                                         &resp->session_extranonce_len)) {
-                log_decode_failure("RegisterResponse (sessionExtranonce > 8)", payload, payload_len);
-                return ESP_ERR_INVALID_SIZE;
-            }
-        }
-
-        if (ptr_words >= 3) {
-            if (!capnp_resolve_text(words, total_words, ptr_base + 2, resp->reject_reason, sizeof(resp->reject_reason))) {
-                log_decode_failure("RegisterResponse (rejectReason)", payload, payload_len);
-                return ESP_ERR_INVALID_SIZE;
-            }
-        }
+    // ptr 3: rejectReason (Text, optional)
+    if (!capnp_resolve_text(words, total_words, ptr_base + 3, resp->reject_reason, sizeof(resp->reject_reason))) {
+        log_decode_failure("RegisterResponse (rejectReason)", payload, payload_len);
+        return ESP_ERR_INVALID_SIZE;
     }
 
     if (resp->status == STRATUM_LOCAL_REG_ACCEPTED && resp->session_extranonce_len == 0) {
