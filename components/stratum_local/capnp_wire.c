@@ -1,4 +1,5 @@
 #include "capnp_wire.h"
+#include "stratum_socket.h"
 #include "esp_log.h"
 #include <string.h>
 #include <inttypes.h>
@@ -265,8 +266,7 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
 }
 
 esp_err_t capnp_write_frame(esp_transport_handle_t transport,
-                            const uint8_t *payload, size_t payload_len,
-                            int timeout_ms)
+                            const uint8_t *payload, size_t payload_len)
 {
     if (!transport || !payload || payload_len == 0 || payload_len > CAPNP_MAX_FRAME_SIZE) {
         return ESP_ERR_INVALID_ARG;
@@ -288,7 +288,7 @@ esp_err_t capnp_write_frame(esp_transport_handle_t transport,
     frame[3] = (uint8_t)(payload_len);
     memcpy(frame + 4, payload, payload_len);
 
-    int written = esp_transport_write(transport, (const char *)frame, (int)total, timeout_ms);
+    int written = stratum_socket_send_all(transport, frame, (int)total);
     if (frame != stack_buf) {
         free(frame);
     }

@@ -256,7 +256,7 @@ static esp_err_t send_registration(esp_transport_handle_t transport, const Globa
         return ESP_FAIL;
     }
 
-    esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len, TRANSPORT_TIMEOUT_MS);
+    esp_err_t err = capnp_write_frame(transport, tx_buf, enc_len);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to write RegisterRequest frame: %s", esp_err_to_name(err));
         return err;
@@ -682,7 +682,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     uint64_t now_us = esp_timer_get_time();
     POOL_timing_record(GLOBAL_STATE, active_job->pool_id, share.share_id, now_us);
 
-    esp_err_t err = capnp_write_frame(conn->transport, tx_buf, enc_len, 2000);
+    esp_err_t err = capnp_write_frame(conn->transport, tx_buf, enc_len);
     if (err != ESP_OK) {
         POOL_timing_record(GLOBAL_STATE, active_job->pool_id, share.share_id, 0);
         pthread_mutex_unlock(&s_local_conn_mutex);
@@ -761,11 +761,17 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Connecting...");
 
-    if (esp_transport_connect(transport, conn_info.host_ip, port, TRANSPORT_TIMEOUT_MS) != ESP_OK) {
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection failed");
+    esp_err_t conn_ret = stratum_socket_connect_async(transport, conn_info.host_ip, port,
+                                                      TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested);
+    if (conn_ret != ESP_OK) {
+        if (conn_ret == ESP_ERR_INVALID_STATE) {
+            ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
+        } else {
+            stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection failed");
+        }
         esp_transport_close(transport);
         esp_transport_destroy(transport);
-        run_result = ESP_FAIL;
+        run_result = conn_ret;
         goto cleanup;
     }
 

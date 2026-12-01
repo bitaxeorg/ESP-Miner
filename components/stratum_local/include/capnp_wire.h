@@ -278,12 +278,10 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
  * @param transport ESP transport handle.
  * @param payload Frame payload to send.
  * @param payload_len Length of frame payload.
- * @param timeout_ms Timeout in milliseconds.
  * @return esp_err_t ESP_OK on success, ESP_FAIL on failure.
  */
 esp_err_t capnp_write_frame(esp_transport_handle_t transport,
-                            const uint8_t *payload, size_t payload_len,
-                            int timeout_ms);
+                            const uint8_t *payload, size_t payload_len);
 
 #ifdef __cplusplus
 }
