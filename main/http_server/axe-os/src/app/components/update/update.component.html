@@ -106,10 +106,10 @@
         @if (info$ | async; as info) {
           <div class="mt-4 pt-3 border-t border-white/10">
             <div class="flex items-center gap-2">
-              <input id="otaButtonRequired" type="checkbox"
-                [checked]="info.otaButtonRequired !== 0"
-                [disabled]="otaLocked"
-                (change)="toggleOtaButtonRequired($event)">
+              <app-checkbox inputId="otaButtonRequired"
+                [formControl]="otaButtonRequiredControl"
+                (onChange)="toggleOtaButtonRequired($event.checked)">
+              </app-checkbox>
               <label for="otaButtonRequired">Require a button press for updates</label>
             </div>
             <small class="text-secondary block mt-2">Also protects custom UI uploads and firmware activation. Disabling requires BOOT and is saved across restarts; enabling locks immediately.</small>

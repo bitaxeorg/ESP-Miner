@@ -8,7 +8,7 @@ import { ProgressbarComponent } from '../progressbar/progressbar.component';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { provideToastr } from 'ngx-toastr';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { LiveDataService } from 'src/app/services/live-data.service';
 import { SystemInfo } from 'src/app/generated/models';
 import { SystemApiService } from 'src/app/services/system.service';
@@ -104,16 +104,68 @@ describe('UpdateComponent', () => {
     });
 
     it('preserves the displayed protection setting when disabling is rejected', () => {
-      const update = spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(
-        throwError(() => new HttpErrorResponse({ status: 403 }))
-      );
+      const response = new Subject<any>();
+      const update = spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(response);
       info.next({ ...info.value, otaUnlockRemaining: 1 });
       fixture.detectChanges();
       const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
       checkbox.checked = false;
       checkbox.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
       expect(update).toHaveBeenCalledWith('', { otaButtonRequired: 0 });
+      response.error(new HttpErrorResponse({ status: 403 }));
+      fixture.detectChanges();
       expect(checkbox.checked).toBeTrue();
+    });
+
+    it('keeps the shared checkbox selected value on success before live data refreshes', () => {
+      const response = new Subject<any>();
+      const update = spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(response);
+      info.next({ ...info.value, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      expect(checkbox.closest('app-checkbox')).not.toBeNull();
+      checkbox.click();
+      fixture.detectChanges();
+      expect(update).toHaveBeenCalledOnceWith('', { otaButtonRequired: 0 });
+      expect(checkbox.checked).toBeFalse();
+      expect(checkbox.disabled).toBeTrue();
+      checkbox.click();
+      expect(update).toHaveBeenCalledTimes(1);
+      response.next({});
+      response.complete();
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+      expect(checkbox.disabled).toBeFalse();
+    });
+
+    it('restores the checkbox after a failed request and respects an expired unlock', () => {
+      const response = new Subject<any>();
+      spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(response);
+      info.next({ ...info.value, otaUnlockRemaining: 1 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      checkbox.click();
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+      info.next({ ...info.value, otaUnlockRemaining: 0 });
+      response.error(new HttpErrorResponse({ status: 403 }));
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(checkbox.disabled).toBeTrue();
+    });
+
+    it('immediately locks uploads when protection is enabled successfully', () => {
+      spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(of({} as any));
+      info.next({ ...info.value, otaButtonRequired: 0 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      checkbox.click();
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(checkbox.disabled).toBeTrue();
+      expect(component.otaLocked).toBeTrue();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Browse firmware"]').disabled).toBeTrue();
     });
   });
 

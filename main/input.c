@@ -34,7 +34,9 @@ static void button_short_clicked_event_cb(lv_event_t *e)
     ESP_LOGI(TAG, "Short button click detected");
     ota_security_unlock_from_button();
     ESP_LOGI(TAG, "OTA unlocked for 120 seconds");
-    button_short_clicked_fn();
+    if (button_short_clicked_fn != NULL) {
+        button_short_clicked_fn();
+    }
 }
 
 static void button_long_pressed_event_cb(lv_event_t *e)

@@ -83,7 +83,9 @@ static esp_err_t read_display_config(GlobalState * GLOBAL_STATE)
     }
 
     free(display_config_name);
-    return ESP_FAIL;
+    ESP_LOGW(TAG, "Unknown display configuration; using NONE");
+    GLOBAL_STATE->DISPLAY_CONFIG = *get_display_config("NONE");
+    return ESP_OK;
 }
 
 static esp_err_t display_init_headless(GlobalState * state)

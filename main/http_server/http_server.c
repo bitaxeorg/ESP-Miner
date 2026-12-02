@@ -961,13 +961,15 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 case TYPE_U64:
                     nvs_config_set_u64(key, (uint64_t)item->valuedouble);
                     break;
-                case TYPE_BOOL:
-                    if (key == NVS_CONFIG_OTA_BUTTON_REQUIRED && item->valueint != 0 &&
+                case TYPE_BOOL: {
+                    bool enable = cJSON_IsTrue(item) || (cJSON_IsNumber(item) && item->valueint != 0);
+                    if (key == NVS_CONFIG_OTA_BUTTON_REQUIRED && enable &&
                         !nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED)) {
                         ota_security_lock();
                     }
-                    nvs_config_set_bool(key, item->valueint != 0 || cJSON_IsTrue(item));
+                    nvs_config_set_bool(key, enable);
                     break;
+                }
                 case TYPE_FLOAT:
                     nvs_config_set_float(key, (float)item->valuedouble);
                     break;
@@ -1071,8 +1073,10 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
     }
 
     cJSON *ota_button_item = cJSON_GetObjectItem(root, "otaButtonRequired");
+    bool ota_button_required = cJSON_IsTrue(ota_button_item) ||
+                               (cJSON_IsNumber(ota_button_item) && ota_button_item->valueint != 0);
     if (ota_button_item && (cJSON_IsBool(ota_button_item) || cJSON_IsNumber(ota_button_item)) &&
-        ota_button_item->valueint == 0 && !ota_security_is_update_allowed()) {
+        !ota_button_required && !ota_security_is_update_allowed()) {
         cJSON_Delete(root);
         HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button before disabling OTA protection");
         return ESP_OK;
@@ -1393,7 +1397,9 @@ static esp_err_t GET_system_info(httpd_req_t *req)
 static esp_err_t POST_system_boot(httpd_req_t *req)
 {
     if (!ota_security_is_update_allowed()) {
-        return HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock firmware activation for 120 seconds");
+        httpd_resp_set_hdr(req, "Connection", "close");
+        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock firmware activation for 120 seconds");
+        return ESP_FAIL;
     }
 
     int total_len = req->content_len;
@@ -1653,7 +1659,9 @@ static esp_err_t GET_scoreboard(httpd_req_t * req)
 esp_err_t POST_WWW_update(httpd_req_t * req)
 {
     if (!ota_security_is_update_allowed()) {
-        return HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
+        httpd_resp_set_hdr(req, "Connection", "close");
+        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
+        return ESP_FAIL;
     }
 
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
@@ -1741,7 +1749,9 @@ esp_err_t POST_WWW_update(httpd_req_t * req)
 esp_err_t POST_OTA_update(httpd_req_t * req)
 {
     if (!ota_security_is_update_allowed()) {
-        return HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
+        httpd_resp_set_hdr(req, "Connection", "close");
+        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
+        return ESP_FAIL;
     }
 
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);

@@ -11,7 +11,7 @@ import { ModalComponent } from '../modal/modal.component';
 import { FirmwareChecksum, SystemInfo } from 'src/app/generated/models';
 import { AsyncPipe } from '@angular/common';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
-import { FormsModule } from '@angular/forms';
+import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
 
@@ -23,7 +23,7 @@ export type FirmwareVerifyStatus = 'idle' | 'checking' | 'match' | 'mismatch' | 
   selector: 'app-update',
   templateUrl: './update.component.html',
   styleUrls: ['./update.component.scss'],
-  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, AsyncPipe]
+  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, ReactiveFormsModule, AsyncPipe]
 })
 export class UpdateComponent {
 
@@ -36,6 +36,8 @@ export class UpdateComponent {
 
   public info$: Observable<SystemInfo>;
   public otaLocked = true;
+  public otaButtonRequiredControl = new FormControl(true, { nonNullable: true });
+  public savingOtaProtection = false;
 
   @ViewChild('firmwareUpload') firmwareUpload!: ElementRef<HTMLInputElement>;
   @ViewChild('websiteUpload') websiteUpload!: ElementRef<HTMLInputElement>;
@@ -75,6 +77,14 @@ export class UpdateComponent {
     // Reload page if firmware version changes
     this.liveDataService.info$.subscribe(info => {
       this.otaLocked = info.otaButtonRequired !== 0 && !(info.otaUnlockRemaining > 0);
+      if (!this.savingOtaProtection) {
+        this.otaButtonRequiredControl.setValue(info.otaButtonRequired !== 0);
+        if (this.otaLocked) {
+          this.otaButtonRequiredControl.disable();
+        } else {
+          this.otaButtonRequiredControl.enable();
+        }
+      }
       if (this.currentVersion === undefined) {
         this.currentVersion = info.version;
       } else if (info.version !== this.currentVersion) {
@@ -113,7 +123,7 @@ export class UpdateComponent {
     }
 
     if (this.otaLocked) {
-      this.toastrService.error('Press the BOOT button to unlock OTA for 120 seconds.');
+      this.toastrService.error('Press the BOOT button to unlock updates for 120 seconds.');
       return;
     }
 
@@ -165,7 +175,7 @@ export class UpdateComponent {
     }
 
     if (this.otaLocked) {
-      this.toastrService.error('Press the BOOT button to unlock OTA for 120 seconds.');
+      this.toastrService.error('Press the BOOT button to unlock updates for 120 seconds.');
       return;
     }
 
@@ -343,16 +353,25 @@ export class UpdateComponent {
     });
   }
 
-  public toggleOtaButtonRequired(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    const checked = input.checked;
-    input.checked = !checked;
+  public toggleOtaButtonRequired(checked: boolean): void {
+    this.savingOtaProtection = true;
+    this.otaButtonRequiredControl.disable();
     this.systemService.updateSystem('', { otaButtonRequired: checked ? 1 : 0 }).subscribe({
       next: () => {
-        this.toastrService.success(checked ? 'OTA button protection enabled.' : 'OTA button protection disabled. Remote updates are allowed.');
+        this.savingOtaProtection = false;
+        this.otaLocked = checked;
+        if (!checked) {
+          this.otaButtonRequiredControl.enable();
+        }
+        this.toastrService.success(checked ? 'Update button protection enabled.' : 'Update button protection disabled. Remote updates are allowed.');
       },
       error: (err) => {
-        this.toastrService.error(`Failed to change OTA protection. ${getHttpErrorMessage(err)}`);
+        this.savingOtaProtection = false;
+        this.otaButtonRequiredControl.setValue(!checked);
+        if (!this.otaLocked) {
+          this.otaButtonRequiredControl.enable();
+        }
+        this.toastrService.error(`Failed to change update protection. ${getHttpErrorMessage(err)}`);
       }
     });
   }

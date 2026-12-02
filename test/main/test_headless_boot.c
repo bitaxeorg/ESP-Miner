@@ -42,7 +42,7 @@ static bool headless_get_bool(NvsConfigKey key)
 static char * headless_get_string(NvsConfigKey key)
 {
     TEST_ASSERT_EQUAL(NVS_CONFIG_DISPLAY, key);
-    return strdup(configured_display);
+    return configured_display ? strdup(configured_display) : NULL;
 }
 
 static uint16_t headless_get_u16(NvsConfigKey key)
@@ -285,6 +285,26 @@ static void check_headless_boot(const char * display, DisplayOutcome outcome)
 TEST_CASE("BOOT unlock remains responsive with display NONE", "[ota_security]")
 {
     check_headless_boot("NONE", DISPLAY_WORKS);
+}
+
+TEST_CASE("BOOT unlock remains responsive with an unknown saved display", "[ota_security]")
+{
+    check_headless_boot("unknown-display", DISPLAY_WORKS);
+}
+
+TEST_CASE("BOOT unlock remains responsive with a missing saved display", "[ota_security]")
+{
+    check_headless_boot(NULL, DISPLAY_WORKS);
+}
+
+TEST_CASE("BOOT unlock does not require a registered navigation callback", "[ota_security]")
+{
+    start_fixture("NONE", DISPLAY_WORKS);
+    button_short_clicked_fn = NULL;
+    press_boot();
+    TEST_ASSERT_TRUE(headless_is_update_allowed());
+    TEST_ASSERT_EQUAL_UINT32(120, headless_remaining_seconds());
+    end_fixture();
 }
 
 TEST_CASE("BOOT unlock remains responsive after panel initialization fails", "[ota_security]")
