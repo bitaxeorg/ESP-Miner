@@ -4,6 +4,7 @@
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
 #include "driver/gpio.h"
+#include "ota_security.h"
 
 #define GPIO_BUTTON_BOOT CONFIG_GPIO_BUTTON_BOOT
 
@@ -11,7 +12,7 @@
 
 static const char * TAG = "input";
 
-static lv_indev_state_t button_state = LV_INDEV_STATE_RELEASED;
+static volatile lv_indev_state_t button_state = LV_INDEV_STATE_RELEASED;
 
 static void (*button_short_clicked_fn)(void) = NULL;
 static void (*button_long_pressed_fn)(void) = NULL;
@@ -31,7 +32,11 @@ static void IRAM_ATTR button_isr_handler(void *arg)
 static void button_short_clicked_event_cb(lv_event_t *e)
 {
     ESP_LOGI(TAG, "Short button click detected");
-    button_short_clicked_fn();
+    ota_security_unlock_from_button();
+    ESP_LOGI(TAG, "OTA unlocked for 120 seconds");
+    if (button_short_clicked_fn != NULL) {
+        button_short_clicked_fn();
+    }
 }
 
 static void button_long_pressed_event_cb(lv_event_t *e)
