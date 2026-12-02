@@ -1,6 +1,7 @@
 #include "asic_internal.h"
 
 #include <esp_log.h>
+#include <inttypes.h>
 
 #include "bm1397.h"
 #include "bm1366.h"
@@ -17,23 +18,41 @@
 
 static const char *TAG = "asic";
 
+static uint32_t s_active_hcn;
+static bool asic_apply_nonce_space(GlobalState *GLOBAL_STATE);
+
 uint8_t ASIC_init(GlobalState * GLOBAL_STATE)
 {
     ESP_LOGI(TAG, "Initializing %dx %s", GLOBAL_STATE->DEVICE_CONFIG.family.asic_count, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+    s_active_hcn = 0;
+    uint8_t chip_count = 0;
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
-            return BM1397_init(GLOBAL_STATE);
+            chip_count = BM1397_init(GLOBAL_STATE);
+            break;
         case BM1366:
-            return BM1366_init(GLOBAL_STATE);
+            chip_count = BM1366_init(GLOBAL_STATE);
+            break;
         case BM1368:
-            return BM1368_init(GLOBAL_STATE);
+            chip_count = BM1368_init(GLOBAL_STATE);
+            break;
         case BM1370:
-            return BM1370_init(GLOBAL_STATE);
+            chip_count = BM1370_init(GLOBAL_STATE);
+            break;
         case BM1373:
-            return BM1373_init(GLOBAL_STATE);
+            chip_count = BM1373_init(GLOBAL_STATE);
+            break;
+        default:
+            ESP_LOGE(TAG, "Unknown ASIC id %d", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+            return 0;
     }
-    ESP_LOGE(TAG, "Unknown ASIC id %d", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
-    return 0;
+    if (chip_count == 0) {
+        return 0;
+    }
+    if (!asic_apply_nonce_space(GLOBAL_STATE)) {
+        return 0;
+    }
+    return chip_count;
 }
 
 task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
@@ -98,21 +117,22 @@ void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 
 void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
 {
+    uint32_t hw_mask = mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
-            BM1397_set_version_mask(mask);
+            BM1397_set_version_mask(hw_mask);
             break;
         case BM1366:
-            BM1366_set_version_mask(mask);
+            BM1366_set_version_mask(hw_mask);
             break;
         case BM1368:
-            BM1368_set_version_mask(mask);
+            BM1368_set_version_mask(hw_mask);
             break;
         case BM1370:
-            BM1370_set_version_mask(mask);
+            BM1370_set_version_mask(hw_mask);
             break;
         case BM1373:
-            BM1373_set_version_mask(mask);
+            BM1373_set_version_mask(hw_mask);
             break;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set version mask", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
@@ -125,69 +145,94 @@ void ASIC_set_frequency(GlobalState * GLOBAL_STATE)
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             do_frequency_transition(GLOBAL_STATE, BM1397_send_hash_frequency);
-            return;
+            break;
         case BM1366:
             do_frequency_transition(GLOBAL_STATE, BM1366_send_hash_frequency);
-            return;
+            break;
         case BM1368:
             do_frequency_transition(GLOBAL_STATE, BM1368_send_hash_frequency);
-            return;
+            break;
         case BM1370:
             do_frequency_transition(GLOBAL_STATE, BM1370_send_hash_frequency);
-            return;
+            break;
         case BM1373:
             do_frequency_transition(GLOBAL_STATE, BM1373_send_hash_frequency);
+            break;
+        default:
+            ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set frequency", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
             return;
     }
-    ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set frequency", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    (void)asic_apply_nonce_space(GLOBAL_STATE);
 }
 
-void ASIC_set_nonce_space(GlobalState * GLOBAL_STATE)
+static bool asic_apply_nonce_space(GlobalState * GLOBAL_STATE)
 {
-    float nonce_percent = 1.0;
-    int cores = GLOBAL_STATE->DEVICE_CONFIG.family.asic.core_count;
+    const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
     int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
-    float frequency = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency;
-
-    switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
-        case BM1397:
-            return;
-        case BM1366:
-            BM1366_set_nonce_space(nonce_percent, frequency, asic_count, cores);
-            return;
-        case BM1368:
-            BM1368_set_nonce_space(nonce_percent, frequency, asic_count, cores);
-            return;
-        case BM1370:
-            BM1370_set_nonce_space(nonce_percent, frequency, asic_count, cores);
-            return;
-        case BM1373:
-            BM1373_set_nonce_space(nonce_percent, frequency, asic_count, cores);
-            return;
-    }
-    ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set nonce space", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
-}
-
-double ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE)
-{
+    uint16_t stride = bm_address_stride(asic->addr_space, asic->max_addr_stride, asic_count);
     float freq = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency;
-    int cores = GLOBAL_STATE->DEVICE_CONFIG.family.asic.core_count;
-    int small_cores = GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count;
-    int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
-    int asic_default_timeout_divided = GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_asic_timeout / _next_power_of_two(asic_count);
 
-    switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
-        case BM1397:
-            // no version-rolling so same Nonce Space is splitted between Big Cores
-            return calculate_bm_timeout_ms(freq, asic_count, small_cores, cores, GLOBAL_STATE->DEVICE_CONFIG.family.asic.software_midstates, 0.95, asic_default_timeout_divided);
-        case BM1366:
-        case BM1368:
-        case BM1370:
-        case BM1373:
-            return asic_default_timeout_divided;
+    if (asic->id == BM1397) {
+        s_active_hcn = 0;
+        ESP_LOGI(TAG, "%s x%d: %u cores (%u small), stride %u/%u @ %.1f MHz",
+                 asic->name, asic_count, asic->core_count, asic->small_core_count,
+                 stride, asic->addr_space, freq);
+        return true;
     }
-    ESP_LOGE(TAG, "Unknown ASIC id %d — cannot compute job frequency", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
-    return 500;
+
+    uint32_t hcn = calculate_bm_hcn(asic->addr_space, asic->max_addr_stride, 1.0,
+                                    freq, asic_count, asic->core_count);
+    if (hcn == 0) {
+        ESP_LOGE(TAG, "Failed to compute HCN for %s", asic->name);
+        return false;
+    }
+
+    switch (asic->id) {
+        case BM1366:
+            BM1366_set_hash_counting_number(hcn);
+            break;
+        case BM1368:
+            BM1368_set_hash_counting_number(hcn);
+            break;
+        case BM1370:
+            BM1370_set_hash_counting_number(hcn);
+            break;
+        case BM1373:
+            if (!BM1373_set_hash_counting_number(hcn)) {
+                return false;
+            }
+            break;
+        default:
+            ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set nonce space", asic->id);
+            return false;
+    }
+
+    s_active_hcn = hcn;
+    ESP_LOGI(TAG, "%s x%d: %u cores (%u small), stride %u/%u, HCN 0x%08" PRIX32 " (%" PRIu32 ") @ %.1f MHz",
+             asic->name, asic_count, asic->core_count, asic->small_core_count,
+             stride, asic->addr_space, hcn, hcn, freq);
+    return true;
+}
+
+float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t version_mask)
+{
+    const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
+    int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
+
+    uint32_t hw_bits = version_mask & asic->hw_version_mask;
+    uint8_t midstates = (asic->packet_midstates > 0) ? asic->packet_midstates : 1;
+    uint64_t versions_per_packet = (uint64_t)midstates << __builtin_popcount(hw_bits);
+
+    if (asic->id != BM1397 && s_active_hcn > 0) {
+        return calculate_bm_hcn_timeout_ms(s_active_hcn, asic->small_core_count, asic->core_count, versions_per_packet, 0.95f);
+    }
+
+    float freq = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency;
+    if (freq <= 0.0f) {
+        freq = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value;
+    }
+
+    return calculate_bm_timeout_ms(asic->addr_space, asic->max_addr_stride, freq, asic_count, asic->small_core_count, asic->core_count, versions_per_packet, 0.95f);
 }
 
 void ASIC_read_registers(GlobalState * GLOBAL_STATE)
@@ -242,9 +287,13 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
 
 void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
 {
-    if (!GLOBAL_STATE || !GLOBAL_STATE->ASIC_initalized || difficulty_power == 0) {
+    if (!GLOBAL_STATE || !GLOBAL_STATE->ASIC_initalized) {
         return;
     }
+
+    GLOBAL_STATE->SYSTEM_MODULE.current_difficulty_power = difficulty_power;
+
+    ESP_LOGI(TAG, "ASIC difficulty set to %u", 1U << difficulty_power);
 
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
