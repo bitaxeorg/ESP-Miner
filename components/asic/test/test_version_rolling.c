@@ -153,7 +153,8 @@ TEST_CASE("BM13xx response version bits reconstruct rolled block versions",
             TEST_ASSERT_EQUAL_HEX32(0x0a4c049b, result->nonce);
             uint8_t expected_asic_nr = (strcmp(driver->name, "BM1373") == 0) ? 0 : 1;
             TEST_ASSERT_EQUAL_UINT8(expected_asic_nr, result->asic_nr);
-            TEST_ASSERT_EQUAL_UINT8(77, result->core_id);
+            uint16_t expected_core_id = (strcmp(driver->name, "BM1373") == 0) ? 310 : 77;
+            TEST_ASSERT_EQUAL_UINT16(expected_core_id, result->core_id);
             TEST_ASSERT_EQUAL_UINT8(3, result->small_core_id);
             /* ESP-IDF's Unity build does not enable the UINT64 assertions. */
             TEST_ASSERT_TRUE(result->timestamp_us == UINT64_C(123456789));
@@ -407,4 +408,48 @@ TEST_CASE("BM1373 computes HCN and partitions chip addresses across nonce space"
         TEST_ASSERT_EQUAL_HEX32(0x00009B87, wire_hcn);
         bm13xx_harness_end();
     }
+}
+
+TEST_CASE("BM1373 decodes monotonic 9-bit core_id from nonce[31:23]",
+          "[asic][bm1373]")
+{
+    const bm13xx_harness_driver_t *bm1373 = NULL;
+    for (size_t d = 0; d < BM13XX_HARNESS_DRIVER_COUNT; d++) {
+        if (strcmp(bm13xx_harness_drivers[d].name, "BM1373") == 0) {
+            bm1373 = &bm13xx_harness_drivers[d];
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_NULL(bm1373);
+
+    GlobalState *state = bm13xx_harness_begin(bm1373);
+    TEST_ASSERT_EQUAL_UINT8(2, bm1373->init(state));
+
+    static const struct {
+        uint32_t host_nonce;
+        uint16_t expected_core_id;
+    } cases[] = {
+        {0x00000000U, 0},
+        {0x00800000U, 1},                   // Core[0] at nonce[23]
+        {0x01000000U, 2},                   // Core[1] at nonce[24]
+        {0xD7800000U, 431},                 // Last active core (0x1AF << 23)
+        {0x9B801234U, 311},                 // (0x9B801234 >> 23) & 0x1FF
+        {0xFF800000U, 511},                 // All 9 core bits set
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        bm13xx_harness_set_job(0x20000000, true, true);
+        uint32_t n = cases[i].host_nonce;
+        const uint8_t response[] = {
+            0xaa, 0x55,
+            (uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n,
+            0x00, bm1373->response_job_id, 0x00, 0x00, 0x80,
+        };
+        bm13xx_harness_queue_response(response);
+        const task_result *result = bm1373->process_work(state);
+        TEST_ASSERT_NOT_NULL(result);
+        TEST_ASSERT_EQUAL_UINT16(cases[i].expected_core_id, result->core_id);
+    }
+
+    bm13xx_harness_end();
 }

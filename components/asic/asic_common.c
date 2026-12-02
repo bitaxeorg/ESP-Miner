@@ -371,14 +371,14 @@ bool bm1397_decode_job_result(asic_job_store_t *store,
     }
 
     uint32_t nonce_h = ntohl(wire_nonce);
-    uint8_t asic_nr = (uint8_t)(((nonce_h >> 17) & 0xff) / address_stride);
-    uint8_t core_id = (uint8_t)((nonce_h >> 25) & 0x7f);
+    uint8_t asic_nr = (uint8_t)(((nonce_h >> 16) & 0xff) / address_stride);
+    uint16_t core_id = (uint16_t)((nonce_h >> 24) & 0xff);
 
     result->rolled_version = rolled_version;
     result->nonce = wire_nonce;
     result->asic_nr = asic_nr;
     result->core_id = core_id;
-    result->small_core_id = (uint8_t)(wire_chip_slot & 0x0f);
+    result->small_core_id = rx_midstate_index;
 
     return true;
 }

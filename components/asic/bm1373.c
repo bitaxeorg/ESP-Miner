@@ -460,8 +460,10 @@ task_result * BM1373_process_work(GlobalState * GLOBAL_STATE)
                                   &result)) {
         return NULL;
     }
-    // 7-bit chip address A[6:0] sits in nonce[22:16], below the 9-bit core ID in nonce[31:23]
-    result.asic_nr = (uint8_t)(((ntohl(asic_result.job.nonce) >> 16) & 0x7F) / address_stride);
+    uint32_t nonce_h = ntohl(asic_result.job.nonce);
+    // 9-bit core ID sits in nonce[31:23] (0..431); 7-bit chip address A[6:0] sits in nonce[22:16]
+    result.asic_nr = (uint8_t)(((nonce_h >> 16) & 0x7F) / address_stride);
+    result.core_id = (uint16_t)((nonce_h >> 23) & 0x1FF);
 
     return &result;
 }
