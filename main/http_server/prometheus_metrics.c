@@ -159,9 +159,6 @@ esp_err_t GET_system_metrics(httpd_req_t *req)
     const bool pool_connected = sys->is_connected && !sys->mining_paused &&
                                 !sys->hardware_fault && stratum_active_pool_has_work(state);
     write_metric(&writer, "espminer_hashrate_hashes_per_second", "Current hashrate (H/s)", "gauge", NULL, sys->current_hashrate * 1e9);
-    write_metric(&writer, "espminer_hashrate_1m_hashes_per_second", "Hashrate 1m avg (H/s)", "gauge", NULL, sys->hashrate_1m * 1e9);
-    write_metric(&writer, "espminer_hashrate_10m_hashes_per_second", "Hashrate 10m avg (H/s)", "gauge", NULL, sys->hashrate_10m * 1e9);
-    write_metric(&writer, "espminer_hashrate_1h_hashes_per_second", "Hashrate 1h avg (H/s)", "gauge", NULL, sys->hashrate_1h * 1e9);
     write_metric(&writer, "espminer_error_percentage", "Hash error percentage", "gauge", NULL, sys->error_percentage);
     write_metric(&writer, "espminer_shares_accepted_total", "Accepted shares", "counter", NULL, session->shares_accepted);
     write_metric(&writer, "espminer_shares_rejected_total", "Rejected shares", "counter", NULL, session->shares_rejected);

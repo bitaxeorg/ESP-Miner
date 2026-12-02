@@ -30,7 +30,6 @@ espminer_hashrate_hashes_per_second 123400000000
 - `espminer_heap_free_bytes`, `espminer_heap_min_free_bytes`: Heap memory
 - `espminer_wifi_rssi_dbm`, `espminer_wifi_connected`: WiFi status
 - `espminer_hashrate_hashes_per_second`: Current hashrate in H/s
-- `espminer_hashrate_1m_hashes_per_second`, `espminer_hashrate_10m_hashes_per_second`, `espminer_hashrate_1h_hashes_per_second`: Rolling hashrate averages in H/s
 - `espminer_expected_hashrate_hashes_per_second`: Expected hashrate in H/s
 - `espminer_asic_hashrate_hashes_per_second{asic}`, `espminer_asic_domain_hashrate_hashes_per_second{asic,domain}`: Per-ASIC and per-domain hashrates in H/s
 - `espminer_shares_accepted_total`, `espminer_shares_rejected_total`, `espminer_jobs_received_total`: Mining counters
@@ -44,6 +43,8 @@ espminer_hashrate_hashes_per_second 123400000000
 The exporter omits job-derived samples such as block height and network difficulty while the active pool has no live work. Use Prometheus's built-in `up` metric to monitor scrape availability.
 
 See the endpoint for the full list and current values. Import the [Grafana dashboard examples](../../../contrib) using your Prometheus datasource.
+
+Prometheus can calculate rolling averages from the sampled hashrate, for example `avg_over_time(espminer_hashrate_hashes_per_second[10m])` (the result remains in H/s).
 
 ## Development server
 

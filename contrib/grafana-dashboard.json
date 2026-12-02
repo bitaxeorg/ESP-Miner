@@ -76,7 +76,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "sats"
         },
         "overrides": []
       },
@@ -122,7 +123,7 @@
           "refId": "B"
         }
       ],
-      "title": "Coinbase value in sats",
+      "title": "Coinbase value (sats)",
       "type": "timeseries"
     },
     {
@@ -182,7 +183,10 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "percent",
+          "min": 0,
+          "max": 100
         },
         "overrides": []
       },
@@ -209,26 +213,6 @@
       "pluginVersion": "12.3.1",
       "targets": [
         {
-          "editorMode": "code",
-          "expr": "espminer_coinbase_value_total_satoshis{instance=~\"${hostname}\"}",
-          "hide": true,
-          "legendFormat": "{{instance}} coinbase total value in stats",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "espminer_coinbase_value_user_satoshis{instance=~\"${hostname}\"}",
-          "hide": true,
-          "legendFormat": "{{instance}} coinbase user value in stats",
-          "range": true,
-          "refId": "B"
-        },
-        {
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -236,12 +220,12 @@
           "editorMode": "code",
           "expr": "(espminer_coinbase_value_user_satoshis{instance=~\"${hostname}\"} / espminer_coinbase_value_total_satoshis{instance=~\"${hostname}\"}) * 100",
           "hide": false,
-          "legendFormat": "{{instance}} coinbase user value %",
+          "legendFormat": "{{instance}} - user share",
           "range": true,
           "refId": "C"
         }
       ],
-      "title": "User % Coinbase",
+      "title": "User share of coinbase",
       "type": "timeseries"
     },
     {
@@ -254,7 +238,7 @@
       },
       "id": 23,
       "panels": [],
-      "title": "Power",
+      "title": "Power and ASIC operating point",
       "type": "row"
     },
     {
@@ -314,13 +298,14 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "watt"
         },
         "overrides": []
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 8,
         "x": 0,
         "y": 9
       },
@@ -342,71 +327,407 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "espminer_voltage_volts{instance=~\"${hostname}\"}",
-          "hide": false,
-          "legendFormat": "{{instance}} - volts",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "espminer_core_voltage_mv{instance=~\"${hostname}\"}",
-          "hide": false,
-          "legendFormat": "{{instance}} - mv",
-          "range": true,
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "espminer_frequency_hz{instance=~\"${hostname}\"} / 1e6",
-          "hide": false,
-          "legendFormat": "{{instance}} - frequency (MHz)",
-          "range": true,
-          "refId": "C"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
           "expr": "espminer_power_watts{instance=~\"${hostname}\"}",
           "hide": false,
-          "legendFormat": "{{instance}} - power_watts",
+          "legendFormat": "{{instance}} - power",
           "range": true,
-          "refId": "D"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "espminer_current_amps{instance=~\"${hostname}\"}",
-          "hide": false,
-          "legendFormat": "{{instance}} - current_amps",
-          "range": true,
-          "refId": "E"
+          "refId": "A"
         }
       ],
-      "title": "Power",
+      "title": "Input power",
       "type": "timeseries"
     },
     {
-      "collapsed": true,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "volt"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 9
+      },
+      "id": 34,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "espminer_voltage_volts{instance=~\"${hostname}\"}",
+          "hide": false,
+          "legendFormat": "{{instance}} - input voltage",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Input voltage",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "amp"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 9
+      },
+      "id": 35,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "espminer_current_amps{instance=~\"${hostname}\"}",
+          "hide": false,
+          "legendFormat": "{{instance}} - input current",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Input current",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "mvolt"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 36,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "espminer_core_voltage_mv{instance=~\"${hostname}\"}",
+          "hide": false,
+          "legendFormat": "{{instance}} - configured core voltage",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Configured ASIC core voltage",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "MHz"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 37,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "espminer_frequency_hz{instance=~\"${hostname}\"} / 1e6",
+          "hide": false,
+          "legendFormat": "{{instance}} - frequency",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "ASIC frequency",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 17
+        "y": 25
       },
       "id": 7,
       "panels": [
@@ -466,7 +787,8 @@
                     "value": 80
                   }
                 ]
-              }
+              },
+              "unit": "dBm"
             },
             "overrides": []
           },
@@ -474,7 +796,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 18
+            "y": 26
           },
           "id": 6,
           "options": {
@@ -495,27 +817,110 @@
             {
               "editorMode": "code",
               "expr": "espminer_wifi_rssi_dbm{instance=~\"${hostname}\"}",
-              "legendFormat": "{{instance}} - wifi rssi dbm",
+              "legendFormat": "{{instance}} - RSSI",
               "range": true,
               "refId": "A"
-            },
-            {
-              "datasource": {
-                "type": "prometheus"
-              },
-              "editorMode": "code",
-              "expr": "espminer_wifi_connected{instance=~\"${hostname}\"}",
-              "hide": false,
-              "legendFormat": "{{instance}} - wifi rssi dbm",
-              "range": true,
-              "refId": "B"
             }
           ],
-          "title": "wifi",
+          "title": "WiFi signal strength",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 26
+          },
+          "id": 39,
+          "options": {
+            "legend": {
+              "calcs": [],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "12.3.1",
+          "targets": [
+            {
+              "editorMode": "code",
+              "expr": "espminer_wifi_connected{instance=~\"${hostname}\"}",
+              "legendFormat": "{{instance}} - connected (1=yes)",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "WiFi connection",
           "type": "timeseries"
         }
       ],
-      "title": "Wifi",
+      "title": "WiFi",
       "type": "row"
     },
     {
@@ -524,7 +929,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 34
       },
       "id": 3,
       "panels": [],
@@ -588,7 +993,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "bytes"
         },
         "overrides": []
       },
@@ -596,7 +1002,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 19
+        "y": 35
       },
       "id": 4,
       "options": {
@@ -648,7 +1054,7 @@
           "refId": "C"
         }
       ],
-      "title": "heap",
+      "title": "Heap free memory",
       "type": "timeseries"
     },
     {
@@ -708,7 +1114,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "bytes"
         },
         "overrides": []
       },
@@ -716,7 +1123,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 19
+        "y": 35
       },
       "id": 5,
       "options": {
@@ -737,12 +1144,12 @@
         {
           "editorMode": "code",
           "expr": "espminer_heap_free_internal_bytes{instance=~\"${hostname}\"}",
-          "legendFormat": "{{instance}} - heap free",
+          "legendFormat": "{{instance}} - internal free",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "heap free",
+      "title": "Internal heap free memory",
       "type": "timeseries"
     },
     {
@@ -803,7 +1210,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "percent"
         },
         "overrides": []
       },
@@ -811,7 +1219,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 27
+        "y": 43
       },
       "id": 24,
       "options": {
@@ -837,7 +1245,7 @@
           "refId": "A"
         }
       ],
-      "title": "cpu usage %",
+      "title": "CPU usage",
       "type": "timeseries"
     },
     {
@@ -846,7 +1254,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 51
       },
       "id": 17,
       "panels": [],
@@ -910,7 +1318,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "rpm"
         },
         "overrides": []
       },
@@ -918,7 +1327,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 36
+        "y": 52
       },
       "id": 18,
       "options": {
@@ -1016,7 +1425,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "percent"
         },
         "overrides": []
       },
@@ -1024,7 +1434,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 36
+        "y": 52
       },
       "id": 19,
       "options": {
@@ -1059,7 +1469,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 60
       },
       "id": 2,
       "panels": [],
@@ -1124,7 +1534,7 @@
               }
             ]
           },
-          "unit": "GHs"
+          "unit": "GH/s"
         },
         "overrides": []
       },
@@ -1132,7 +1542,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 45
+        "y": 61
       },
       "id": 1,
       "options": {
@@ -1168,9 +1578,9 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
+          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[1m]) / 1e9",
           "hide": false,
-          "legendFormat": "{{instance}} - 1m",
+          "legendFormat": "{{instance}} - 1m average",
           "range": true,
           "refId": "hash_per_min"
         },
@@ -1180,9 +1590,9 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_10m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
+          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[10m]) / 1e9",
           "hide": false,
-          "legendFormat": "{{instance}} - 10m",
+          "legendFormat": "{{instance}} - 10m average",
           "range": true,
           "refId": "hash_per_10min"
         },
@@ -1192,9 +1602,9 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1h_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
+          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[1h]) / 1e9",
           "hide": false,
-          "legendFormat": "{{instance}} - 1h",
+          "legendFormat": "{{instance}} - 1h average",
           "range": true,
           "refId": "hash_per_1h"
         },
@@ -1284,7 +1694,7 @@
               }
             ]
           },
-          "unit": "GHs"
+          "unit": "GH/s"
         },
         "overrides": []
       },
@@ -1292,7 +1702,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 45
+        "y": 61
       },
       "id": 26,
       "options": {
@@ -1313,76 +1723,16 @@
         {
           "editorMode": "builder",
           "exemplar": false,
-          "expr": "avg by(asic) (espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
+          "expr": "espminer_asic_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "format": "time_series",
           "hide": true,
           "instant": false,
-          "legendFormat": "__auto",
+          "legendFormat": "{{instance}} - ASIC {{asic}}",
           "range": true,
           "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "builder",
-          "exemplar": false,
-          "expr": "avg by(asic, instance) (espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
-          "format": "time_series",
-          "hide": false,
-          "instant": false,
-          "legendFormat": "__auto",
-          "range": true,
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "exemplar": false,
-          "expr": "quantile(\n  0.95,\n    espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}\n) / 1e9",
-          "format": "time_series",
-          "hide": true,
-          "instant": false,
-          "legendFormat": "p95",
-          "range": true,
-          "refId": "C"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "exemplar": false,
-          "expr": "quantile(\n  0.99,\n    espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}\n) / 1e9",
-          "format": "time_series",
-          "hide": true,
-          "instant": false,
-          "legendFormat": "p99",
-          "range": true,
-          "refId": "D"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "exemplar": false,
-          "expr": "quantile(\n  0.50,\n    espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"}\n) / 1e9",
-          "format": "time_series",
-          "hide": true,
-          "instant": false,
-          "legendFormat": "__auto",
-          "range": true,
-          "refId": "E"
         }
       ],
-      "title": "Hashrate by asic",
+      "title": "Hashrate by ASIC",
       "type": "timeseries"
     },
     {
@@ -1442,7 +1792,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "shares/min"
         },
         "overrides": []
       },
@@ -1450,7 +1801,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 53
+        "y": 69
       },
       "id": 11,
       "options": {
@@ -1557,7 +1908,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "percent"
         },
         "overrides": []
       },
@@ -1565,7 +1917,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 53
+        "y": 69
       },
       "id": 8,
       "options": {
@@ -1595,22 +1947,9 @@
           "legendFormat": "{{instance}} instant",
           "range": true,
           "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "\navg by(instance) (\n  avg_over_time(\n    espminer_error_percentage{instance=~\"${hostname}\"}[20m]\n  )\n)",
-          "hide": false,
-          "instant": false,
-          "legendFormat": "{{label_name}} 20m",
-          "range": true,
-          "refId": "B"
         }
       ],
-      "title": "Error %",
+      "title": "Hash error percentage",
       "type": "timeseries"
     },
     {
@@ -1670,7 +2009,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "sishort"
         },
         "overrides": []
       },
@@ -1678,7 +2018,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 61
+        "y": 77
       },
       "id": 12,
       "options": {
@@ -1783,7 +2123,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -1791,7 +2132,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 61
+        "y": 77
       },
       "id": 9,
       "options": {
@@ -1823,7 +2164,7 @@
           "refId": "A"
         }
       ],
-      "title": "Jobs",
+      "title": "Jobs received per second",
       "type": "timeseries"
     },
     {
@@ -1832,7 +2173,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 85
       },
       "id": 13,
       "panels": [],
@@ -1896,7 +2237,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": []
       },
@@ -1904,7 +2246,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 70
+        "y": 86
       },
       "id": 14,
       "options": {
@@ -1930,7 +2272,7 @@
           "refId": "A"
         }
       ],
-      "title": "Block height",
+      "title": "Current block height",
       "type": "timeseries"
     },
     {
@@ -1990,7 +2332,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "sishort"
         },
         "overrides": []
       },
@@ -1998,7 +2341,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 77
+        "y": 93
       },
       "id": 15,
       "options": {
@@ -2084,7 +2427,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "sishort"
         },
         "overrides": []
       },
@@ -2092,7 +2436,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 77
+        "y": 93
       },
       "id": 16,
       "options": {
@@ -2116,78 +2460,6 @@
           "legendFormat": "{{instance}} - pool difficulty",
           "range": true,
           "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "avg by(instance) (\n  avg_over_time(\n    espminer_pool_difficulty{instance=~\"${hostname}\"}[5m]\n  )\n)",
-          "hide": true,
-          "legendFormat": "{{instance}} - 5m",
-          "range": true,
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "avg by(instance) (\n  avg_over_time(\n    espminer_pool_difficulty{instance=~\"${hostname}\"}[10m]\n  )\n)",
-          "hide": true,
-          "legendFormat": "{{instance}} - 10m",
-          "range": true,
-          "refId": "C"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "avg by(instance) (\n  avg_over_time(\n    espminer_pool_difficulty{instance=~\"${hostname}\"}[30m]\n  )\n)",
-          "hide": true,
-          "legendFormat": "{{instance}} - 30m",
-          "range": true,
-          "refId": "D"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "avg by(instance) (\n  avg_over_time(\n    espminer_pool_difficulty{instance=~\"${hostname}\"}[6h]\n  )\n)",
-          "hide": true,
-          "legendFormat": "{{instance}} - 6h",
-          "range": true,
-          "refId": "E"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "avg by(instance) (\n  avg_over_time(\n    espminer_pool_difficulty{instance=~\"${hostname}\"}[12h]\n  )\n)",
-          "hide": true,
-          "legendFormat": "{{instance}} - 12h",
-          "range": true,
-          "refId": "F"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "editorMode": "code",
-          "expr": "avg by(instance) (\n  avg_over_time(\n    espminer_pool_difficulty{instance=~\"${hostname}\"}[10h]\n  )\n)",
-          "hide": false,
-          "legendFormat": "{{instance}} - 30m",
-          "range": true,
-          "refId": "G"
         }
       ],
       "title": "Pool difficulty",
@@ -2199,7 +2471,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 85
+        "y": 101
       },
       "id": 20,
       "panels": [],
@@ -2263,7 +2535,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "celsius"
         },
         "overrides": []
       },
@@ -2271,7 +2544,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 86
+        "y": 102
       },
       "id": 21,
       "options": {
@@ -2321,7 +2594,7 @@
           "refId": "C"
         }
       ],
-      "title": "Temps",
+      "title": "Temperatures",
       "type": "timeseries"
     }
   ],
@@ -2336,7 +2609,7 @@
         "definition": "label_values(espminer_build_info,instance)",
         "description": "",
         "includeAll": true,
-        "label": "hostname",
+        "label": "Prometheus instance",
         "name": "hostname",
         "options": [],
         "query": {

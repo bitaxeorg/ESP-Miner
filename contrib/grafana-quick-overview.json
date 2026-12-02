@@ -99,7 +99,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "GHs"
+                "value": "GH/s"
               }
             ]
           },
@@ -233,8 +233,9 @@
           "refId": "E"
         }
       ],
-      "title": "Overview",
-      "type": "gauge"
+      "title": "Live miner status",
+      "type": "gauge",
+      "description": "Latest hashrate, chip temperatures, fan speed, and best share difficulty."
     },
     {
       "datasource": {
@@ -392,7 +393,7 @@
               }
             ]
           },
-          "unit": "GHs"
+          "unit": "GH/s"
         },
         "overrides": []
       },
@@ -688,7 +689,7 @@
       "targets": [
         {
           "editorMode": "builder",
-          "expr": "sum by(reason) (espminer_shares_rejected_by_reason_total{instance=~\"${hostname}\"})",
+          "expr": "sum by(reason) (increase(espminer_shares_rejected_by_reason_total{instance=~\"${hostname}\"}[$__range]))",
           "legendFormat": "__auto",
           "range": true,
           "refId": "A",
@@ -699,7 +700,8 @@
         }
       ],
       "title": "Share Rejection Reasons",
-      "type": "piechart"
+      "type": "piechart",
+      "description": "Rejected shares by reason during the selected time range."
     },
     {
       "datasource": {
@@ -759,7 +761,7 @@
               }
             ]
           },
-          "unit": "GHs"
+          "unit": "GH/s"
         },
         "overrides": []
       },
@@ -802,8 +804,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
-          "legendFormat": "{{instance}} - 1m",
+          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[1m]) / 1e9",
+          "legendFormat": "{{instance}} - 1m average",
           "range": true,
           "refId": "hash_per_min"
         },
@@ -813,8 +815,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_10m_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
-          "legendFormat": "{{instance}} - 10m",
+          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[10m]) / 1e9",
+          "legendFormat": "{{instance}} - 10m average",
           "range": true,
           "refId": "hash_per_10min"
         },
@@ -824,8 +826,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_1h_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
-          "legendFormat": "{{instance}} - 1h",
+          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[1h]) / 1e9",
+          "legendFormat": "{{instance}} - 1h average",
           "range": true,
           "refId": "hash_per_1h"
         },
@@ -966,6 +968,209 @@
       ],
       "title": "Shares per minute",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "id": 34,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.4.2",
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "100 * (espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"} / on(instance) espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"})",
+          "hide": false,
+          "legendFormat": "{{instance}} - actual / expected",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "vector(100)",
+          "hide": false,
+          "legendFormat": "Expected (100%)",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Actual hashrate vs expected",
+      "type": "timeseries",
+      "description": "Actual hashrate as a percentage of configured expected hashrate. 100% means the miner is at expectation."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "id": 35,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.4.2",
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "stddev_over_time((100 * (espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"} / on(instance) espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"}))[10m:])",
+          "hide": false,
+          "legendFormat": "{{instance}} - 10m std dev",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Hashrate variability (10m std dev)",
+      "type": "timeseries",
+      "description": "Standard deviation of actual hashrate as a percentage of expected hashrate, over a rolling 10-minute window. Values are percentage points."
     }
   ],
   "preload": false,
@@ -986,7 +1191,7 @@
         "definition": "label_values(espminer_build_info,instance)",
         "description": "",
         "includeAll": true,
-        "label": "hostname",
+        "label": "Prometheus instance",
         "name": "hostname",
         "options": [],
         "query": {
