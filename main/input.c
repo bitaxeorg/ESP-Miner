@@ -62,7 +62,7 @@ esp_err_t input_init(void (*button_short_clicked_cb)(void), void (*button_long_p
     ESP_RETURN_ON_ERROR(gpio_isr_handler_add(GPIO_BUTTON_BOOT, button_isr_handler, NULL), TAG, "Error adding ISR handler");
 
     if (lvgl_port_lock(0)) {
-        // Create input device
+        // No group: a keypad without a group sends its events to the indev directly, with or without a display
         lv_indev_t * indev = lv_indev_create();
         lv_indev_set_type(indev, LV_INDEV_TYPE_KEYPAD);
         lv_indev_set_long_press_time(indev, LONG_PRESS_DURATION_MS);
