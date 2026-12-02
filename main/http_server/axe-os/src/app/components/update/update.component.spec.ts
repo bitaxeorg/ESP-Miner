@@ -137,6 +137,13 @@ describe('UpdateComponent', () => {
       fixture.detectChanges();
       expect(checkbox.checked).toBeFalse();
       expect(checkbox.disabled).toBeFalse();
+      info.next({ ...info.value, otaUnlockRemaining: 119 });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+      expect(checkbox.disabled).toBeFalse();
+      info.next({ ...info.value, otaButtonRequired: 0 });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
     });
 
     it('restores the checkbox after a failed request and respects an expired unlock', () => {
@@ -166,6 +173,22 @@ describe('UpdateComponent', () => {
       expect(checkbox.disabled).toBeTrue();
       expect(component.otaLocked).toBeTrue();
       expect(fixture.nativeElement.querySelector('button[aria-label="Browse firmware"]').disabled).toBeTrue();
+      info.next({ ...info.value });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(checkbox.disabled).toBeTrue();
+      expect(component.otaLocked).toBeTrue();
+      info.next({ ...info.value, otaButtonRequired: 1, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      expect(component.otaLocked).toBeTrue();
+      info.next({ ...info.value, otaButtonRequired: 1, otaUnlockRemaining: 0 });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(component.otaLocked).toBeTrue();
+      info.next({ ...info.value, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      expect(component.otaLocked).toBeFalse();
+      expect(checkbox.disabled).toBeFalse();
     });
   });
 

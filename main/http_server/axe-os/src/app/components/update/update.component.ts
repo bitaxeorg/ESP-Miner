@@ -56,6 +56,7 @@ export class UpdateComponent {
 
   private currentVersion: string | undefined = undefined;
   private pendingGithubAction: (() => void) | null = null;
+  private pendingOtaButtonRequired: boolean | null = null;
 
   constructor(
     private systemService: SystemApiService,
@@ -76,13 +77,20 @@ export class UpdateComponent {
 
     // Reload page if firmware version changes
     this.liveDataService.info$.subscribe(info => {
-      this.otaLocked = info.otaButtonRequired !== 0 && !(info.otaUnlockRemaining > 0);
-      if (!this.savingOtaProtection) {
-        this.otaButtonRequiredControl.setValue(info.otaButtonRequired !== 0);
-        if (this.otaLocked) {
-          this.otaButtonRequiredControl.disable();
-        } else {
-          this.otaButtonRequiredControl.enable();
+      const buttonRequired = info.otaButtonRequired !== 0;
+      if (buttonRequired === this.pendingOtaButtonRequired &&
+          (!buttonRequired || info.otaUnlockRemaining === 0)) {
+        this.pendingOtaButtonRequired = null;
+      }
+      if (this.pendingOtaButtonRequired === null) {
+        this.otaLocked = buttonRequired && !(info.otaUnlockRemaining > 0);
+        if (!this.savingOtaProtection) {
+          this.otaButtonRequiredControl.setValue(buttonRequired);
+          if (this.otaLocked) {
+            this.otaButtonRequiredControl.disable();
+          } else {
+            this.otaButtonRequiredControl.enable();
+          }
         }
       }
       if (this.currentVersion === undefined) {
@@ -354,11 +362,13 @@ export class UpdateComponent {
   }
 
   public toggleOtaButtonRequired(checked: boolean): void {
+    this.pendingOtaButtonRequired = null;
     this.savingOtaProtection = true;
     this.otaButtonRequiredControl.disable();
     this.systemService.updateSystem('', { otaButtonRequired: checked ? 1 : 0 }).subscribe({
       next: () => {
         this.savingOtaProtection = false;
+        this.pendingOtaButtonRequired = checked;
         this.otaLocked = checked;
         if (!checked) {
           this.otaButtonRequiredControl.enable();
