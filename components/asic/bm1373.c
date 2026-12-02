@@ -482,6 +482,8 @@ task_result * BM1373_process_work(GlobalState * GLOBAL_STATE)
                                   &result)) {
         return NULL;
     }
+    // 9-bit core ID sits in nonce[31:23] (0..431)
+    result.core_id = (uint16_t)((ntohl(asic_result.job.nonce) >> 23) & 0x1FF);
 
     return &result;
 }
