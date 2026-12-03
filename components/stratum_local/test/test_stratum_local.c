@@ -290,14 +290,15 @@ TEST_CASE("stratum_local decode mining job rejects merklePath exceeding max bran
 
 TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local]")
 {
-    // Minimal delegated submit in the shape of BIP Test Vector 4:
-    // shareId = 83 (0x53), minerVoutCount = 0, jobId = 101 (0x65),
+    // Minimal delegated submit matching BIP Test Vector 4:
+    // shareId = 83 (0x53), targetId = 1, minerVoutCount = 0, jobId = 101 (0x65),
     // nonce = 0x12345678, ntime = 1700000010 (0x6553f10a), version = 0x20002000,
     // minerExtranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01} (8 bytes), empty graffiti and empty minerVouts.
-    // The 8-byte extranonce makes the legacy coinbase 110 bytes, so the need is 110 * 4 + 36 = 476 WU.
+    // The 8-byte extranonce makes the legacy coinbase 113 bytes, so the need is 113 * 4 + 36 = 488 WU.
     static const uint8_t miner_en[8] = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01};
     stratum_local_submit_share_t share = {
         .share_id = 83,
+        .target_id = 1,
         .job_id = 101,
         .nonce = 0x12345678,
         .ntime = 1700000010,
@@ -309,18 +310,18 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
         .miner_graffiti_len = 0,
         .miner_vouts = NULL,
         .miner_vouts_len = 0,
-        .coinbase_weight_need = 476
+        .coinbase_weight_need = 488
     };
 
-    // Golden wire vector in the shape of BIP Test Vector 4 (88 bytes, 11 words)
+    // Golden wire vector from BIP Test Vector 4 (88 bytes, 11 words)
     static const uint8_t golden_delegated[88] __attribute__((aligned(8))) = {
         0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, // Word 0: Stream Header (10 words)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
         0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 3 (submitShare)
         0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00, // Word 3: ptr to SubmitShare (data=3, ptr=3)
-        0x53, 0x00, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=83, minerVoutCount=0, jobId=101
+        0x53, 0x01, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=83, targetId=1, minerVoutCount=0, jobId=101
         0x78, 0x56, 0x34, 0x12, 0x0a, 0xf1, 0x53, 0x65, // Word 5: nonce=0x12345678, ntime=1700000010
-        0x00, 0x20, 0x00, 0x20, 0xdc, 0x01, 0x00, 0x00, // Word 6: version=0x20002000, coinbaseWeightNeed=476
+        0x00, 0x20, 0x00, 0x20, 0xe8, 0x01, 0x00, 0x00, // Word 6: version=0x20002000, coinbaseWeightNeed=488
         0x09, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, // Word 7: minerExtranonce ptr -> Word 10 (len=8)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 8: null graffiti ptr
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 9: null minerVouts ptr
@@ -339,9 +340,9 @@ TEST_CASE("stratum_local encode submit share minimal delegated", "[stratum_local
 TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]")
 {
     // Decentralized / Solo mode matching BIP Test Vector 5:
-    // shareId = 84, jobId = 101, nonce = 0x12345679, ntime = 1700000010, version = 0x20002000,
+    // shareId = 84, targetId = 1, jobId = 101, nonce = 0x12345679, ntime = 1700000010, version = 0x20002000,
     // minerExtranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01} (8 bytes), graffiti = "axe01", minerVouts = 34-byte TxOut,
-    // coinbaseWeightNeed = 2436 WU
+    // coinbaseWeightNeed = 644 WU
     static const uint8_t dummy_txout[34] = {
         0xa0, 0x4f, 0x9b, 0x15, 0x00, 0x00, 0x00, 0x00, // 362,500,000 sats
         0x19, 0x76, 0xa9, 0x14,                          // scriptPubKey len + prefix
@@ -354,6 +355,7 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
 
     stratum_local_submit_share_t share = {
         .share_id = 84,
+        .target_id = 1,
         .job_id = 101,
         .nonce = 0x12345679,
         .ntime = 1700000010,
@@ -365,7 +367,7 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
         .miner_graffiti_len = 5,
         .miner_vouts = dummy_txout,
         .miner_vouts_len = sizeof(dummy_txout),
-        .coinbase_weight_need = 2436
+        .coinbase_weight_need = 644
     };
 
     // Golden wire vector from BIP test-vectors.md (Test Vector 5: 136 bytes, 17 words)
@@ -374,9 +376,9 @@ TEST_CASE("stratum_local encode submit share with miner vouts", "[stratum_local]
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
         0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 3 (submitShare)
         0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00, // Word 3: ptr to SubmitShare (data=3, ptr=3)
-        0x54, 0x00, 0x01, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, minerVoutCount=1, jobId=101
+        0x54, 0x01, 0x01, 0x00, 0x65, 0x00, 0x00, 0x00, // Word 4: shareId=84, targetId=1, minerVoutCount=1, jobId=101
         0x79, 0x56, 0x34, 0x12, 0x0a, 0xf1, 0x53, 0x65, // Word 5: nonce=0x12345679, ntime=1700000010
-        0x00, 0x20, 0x00, 0x20, 0x84, 0x09, 0x00, 0x00, // Word 6: version=0x20002000, coinbaseWeightNeed=2436
+        0x00, 0x20, 0x00, 0x20, 0x84, 0x02, 0x00, 0x00, // Word 6: version=0x20002000, coinbaseWeightNeed=644
         0x09, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, // Word 7: minerExtranonce ptr -> Word 10 (len=8)
         0x09, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, // Word 8: graffiti ptr -> Word 11 (len=5)
         0x09, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x00, // Word 9: minerVouts ptr -> Word 12 (len=34)
@@ -477,17 +479,18 @@ TEST_CASE("stratum_local decode share response rejected", "[stratum_local]")
 
 TEST_CASE("stratum_local decode set target", "[stratum_local]")
 {
-    // Canonical SetTarget frame matching test-vectors.md (Test Vector 7: 72 bytes, 9 words)
-    static const uint8_t target_frame[72] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, // Word 0: Stream Header
+    // Canonical SetTarget frame matching test-vectors.md (Test Vector 7: 80 bytes, 10 words)
+    static const uint8_t target_frame[80] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, // Word 0: Stream Header (seg0_words = 9)
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
         0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 5
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, // Word 3: ptr to SetTarget (ptr=1)
-        0x01, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 4: Data ptr to target
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 5: target[0..7]
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 6: target[8..15]
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 7: target[16..23]
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00  // Word 8: target[24..31]
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 3: ptr to SetTarget (data=1, ptr=1)
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 4: targetId = 1
+        0x01, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, // Word 5: Data ptr to target
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 6: target[0..7]
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 7: target[8..15]
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 8: target[16..23]
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00  // Word 9: target[24..31]
     };
 
     stratum_local_msg_type_t type = stratum_local_get_msg_type(target_frame, sizeof(target_frame));
@@ -496,18 +499,20 @@ TEST_CASE("stratum_local decode set target", "[stratum_local]")
     stratum_local_set_target_t target;
     esp_err_t err = stratum_local_decode_set_target(target_frame, sizeof(target_frame), &target);
     TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL_UINT8(1, target.target_id);
     TEST_ASSERT_EQUAL_HEX8(0x01, target.target[30]);
 }
 
 TEST_CASE("stratum_local decode set target rejects invalid length", "[stratum_local]")
 {
     // Frame where target Data list is 31 bytes instead of 32
-    static const uint8_t target_invalid[72] __attribute__((aligned(8))) = {
-        0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, // Word 0: Stream Header
+    static const uint8_t target_invalid[80] __attribute__((aligned(8))) = {
+        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, // Word 0: Stream Header
         0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 1: Root ptr
         0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 2: disc = 5
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, // Word 3: ptr to SetTarget (ptr=1)
-        0x01, 0x00, 0x00, 0x00, 0xfa, 0x00, 0x00, 0x00, // Word 4: Data ptr to target (len=31: 31 << 3 | 2 = 0xfa)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, // Word 3: ptr to SetTarget (data=1, ptr=1)
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Word 4: targetId = 1
+        0x01, 0x00, 0x00, 0x00, 0xfa, 0x00, 0x00, 0x00, // Word 5: Data ptr to target (len=31: 31 << 3 | 2 = 0xfa)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1035,5 +1040,6 @@ TEST_CASE("stratum_local skips unknown root envelope data words per schema evolu
     stratum_local_set_target_t target;
     TEST_ASSERT_EQUAL(ESP_OK,
                       stratum_local_decode_set_target((const uint8_t *)words, sizeof(words), &target));
+    TEST_ASSERT_EQUAL_UINT8(0, target.target_id);
     TEST_ASSERT_EQUAL_HEX8(0x42, target.target[30]);
 }

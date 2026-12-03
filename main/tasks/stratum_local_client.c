@@ -34,6 +34,13 @@ static const char *TAG = "stratum_local";
 // A share is rebuilt from the job's ring slot, so a job is usable only until
 // its slot is reused. Keep the stale check within that same window.
 #define STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS MINER_JOB_POOL_SIZE
+#define STRATUM_LOCAL_RECENT_TARGETS     4
+
+typedef struct {
+    uint8_t target[32];
+    uint8_t target_id;
+    bool valid;
+} stratum_local_target_entry_t;
 
 typedef struct stratum_local_conn {
     esp_transport_handle_t transport;
@@ -41,6 +48,9 @@ typedef struct stratum_local_conn {
     bool has_target;
     bool has_received_job;
     uint8_t pool_target[32];
+    uint8_t target_id;
+    stratum_local_target_entry_t recent_targets[STRATUM_LOCAL_RECENT_TARGETS];
+    size_t recent_targets_idx;
     uint8_t session_extranonce[32];
     size_t session_extranonce_len;
     uint8_t share_id;
@@ -556,6 +566,21 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, uint16_t pool_
     return ESP_OK;
 }
 
+static uint8_t resolve_target_id(const stratum_local_conn_t *conn, const uint8_t target[32])
+{
+    if (memcmp(target, conn->pool_target, 32) == 0) {
+        return conn->target_id;
+    }
+    for (size_t step = 0; step < STRATUM_LOCAL_RECENT_TARGETS; step++) {
+        size_t idx = (conn->recent_targets_idx + STRATUM_LOCAL_RECENT_TARGETS - 1 - step) % STRATUM_LOCAL_RECENT_TARGETS;
+        if (conn->recent_targets[idx].valid &&
+            memcmp(target, conn->recent_targets[idx].target, 32) == 0) {
+            return conn->recent_targets[idx].target_id;
+        }
+    }
+    return conn->target_id;
+}
+
 static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
 {
     stratum_local_set_target_t target_msg;
@@ -573,9 +598,15 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
 
     if (conn) {
         memcpy(conn->pool_target, target_msg.target, 32);
+        conn->target_id = target_msg.target_id;
+        stratum_local_target_entry_t *entry = &conn->recent_targets[conn->recent_targets_idx];
+        memcpy(entry->target, target_msg.target, 32);
+        entry->target_id = target_msg.target_id;
+        entry->valid = true;
+        conn->recent_targets_idx = (conn->recent_targets_idx + 1) % STRATUM_LOCAL_RECENT_TARGETS;
         conn->has_target = true;
         POOL_set_difficulty(GLOBAL_STATE, pool_idx, pdiff);
-        ESP_LOGI(TAG, "Set pool difficulty: %g", pdiff);
+        ESP_LOGI(TAG, "Set pool difficulty: %g (targetId: %" PRIu8 ")", pdiff, target_msg.target_id);
     }
     return ESP_OK;
 }
@@ -652,6 +683,7 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
 
     stratum_local_submit_share_t share = {
         .share_id = ++conn->share_id,
+        .target_id = resolve_target_id(conn, active_job->pool_target),
         .job_id = job_id,
         .nonce = nonce,
         .ntime = active_job->ntime,
@@ -674,8 +706,8 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         return -1;
     }
 
-    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (minerExtranonce len: %zu [session: %zu + en2: %zu], reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes, need: %" PRIu32 " WU)",
-             share.share_id, share.job_id, share.miner_extranonce_len, session_en_len, en2_len,
+    ESP_LOGI(TAG, "Submitting share %" PRIu8 " for job %" PRIu32 " (targetId: %" PRIu8 ", minerExtranonce len: %zu [session: %zu + en2: %zu], reward: %" PRIu64 " sats, miner vouts: %" PRIu16 ", %zu bytes, graffiti: %zu bytes, need: %" PRIu32 " WU)",
+             share.share_id, share.job_id, share.target_id, share.miner_extranonce_len, session_en_len, en2_len,
              active_job->unallocated_reward_sats, share.miner_vout_count, share.miner_vouts_len,
              share.miner_graffiti_len, share.coinbase_weight_need);
 

@@ -233,65 +233,51 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
         return ESP_ERR_INVALID_ARG;
     }
 
-    // 1. Read 4-byte big-endian length prefix
-    uint8_t len_buf[4];
-    int r = esp_transport_read(transport, (char *)len_buf, 4, timeout_ms);
+    // 1. Read 8-byte Cap'n Proto stream header directly (Word 0)
+    int r = esp_transport_read(transport, (char *)buf, 8, timeout_ms);
     if (r <= 0) return (r == 0) ? ESP_ERR_TIMEOUT : ESP_FAIL;
-    if (r < 4) {
-        if (capnp_read_exact(transport, len_buf + r, 4 - r, timeout_ms) < 0) {
-            ESP_LOGE(TAG, "Failed reading length prefix bytes; framing desynced");
+    if (r < 8) {
+        if (capnp_read_exact(transport, buf + r, 8 - r, timeout_ms) < 0) {
+            ESP_LOGE(TAG, "Failed reading Cap'n Proto stream header; framing desynced");
             return ESP_FAIL;
         }
     }
 
-    uint32_t frame_len = ((uint32_t)len_buf[0] << 24) |
-                         ((uint32_t)len_buf[1] << 16) |
-                         ((uint32_t)len_buf[2] << 8)  |
-                         ((uint32_t)len_buf[3]);
+    uint32_t num_segs_minus_1 = capnp_read_u32_le(buf);
+    if (num_segs_minus_1 != 0) {
+        ESP_LOGE(TAG, "Unsupported multi-segment frame (segmentCount - 1 = %" PRIu32 "); connection must be dropped",
+                 num_segs_minus_1);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
 
-    if (frame_len == 0 || frame_len > CAPNP_MAX_FRAME_SIZE || frame_len > buf_cap) {
-        ESP_LOGE(TAG, "Invalid frame length %" PRIu32 " (max=%u, buf_cap=%zu) - framing desynced, connection must be dropped",
-                 frame_len, CAPNP_MAX_FRAME_SIZE, buf_cap);
+    uint32_t seg_words = capnp_read_u32_le(buf + 4);
+    size_t max_bytes = (buf_cap < CAPNP_MAX_FRAME_SIZE) ? buf_cap : CAPNP_MAX_FRAME_SIZE;
+    size_t max_seg_words = (max_bytes / 8) - 1;
+    if (seg_words == 0 || seg_words > max_seg_words) {
+        ESP_LOGE(TAG, "Invalid frame segment word count %" PRIu32 " (max=%zu, buf_cap=%zu) - framing desynced, connection must be dropped",
+                 seg_words, max_seg_words, buf_cap);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // 2. Read exact frame payload
-    if (capnp_read_exact(transport, buf, frame_len, timeout_ms) < 0) {
-        ESP_LOGE(TAG, "Failed reading complete frame body (len=%" PRIu32 ") - framing desynced, connection must be dropped", frame_len);
+    // 2. Read Segment 0 payload
+    size_t body_len = (size_t)seg_words * 8;
+    if (capnp_read_exact(transport, buf + 8, body_len, timeout_ms) < 0) {
+        ESP_LOGE(TAG, "Failed reading complete frame body (len=%zu) - framing desynced, connection must be dropped", body_len);
         return ESP_FAIL;
     }
 
-    *out_len = frame_len;
+    *out_len = 8 + body_len;
     return ESP_OK;
 }
 
 esp_err_t capnp_write_frame(esp_transport_handle_t transport,
                             const uint8_t *payload, size_t payload_len)
 {
-    if (!transport || !payload || payload_len == 0 || payload_len > CAPNP_MAX_FRAME_SIZE) {
+    if (!transport || !payload || payload_len < 8 || (payload_len % 8) != 0 ||
+        payload_len > CAPNP_MAX_FRAME_SIZE) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    // Always combine the 4-byte length prefix and payload into a single write call.
-    // This guarantees frames are never split across separate TCP segments or separate
-    // TLS records, preventing Nagle/delayed-ACK stalls and receiver reassembly overhead.
-    size_t total = payload_len + 4;
-    uint8_t stack_buf[256] __attribute__((aligned(4)));
-    uint8_t *frame = (total <= sizeof(stack_buf)) ? stack_buf : (uint8_t *)malloc(total);
-    if (!frame) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    frame[0] = (uint8_t)(payload_len >> 24);
-    frame[1] = (uint8_t)(payload_len >> 16);
-    frame[2] = (uint8_t)(payload_len >> 8);
-    frame[3] = (uint8_t)(payload_len);
-    memcpy(frame + 4, payload, payload_len);
-
-    int written = stratum_socket_send_all(transport, frame, (int)total);
-    if (frame != stack_buf) {
-        free(frame);
-    }
-
-    return (written == (int)total) ? ESP_OK : ESP_FAIL;
+    int written = stratum_socket_send_all(transport, payload, (int)payload_len);
+    return (written == (int)payload_len) ? ESP_OK : ESP_FAIL;
 }

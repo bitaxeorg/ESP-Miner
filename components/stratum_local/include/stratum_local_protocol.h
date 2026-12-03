@@ -97,6 +97,7 @@ typedef struct {
 
 typedef struct {
     uint8_t share_id;
+    uint8_t target_id;                          // Echoes SetTarget.targetId this share was mined against (0 = initial default)
     uint32_t job_id;
     uint32_t nonce;
     uint32_t ntime;
@@ -113,6 +114,7 @@ typedef struct {
 
 typedef struct {
     uint8_t share_id;
+    uint8_t target_id;                          // Echoes SetTarget.targetId this share was mined against (0 = initial default)
     uint32_t job_id;
     stratum_local_share_status_t status;
     char reason[129];
@@ -121,6 +123,7 @@ typedef struct {
 
 typedef struct {
     uint8_t target[32]; // 32-byte LE target boundary
+    uint8_t target_id;  // Session-scoped target identifier (0 = implicit default; emitted starts at 1)
 } stratum_local_set_target_t;
 
 /**
@@ -153,14 +156,14 @@ esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload
                                           stratum_local_set_target_t *target);
 
 /**
- * @brief Encode a RegisterRequest into an unpacked Cap'n Proto frame (without 4-byte BE length prefix).
+ * @brief Encode a RegisterRequest into an unpacked single-segment Cap'n Proto frame.
  * Returns byte length written, or 0 on error.
  */
 size_t stratum_local_encode_register_request(const stratum_local_register_req_t *req,
                                              uint8_t *out_buf, size_t out_cap);
 
 /**
- * @brief Encode a SubmitShare into an unpacked Cap'n Proto frame (without 4-byte BE length prefix).
+ * @brief Encode a SubmitShare into an unpacked single-segment Cap'n Proto frame.
  * Returns byte length written, or 0 on error.
  */
 size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *share,

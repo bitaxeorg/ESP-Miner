@@ -406,6 +406,10 @@ esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload
         return ESP_ERR_INVALID_SIZE;
     }
 
+    if (capnp_struct_data_words(words[payload_ptr_idx]) >= 1) {
+        target->target_id = ((const uint8_t *)&words[struct_idx])[0];
+    }
+
     const uint8_t *tgt_ptr = NULL;
     if (!capnp_resolve_data_exact(words, total_words, ptr_base + 0, 32, &tgt_ptr)) {
         log_decode_failure("SetTarget (target len != 32)", payload, payload_len);
@@ -500,8 +504,11 @@ size_t stratum_local_encode_submit_share(const stratum_local_submit_share_t *sha
     // Word 3: Pointer to SubmitShare (data=3, ptr=3, offset=0)
     words[3] = capnp_make_struct_ptr(0, 3, 3);
 
-    // Word 4: shareId (uint8, byte 0) + padding (byte 1) + minerVoutCount (uint16, bytes 2..3) + jobId (uint32, bytes 4..7)
-    words[4] = (uint64_t)share->share_id | ((uint64_t)share->miner_vout_count << 16) | ((uint64_t)share->job_id << 32);
+    // Word 4: shareId (uint8, byte 0) + targetId (uint8, byte 1) + minerVoutCount (uint16, bytes 2..3) + jobId (uint32, bytes 4..7)
+    words[4] = (uint64_t)share->share_id |
+               ((uint64_t)share->target_id << 8) |
+               ((uint64_t)share->miner_vout_count << 16) |
+               ((uint64_t)share->job_id << 32);
 
     // Word 5: nonce (uint32, bytes 0..3) + ntime (uint32, bytes 4..7)
     words[5] = (uint64_t)share->nonce | ((uint64_t)share->ntime << 32);
