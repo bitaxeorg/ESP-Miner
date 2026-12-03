@@ -10,7 +10,7 @@
 #define MAX_ADDRESS_STRING_LEN 128
 #define MAX_COINBASE_TX_OUTPUTS 6
 #define MAX_SCRIPTSIG_STRING_LEN 100
-#define MAX_SCRIPTPUBKEY_LEN 34
+#define MAX_SCRIPTPUBKEY_LEN 35 // P2SH32 (Bitcoin Cash) is the longest
 #define MAX_USER_ADDRESSES 4
 
 // Bitcoin Script Opcodes
@@ -23,13 +23,15 @@
 #define OP_EQUAL        0x87
 #define OP_EQUALVERIFY  0x88
 #define OP_HASH160      0xa9
+#define OP_HASH256      0xaa
 #define OP_CHECKSIG     0xac
 
 /**
  * @brief Convert user address string (address, address.worker, or hex script)
  *        into canonical binary scriptPubKey bytes.
  * 
- * @param user User string from pool config (e.g. "bc1q...axe1", "1A1z..._w1", "0014...")
+ * @param user User string from pool config (e.g. "bc1q...axe1", "1A1z..._w1", "0014...",
+ *             "bitcoincash:qr...w1")
  * @param script_out Buffer to store binary scriptPubKey (min MAX_SCRIPTPUBKEY_LEN bytes)
  * @param max_out Maximum capacity of script_out
  * @return size_t Length of parsed scriptPubKey in bytes, or 0 if user is not a valid address/script
@@ -65,14 +67,16 @@ uint64_t coinbase_decode_varint(const uint8_t *data, size_t data_len, int *offse
 /**
  * @brief Decode Bitcoin address from scriptPubKey
  * 
- * Supports P2PKH, P2SH, P2WPKH, P2WSH, and P2TR address types.
- * Detects network from user_address prefix (bc1/tb1/bcrt1/1/3/m/n/2).
- * 
+ * Supports P2PKH, P2SH, P2WPKH, P2WSH, and P2TR address types, and with a CashAddr
+ * prefix P2PKH, P2SH and P2SH32 as Bitcoin Cash CashAddr addresses.
+ * Detects network from user_address prefix (bc1/tb1/bcrt1/1/3/m/n/2, or a CashAddr address).
+ *
  * @param script ScriptPubKey binary data
  * @param script_len Length of scriptPubKey
  * @param output Output buffer for address string
  * @param output_len Size of output buffer (should be at least MAX_ADDRESS_STRING_LEN)
- * @param bech32_hrp Bech32 human-readable part ("bc" for mainnet, "tb" for testnet, "bcrt" for regtest)
+ * @param bech32_hrp Bech32 human-readable part ("bc" for mainnet, "tb" for testnet, "bcrt" for regtest),
+ *                   or a CashAddr prefix ("bitcoincash", "bchtest", "bchreg") for Bitcoin Cash
  * @param is_testnet true for testnet/regtest (affects base58 version bytes)
  */
 void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t script_len, 

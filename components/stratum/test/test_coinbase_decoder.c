@@ -1202,4 +1202,177 @@ TEST_CASE("Coinbase outputs stable partition with multiple user and pool outputs
     TEST_ASSERT_TRUE(3000ULL == result.outputs[3].value_satoshis);
 }
 
+TEST_CASE("Address to scriptpubkey - CashAddr P2PKH, P2SH and P2SH32", "[coinbase_decoder]")
+{
+    // Vectors from the CashAddr spec: hash f5bf48b397dae70be82b3cca4793f8eb2b6cdac9
+    uint8_t p2pkh_script[25] = {
+        0x76, 0xa9, 0x14,
+        0xf5, 0xbf, 0x48, 0xb3, 0x97, 0xda, 0xe7, 0x0b, 0xe8, 0x2b,
+        0x3c, 0xca, 0x47, 0x93, 0xf8, 0xeb, 0x2b, 0x6c, 0xda, 0xc9,
+        0x88, 0xac
+    };
+    uint8_t out[MAX_SCRIPTPUBKEY_LEN];
+    size_t len;
+
+    len = coinbase_address_to_scriptpubkey("bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg2", out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(25, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2pkh_script, out, 25);
+
+    // Without the prefix, with a worker, in upper case
+    len = coinbase_address_to_scriptpubkey("qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg2.worker1", out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(25, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2pkh_script, out, 25);
+    len = coinbase_address_to_scriptpubkey("BITCOINCASH:QR6M7J9NJLDWWZLG9V7V53UNLR4JKMX6EYLEP8EKG2", out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(25, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2pkh_script, out, 25);
+
+    // Token-aware P2PKH (type 2) locks with the same script
+    len = coinbase_address_to_scriptpubkey("bitcoincash:zr6m7j9njldwwzlg9v7v53unlr4jkmx6eycnjehshe", out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(25, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2pkh_script, out, 25);
+
+    // P2SH on testnet (bchtest prefix)
+    uint8_t p2sh_script[23] = {
+        0xa9, 0x14,
+        0xf5, 0xbf, 0x48, 0xb3, 0x97, 0xda, 0xe7, 0x0b, 0xe8, 0x2b,
+        0x3c, 0xca, 0x47, 0x93, 0xf8, 0xeb, 0x2b, 0x6c, 0xda, 0xc9,
+        0x87
+    };
+    len = coinbase_address_to_scriptpubkey("bchtest:pr6m7j9njldwwzlg9v7v53unlr4jkmx6eyvwc0uz5t", out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(23, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2sh_script, out, 23);
+
+    // P2SH32: OP_HASH256 0x20 <32 bytes> OP_EQUAL, hash 000102...1f
+    uint8_t p2sh32_script[35] = { 0xaa, 0x20 };
+    for (int i = 0; i < 32; i++) p2sh32_script[2 + i] = (uint8_t)i;
+    p2sh32_script[34] = 0x87;
+    len = coinbase_address_to_scriptpubkey("bitcoincash:pvqqzqsrqszsvpcgpy9qkrqdpc83qygjzv2p29shrqv35xcur50p7h2c7ctj5", out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(35, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2sh32_script, out, 35);
+
+    // Mixed case, a bad checksum, and a prefix that is not Bitcoin Cash
+    TEST_ASSERT_EQUAL_INT(0, coinbase_address_to_scriptpubkey("bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eyLEP8EKG2", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_INT(0, coinbase_address_to_scriptpubkey("bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg3", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_INT(0, coinbase_address_to_scriptpubkey("pref:pr6m7j9njldwwzlg9v7v53unlr4jkmx6ey65nvtks5", out, sizeof(out)));
+}
+
+TEST_CASE("Decode CashAddr addresses and round-trip", "[coinbase_decoder]")
+{
+    uint8_t p2pkh_script[25] = {
+        0x76, 0xa9, 0x14,
+        0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+        0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+        0x88, 0xac
+    };
+    uint8_t p2sh_script[23] = {
+        0xa9, 0x14,
+        0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x12, 0x34,
+        0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x12, 0x34, 0x56, 0x78,
+        0x87
+    };
+    uint8_t p2sh32_script[35] = { 0xaa, 0x20 };
+    for (int i = 0; i < 32; i++) p2sh32_script[2 + i] = (uint8_t)i;
+    p2sh32_script[34] = 0x87;
+    uint8_t p2wpkh_script[22] = {
+        0x00, 0x14,
+        0x75, 0x1e, 0x76, 0xe8, 0x19, 0x91, 0x96, 0xd4, 0x54, 0x94,
+        0x1c, 0x45, 0xd1, 0xb3, 0xa3, 0x23, 0xf1, 0x43, 0x3b, 0xd6
+    };
+    char output[MAX_ADDRESS_STRING_LEN];
+    uint8_t out[MAX_SCRIPTPUBKEY_LEN];
+
+    coinbase_decode_address_from_scriptpubkey(p2pkh_script, sizeof(p2pkh_script), output, sizeof(output), "bitcoincash", false);
+    TEST_ASSERT_EQUAL_STRING("bitcoincash:qzy6hn00qy352euf40x77qfrg4ncn27dauczwde82y", output);
+    TEST_ASSERT_EQUAL_INT(25, coinbase_address_to_scriptpubkey(output, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2pkh_script, out, 25);
+
+    coinbase_decode_address_from_scriptpubkey(p2sh_script, sizeof(p2sh_script), output, sizeof(output), "bitcoincash", false);
+    TEST_ASSERT_EQUAL_STRING("bitcoincash:pqfrg4ncn27dauqjx3t83x4ummcpydzk0qsmfajjh3", output);
+    TEST_ASSERT_EQUAL_INT(23, coinbase_address_to_scriptpubkey(output, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2sh_script, out, 23);
+
+    coinbase_decode_address_from_scriptpubkey(p2sh32_script, sizeof(p2sh32_script), output, sizeof(output), "bitcoincash", false);
+    TEST_ASSERT_EQUAL_STRING("bitcoincash:pvqqzqsrqszsvpcgpy9qkrqdpc83qygjzv2p29shrqv35xcur50p7h2c7ctj5", output);
+    TEST_ASSERT_EQUAL_INT(35, coinbase_address_to_scriptpubkey(output, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p2sh32_script, out, 35);
+
+    coinbase_decode_address_from_scriptpubkey(p2pkh_script, sizeof(p2pkh_script), output, sizeof(output), "bchtest", true);
+    TEST_ASSERT_EQUAL_STRING("bchtest:qzy6hn00qy352euf40x77qfrg4ncn27dauus22msdc", output);
+
+    // No witness programs on Bitcoin Cash
+    coinbase_decode_address_from_scriptpubkey(p2wpkh_script, sizeof(p2wpkh_script), output, sizeof(output), "bitcoincash", false);
+    TEST_ASSERT_EQUAL_INT(0, strncmp(output, "UNKNOWN:", 8));
+
+    // P2SH32 is shown in hex on Bitcoin, as before
+    coinbase_decode_address_from_scriptpubkey(p2sh32_script, sizeof(p2sh32_script), output, sizeof(output), "bc", false);
+    TEST_ASSERT_EQUAL_INT(0, strncmp(output, "UNKNOWN:", 8));
+}
+
+TEST_CASE("CashAddr mining job payout verification", "[coinbase_decoder]")
+{
+    // Job with Output 0 paying the user (P2PKH, 10,000 sat) and Output 1 paying a P2SH32 (20,000 sat)
+    static miner_job_t job;
+    memset(&job, 0, sizeof(job));
+    job.coinbase_prefix = s_test_pbuf;
+    job.coinbase_suffix = s_test_sbuf;
+    job.type = JOB_TYPE_V1;
+    job.version = 0x20000000;
+    job.nbits = 0x1d00ffff;
+
+    // Minimal prefix with height 100000 (0x0186a0), scriptsig_len=4, height_len=3 (remainder=0)
+    const char *c1 = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0403a08601";
+    hex2bin(c1, job.coinbase_prefix, strlen(c1) / 2);
+    job.coinbase_prefix_len = strlen(c1) / 2;
+
+    uint8_t script1[25] = {
+        0x76, 0xa9, 0x14,
+        0xf5, 0xbf, 0x48, 0xb3, 0x97, 0xda, 0xe7, 0x0b, 0xe8, 0x2b,
+        0x3c, 0xca, 0x47, 0x93, 0xf8, 0xeb, 0x2b, 0x6c, 0xda, 0xc9,
+        0x88, 0xac
+    };
+    uint8_t script2[35] = { 0xaa, 0x20 };
+    for (int i = 0; i < 32; i++) script2[2 + i] = (uint8_t)i;
+    script2[34] = 0x87;
+
+    uint8_t *s = s_test_sbuf;
+    int pos = 0;
+    s[pos++] = 0xff; s[pos++] = 0xff; s[pos++] = 0xff; s[pos++] = 0xff; // nSequence
+    s[pos++] = 0x02; // 2 outputs
+
+    // Output 0: 10,000 sat
+    uint64_t val1 = 10000;
+    for (int b = 0; b < 8; b++) s[pos++] = (uint8_t)(val1 >> (b * 8));
+    s[pos++] = 25;
+    memcpy(s + pos, script1, 25);
+    pos += 25;
+
+    // Output 1: 20,000 sat
+    uint64_t val2 = 20000;
+    for (int b = 0; b < 8; b++) s[pos++] = (uint8_t)(val2 >> (b * 8));
+    s[pos++] = 35;
+    memcpy(s + pos, script2, 35);
+    pos += 35;
+
+    // nLockTime
+    s[pos++] = 0x00; s[pos++] = 0x00; s[pos++] = 0x00; s[pos++] = 0x00;
+
+    job.coinbase_suffix_len = pos;
+    job.extranonce1_len = 0;
+    job.extranonce2_len = 0;
+
+    mining_notification_result_t result = { 0 };
+    const char *user = "bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg2.worker1";
+
+    esp_err_t err = coinbase_process_miner_job(&job, user, true, &result);
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL_INT(2, result.output_count);
+    TEST_ASSERT_TRUE(30000ULL == result.total_value_satoshis);
+    TEST_ASSERT_TRUE(10000ULL == result.user_value_satoshis);
+    TEST_ASSERT_TRUE(result.outputs[0].is_user_output);
+    TEST_ASSERT_EQUAL_STRING("bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg2", result.outputs[0].address);
+    TEST_ASSERT_FALSE(result.outputs[1].is_user_output);
+    TEST_ASSERT_EQUAL_STRING("bitcoincash:pvqqzqsrqszsvpcgpy9qkrqdpc83qygjzv2p29shrqv35xcur50p7h2c7ctj5", result.outputs[1].address);
+    TEST_ASSERT_EQUAL(COINBASE_PAYOUT_VERIFIED, result.payout_status);
+}
+
 

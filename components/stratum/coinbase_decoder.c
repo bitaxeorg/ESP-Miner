@@ -23,6 +23,201 @@ static void ensure_base58_init(void) {
     }
 }
 
+// CashAddr, the Bitcoin Cash address format:
+// https://github.com/bitcoincashorg/bitcoincash.org/blob/master/spec/cashaddr.md
+#define CASHADDR_CHECKSUM_LEN 8
+#define CASHADDR_MAX_PAYLOAD_LEN 61 // P2SH32: 53 characters of data, 8 of checksum
+
+static const char CASHADDR_CHARSET[] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+static const char *const CASHADDR_PREFIXES[] = { "bitcoincash", "bchtest", "bchreg" };
+
+static uint64_t cashaddr_polymod_step(uint64_t c, uint8_t value) {
+    uint8_t c0 = (uint8_t)(c >> 35);
+    c = ((c & 0x07ffffffffULL) << 5) ^ value;
+    if (c0 & 0x01) c ^= 0x98f2bc8e61ULL;
+    if (c0 & 0x02) c ^= 0x79b76d99e2ULL;
+    if (c0 & 0x04) c ^= 0xf33e5fb3c4ULL;
+    if (c0 & 0x08) c ^= 0xae2eabe2a8ULL;
+    if (c0 & 0x10) c ^= 0x1e4f43e470ULL;
+    return c;
+}
+
+// Checksum state after the prefix and the ':' separator
+static uint64_t cashaddr_polymod_prefix(const char *prefix) {
+    uint64_t c = 1;
+    for (; *prefix; prefix++) {
+        c = cashaddr_polymod_step(c, (uint8_t)(*prefix & 0x1f));
+    }
+    return cashaddr_polymod_step(c, 0);
+}
+
+static bool coinbase_is_cashaddr_prefix(const char *prefix) {
+    if (!prefix) return false;
+    for (size_t i = 0; i < sizeof(CASHADDR_PREFIXES) / sizeof(CASHADDR_PREFIXES[0]); i++) {
+        if (strcmp(prefix, CASHADDR_PREFIXES[i]) == 0) return true;
+    }
+    return false;
+}
+
+// Encode a hash as a CashAddr address with its prefix: type 0 is P2PKH, type 1 is P2SH.
+static bool cashaddr_encode(char *output, size_t output_len, const char *prefix,
+                            uint8_t type, const uint8_t *hash, size_t hash_len) {
+    uint8_t size_bits;
+    if (hash_len == 20) {
+        size_bits = 0;
+    } else if (hash_len == 32) {
+        size_bits = 3;
+    } else {
+        return false;
+    }
+
+    // Version byte and hash, as 5-bit values
+    uint8_t values[CASHADDR_MAX_PAYLOAD_LEN - CASHADDR_CHECKSUM_LEN];
+    size_t count = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i <= hash_len; i++) {
+        uint8_t byte = (i == 0) ? (uint8_t)((type << 3) | size_bits) : hash[i - 1];
+        acc = ((acc << 8) | byte) & 0xffff;
+        bits += 8;
+        while (bits >= 5) {
+            bits -= 5;
+            values[count++] = (acc >> bits) & 0x1f;
+        }
+    }
+    if (bits > 0) {
+        values[count++] = (acc << (5 - bits)) & 0x1f;
+    }
+
+    size_t prefix_len = strlen(prefix);
+    if (prefix_len + 1 + count + CASHADDR_CHECKSUM_LEN + 1 > output_len) {
+        return false;
+    }
+
+    uint64_t c = cashaddr_polymod_prefix(prefix);
+    for (size_t i = 0; i < count; i++) {
+        c = cashaddr_polymod_step(c, values[i]);
+    }
+    for (int i = 0; i < CASHADDR_CHECKSUM_LEN; i++) {
+        c = cashaddr_polymod_step(c, 0);
+    }
+    c ^= 1;
+
+    char *p = output;
+    memcpy(p, prefix, prefix_len);
+    p += prefix_len;
+    *p++ = ':';
+    for (size_t i = 0; i < count; i++) {
+        *p++ = CASHADDR_CHARSET[values[i]];
+    }
+    for (int i = 0; i < CASHADDR_CHECKSUM_LEN; i++) {
+        *p++ = CASHADDR_CHARSET[(c >> (5 * (CASHADDR_CHECKSUM_LEN - 1 - i))) & 0x1f];
+    }
+    *p = '\0';
+    return true;
+}
+
+// Decode a CashAddr address to its scriptPubKey. The user string is split at ':', so the address
+// comes without its prefix: the checksum is tried with each known prefix, and the one that matches
+// is returned in prefix_out. Token-aware addresses (types 2 and 3) lock with the same scripts as
+// types 0 and 1. Returns the script length, or 0.
+static size_t cashaddr_to_scriptpubkey(const char *addr, size_t len, uint8_t *script_out,
+                                       size_t max_out, const char **prefix_out) {
+    if (len < CASHADDR_CHECKSUM_LEN + 34 || len > CASHADDR_MAX_PAYLOAD_LEN) {
+        return 0;
+    }
+
+    uint8_t values[CASHADDR_MAX_PAYLOAD_LEN];
+    bool lower = false;
+    bool upper = false;
+    for (size_t i = 0; i < len; i++) {
+        char ch = addr[i];
+        if (ch >= 'A' && ch <= 'Z') {
+            upper = true;
+            ch = (char)(ch - 'A' + 'a');
+        } else if (ch >= 'a' && ch <= 'z') {
+            lower = true;
+        }
+        const char *pos = (ch != '\0') ? strchr(CASHADDR_CHARSET, ch) : NULL;
+        if (!pos) return 0;
+        values[i] = (uint8_t)(pos - CASHADDR_CHARSET);
+    }
+    if (lower && upper) return 0;
+
+    const char *prefix = NULL;
+    for (size_t p = 0; p < sizeof(CASHADDR_PREFIXES) / sizeof(CASHADDR_PREFIXES[0]); p++) {
+        uint64_t c = cashaddr_polymod_prefix(CASHADDR_PREFIXES[p]);
+        for (size_t i = 0; i < len; i++) {
+            c = cashaddr_polymod_step(c, values[i]);
+        }
+        if ((c ^ 1) == 0) {
+            prefix = CASHADDR_PREFIXES[p];
+            break;
+        }
+    }
+    if (!prefix) return 0;
+
+    // 5-bit values to bytes: version byte, then the hash
+    uint8_t data[(CASHADDR_MAX_PAYLOAD_LEN - CASHADDR_CHECKSUM_LEN) * 5 / 8];
+    size_t count = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < len - CASHADDR_CHECKSUM_LEN; i++) {
+        acc = ((acc << 5) | values[i]) & 0xffff;
+        bits += 5;
+        if (bits >= 8) {
+            bits -= 8;
+            data[count++] = (acc >> bits) & 0xff;
+        }
+    }
+    if (bits >= 5 || (acc & ((1u << bits) - 1)) != 0) return 0;
+
+    uint8_t version = data[0];
+    uint8_t type = (version >> 3) & 0x0f;
+    size_t hash_len;
+    if (version & 0x80) return 0;
+    if ((version & 0x07) == 0) {
+        hash_len = 20;
+    } else if ((version & 0x07) == 3) {
+        hash_len = 32;
+    } else {
+        return 0;
+    }
+    if (count != 1 + hash_len) return 0;
+    const uint8_t *hash = data + 1;
+
+    size_t script_len = 0;
+    if ((type == 0 || type == 2) && hash_len == 20 && max_out >= 25) {
+        // P2PKH: OP_DUP OP_HASH160 OP_PUSHDATA_20 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG (25 bytes)
+        script_out[0] = OP_DUP;
+        script_out[1] = OP_HASH160;
+        script_out[2] = OP_PUSHDATA_20;
+        memcpy(script_out + 3, hash, 20);
+        script_out[23] = OP_EQUALVERIFY;
+        script_out[24] = OP_CHECKSIG;
+        script_len = 25;
+    } else if ((type == 1 || type == 3) && hash_len == 20 && max_out >= 23) {
+        // P2SH: OP_HASH160 OP_PUSHDATA_20 <20 bytes> OP_EQUAL (23 bytes)
+        script_out[0] = OP_HASH160;
+        script_out[1] = OP_PUSHDATA_20;
+        memcpy(script_out + 2, hash, 20);
+        script_out[22] = OP_EQUAL;
+        script_len = 23;
+    } else if ((type == 1 || type == 3) && hash_len == 32 && max_out >= 35) {
+        // P2SH32: OP_HASH256 OP_PUSHDATA_32 <32 bytes> OP_EQUAL (35 bytes)
+        script_out[0] = OP_HASH256;
+        script_out[1] = OP_PUSHDATA_32;
+        memcpy(script_out + 2, hash, 32);
+        script_out[34] = OP_EQUAL;
+        script_len = 35;
+    }
+
+    if (script_len > 0 && prefix_out) {
+        *prefix_out = prefix;
+    }
+    return script_len;
+}
+
 uint64_t coinbase_decode_varint(const uint8_t *data, size_t data_len, int *offset) {
     if (!data || !offset || (size_t)*offset >= data_len) {
         return 0;
@@ -76,11 +271,18 @@ void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t scr
     uint8_t p2pkh_version = is_testnet ? 0x6F : 0x00;
     uint8_t p2sh_version  = is_testnet ? 0xC4 : 0x05;
 
+    // Bitcoin Cash: CashAddr addresses, and no witness programs
+    bool cashaddr = coinbase_is_cashaddr_prefix(bech32_hrp);
+
     // P2PKH: OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG
-    if (script_len == 25 && script[0] == OP_DUP && script[1] == OP_HASH160 && 
+    if (script_len == 25 && script[0] == OP_DUP && script[1] == OP_HASH160 &&
         script[2] == OP_PUSHDATA_20 && script[23] == OP_EQUALVERIFY && script[24] == OP_CHECKSIG) {
         size_t b58sz = output_len;
-        if (b58check_enc(output, &b58sz, p2pkh_version, script + 3, 20)) {
+        if (cashaddr) {
+            if (cashaddr_encode(output, output_len, bech32_hrp, 0, script + 3, 20)) {
+                return;
+            }
+        } else if (b58check_enc(output, &b58sz, p2pkh_version, script + 3, 20)) {
             return;
         }
         // Fallback
@@ -92,7 +294,11 @@ void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t scr
     // P2SH: OP_HASH160 <20 bytes> OP_EQUAL
     if (script_len == 23 && script[0] == OP_HASH160 && script[1] == OP_PUSHDATA_20 && script[22] == OP_EQUAL) {
         size_t b58sz = output_len;
-        if (b58check_enc(output, &b58sz, p2sh_version, script + 2, 20)) {
+        if (cashaddr) {
+            if (cashaddr_encode(output, output_len, bech32_hrp, 1, script + 2, 20)) {
+                return;
+            }
+        } else if (b58check_enc(output, &b58sz, p2sh_version, script + 2, 20)) {
             return;
         }
         // Fallback
@@ -100,9 +306,21 @@ void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t scr
         bin2hex(script + 2, 20, output + 5, output_len - 5);
         return;
     }
-    
+
+    // P2SH32 (Bitcoin Cash): OP_HASH256 <32 bytes> OP_EQUAL
+    if (cashaddr && script_len == 35 && script[0] == OP_HASH256 && script[1] == OP_PUSHDATA_32 &&
+        script[34] == OP_EQUAL) {
+        if (cashaddr_encode(output, output_len, bech32_hrp, 1, script + 2, 32)) {
+            return;
+        }
+        // Fallback
+        snprintf(output, output_len, "P2SH32:");
+        bin2hex(script + 2, 32, output + 7, output_len - 7);
+        return;
+    }
+
     // P2WPKH: OP_0 <20 bytes>
-    if (script_len == 22 && script[0] == OP_0 && script[1] == OP_PUSHDATA_20) {
+    if (!cashaddr && script_len == 22 && script[0] == OP_0 && script[1] == OP_PUSHDATA_20) {
         if (segwit_addr_encode(output, bech32_hrp, 0, script + 2, 20)) {
             return;
         }
@@ -113,7 +331,7 @@ void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t scr
     }
     
     // P2WSH: OP_0 <32 bytes>
-    if (script_len == 34 && script[0] == OP_0 && script[1] == OP_PUSHDATA_32) {
+    if (!cashaddr && script_len == 34 && script[0] == OP_0 && script[1] == OP_PUSHDATA_32) {
         if (segwit_addr_encode(output, bech32_hrp, 0, script + 2, 32)) {
             return;
         }
@@ -124,7 +342,7 @@ void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t scr
     }
     
     // P2TR: OP_1 <32 bytes>
-    if (script_len == 34 && script[0] == OP_1 && script[1] == OP_PUSHDATA_32) {
+    if (!cashaddr && script_len == 34 && script[0] == OP_1 && script[1] == OP_PUSHDATA_32) {
         if (segwit_addr_encode(output, bech32_hrp, 1, script + 2, 32)) {
             return;
         }
@@ -291,7 +509,13 @@ static size_t coinbase_decode_single_address_script(const char *candidate, size_
         }
     }
 
-    // 3. Check Direct Raw Hex scriptPubKey (e.g. 0014..., 5120..., 76a914...)
+    // 3. Check CashAddr (Bitcoin Cash: P2PKH, P2SH, P2SH32)
+    size_t cashaddr_len = cashaddr_to_scriptpubkey(candidate, cand_len, script_out, max_out, NULL);
+    if (cashaddr_len > 0) {
+        return cashaddr_len;
+    }
+
+    // 4. Check Direct Raw Hex scriptPubKey (e.g. 0014..., 5120..., 76a914...)
     if (cand_len >= 44 && cand_len <= 80 && (cand_len % 2 == 0)) {
         bool all_hex = true;
         for (size_t i = 0; i < cand_len; i++) {
@@ -359,6 +583,15 @@ static void coinbase_detect_network(const char *user, const char **bech32_hrp, b
                             break;
                         }
                     }
+                }
+
+                // Check CashAddr: outputs are then shown as CashAddr addresses
+                uint8_t script[MAX_SCRIPTPUBKEY_LEN];
+                const char *cashaddr_prefix = NULL;
+                if (cashaddr_to_scriptpubkey(candidate, seg_len, script, sizeof(script), &cashaddr_prefix) > 0) {
+                    detected_hrp = cashaddr_prefix;
+                    detected_testnet = (strcmp(cashaddr_prefix, "bitcoincash") != 0);
+                    break;
                 }
             }
         }
