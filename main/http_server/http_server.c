@@ -256,10 +256,15 @@ static bool is_local_network_hostname(const char *host_str) {
         ".localhost"    // RFC 6761
     };
 
+    // A trailing dot is legal DNS syntax (pool.local.), ignore it for the suffix match
     size_t host_len = strlen(host_str);
+    if (host_str[host_len - 1] == '.') {
+        host_len--;
+    }
+
     for (size_t i = 0; i < sizeof(local_suffixes) / sizeof(local_suffixes[0]); i++) {
         size_t suffix_len = strlen(local_suffixes[i]);
-        if (host_len > suffix_len && strcasecmp(host_str + host_len - suffix_len, local_suffixes[i]) == 0) {
+        if (host_len > suffix_len && strncasecmp(host_str + host_len - suffix_len, local_suffixes[i], suffix_len) == 0) {
             return true;
         }
     }
@@ -284,20 +289,28 @@ bool is_local_network_host(const char *host)
     }
 
     struct in_addr addr;
-    if (inet_pton(AF_INET, host, &addr) == 1) {
+    bool is_ipv4 = inet_pton(AF_INET, host, &addr) == 1;
+
+    struct in6_addr addr6;
+    if (!is_ipv4 && inet_pton(AF_INET6, host, &addr6) == 1) {
+        static const uint8_t loopback[16] = { [15] = 1 };
+        static const uint8_t v4_mapped[12] = { [10] = 0xFF, [11] = 0xFF };
+        const uint8_t *b = (const uint8_t *)&addr6;
+        if (memcmp(b, v4_mapped, sizeof(v4_mapped)) != 0) {
+            return memcmp(b, loopback, sizeof(loopback)) == 0 ||
+                   (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || // fe80::/10 link-local
+                   (b[0] & 0xFE) == 0xFC;                     // fc00::/7 unique local
+        }
+        // IPv4-mapped (::ffff:192.168.1.1) follows the IPv4 rules
+        memcpy(&addr.s_addr, b + 12, sizeof(addr.s_addr));
+        is_ipv4 = true;
+    }
+
+    if (is_ipv4) {
         uint32_t ip = ntohl(addr.s_addr);
         return ip_in_private_range(addr.s_addr) == ESP_OK ||
                (ip >> 24) == 127 ||    // 127.0.0.0/8 loopback
                (ip >> 16) == 0xA9FE;   // 169.254.0.0/16 link-local
-    }
-
-    struct in6_addr addr6;
-    if (inet_pton(AF_INET6, host, &addr6) == 1) {
-        static const uint8_t loopback[16] = { [15] = 1 };
-        const uint8_t *b = (const uint8_t *)&addr6;
-        return memcmp(b, loopback, sizeof(loopback)) == 0 ||
-               (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || // fe80::/10 link-local
-               (b[0] & 0xFE) == 0xFC;                     // fc00::/7 unique local
     }
 
     return is_local_network_hostname(host);

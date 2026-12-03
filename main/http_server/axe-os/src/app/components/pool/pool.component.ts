@@ -41,6 +41,7 @@ export class PoolComponent implements OnInit {
 
   public showPassword: boolean[] = [];
   public showAdvancedOptions: boolean[] = [];
+  public poolInsecure: boolean[] = [];
   public activeCardIndex: number | null = 0;
 
   public tlsOptions: ITlsOption[] = [
@@ -108,6 +109,7 @@ export class PoolComponent implements OnInit {
         const poolsFormGroups = orderedList.map((pool: any) => {
           this.showPassword[pool.id] = false;
           this.showAdvancedOptions[pool.id] = false;
+          this.poolInsecure[pool.id] = pool.stratumInsecure === 1;
 
           return this.fb.group({
             id: [pool.id],
@@ -130,7 +132,6 @@ export class PoolComponent implements OnInit {
             stratumCert: [pool.stratumCert || ''],
             stratumDecodeCoinbase: [pool.stratumDecodeCoinbase == true, [Validators.required]],
             stratumShareWarning: [pool.stratumShareWarning == true, [Validators.required]],
-            stratumInsecure: [pool.stratumInsecure || 0],
             stratumV2ChannelType: [pool.stratumV2ChannelType || 'extended'],
             stratumV2AuthorityPubkey: [pool.stratumV2AuthorityPubkey || '', [this.base58Validator()]],
             stratumV2RequireAuth: [pool.stratumV2RequireAuth == true]
@@ -200,7 +201,6 @@ export class PoolComponent implements OnInit {
         stratumCert: [''],
         stratumDecodeCoinbase: [true, [Validators.required]],
         stratumShareWarning: [true, [Validators.required]],
-        stratumInsecure: [0],
         stratumV2ChannelType: ['extended'],
         stratumV2AuthorityPubkey: ['', [this.base58Validator()]],
         stratumV2RequireAuth: [false]
@@ -209,6 +209,7 @@ export class PoolComponent implements OnInit {
       this.poolsArray.push(poolGroup);
       this.showPassword[nextId] = false;
       this.showAdvancedOptions[nextId] = false;
+      this.poolInsecure[nextId] = false;
 
       this.setupTlsValidationForIndex(nextId);
       this.activeCardIndex = nextId; // Expand newly added pool
@@ -230,6 +231,7 @@ export class PoolComponent implements OnInit {
 
     const oldTotal = this.poolsArray.length;
     this.poolsArray.removeAt(index);
+    this.poolInsecure.splice(index, 1);
     this.pendingDeletePoolIds.push(oldTotal - 1);
 
     this.poolsArray.controls.forEach((ctrl, newIdx) => {
@@ -296,12 +298,8 @@ export class PoolComponent implements OnInit {
   private refreshInsecureFlags() {
     this.systemService.getInfo(this.uri).pipe(first()).subscribe({
       next: info => {
-        for (const poolGroup of this.poolsArray.controls) {
-          const saved = info.pools?.find(p =>
-            p.stratumURL === poolGroup.get('stratumURL')?.value &&
-            p.stratumPort === Number(poolGroup.get('stratumPort')?.value));
-          poolGroup.get('stratumInsecure')?.setValue(saved?.stratumInsecure || 0);
-        }
+        this.poolInsecure = this.poolsArray.controls.map(poolGroup =>
+          info.pools?.find(p => p.id === poolGroup.get('id')?.value)?.stratumInsecure === 1);
         this.cdr.markForCheck();
       },
       error: () => { }
@@ -416,16 +414,6 @@ export class PoolComponent implements OnInit {
     return userValue.includes(this.DEFAULT_BITCOIN_ADDRESS);
   }
 
-  isInsecureSv1(index: number): boolean {
-    if (!this.poolsArray) return false;
-    const poolGroup = this.poolsArray.at(index);
-    if (!poolGroup) return false;
-    // backend flag covers the saved host; live protocol/TLS check hides it as soon as the user fixes it
-    return poolGroup.get('stratumInsecure')?.value === 1 &&
-      poolGroup.get('stratumProtocol')?.value !== 'SV2' &&
-      poolGroup.get('stratumTLS')?.value === 0;
-  }
-
   isAnyPoolUsingDefaultAddress(): boolean {
     if (!this.form || !this.poolsArray) return false;
     for (let i = 0; i < this.poolsArray.length; i++) {
@@ -495,6 +483,8 @@ export class PoolComponent implements OnInit {
     const showAdvB = this.showAdvancedOptions[toIndex] ?? false;
     this.showAdvancedOptions[fromIndex] = showAdvB;
     this.showAdvancedOptions[toIndex] = showAdvA;
+
+    [this.poolInsecure[fromIndex], this.poolInsecure[toIndex]] = [this.poolInsecure[toIndex], this.poolInsecure[fromIndex]];
 
     if (this.activeCardIndex === fromIndex) {
       this.activeCardIndex = toIndex;

@@ -214,23 +214,28 @@ describe('PoolComponent', () => {
     expect(getWarning()).toBeFalse();
   });
 
-  it('should warn about unencrypted Stratum V1 only when the backend flags the pool', () => {
+  it('should warn about unencrypted Stratum V1 from the backend flag, updated only on save', () => {
     const pool = component.poolsArray.at(0);
     const getWarning = () =>
       (fixture.nativeElement as HTMLElement).textContent?.includes('Unencrypted Stratum V1');
 
-    expect(component.isInsecureSv1(0)).toBeTrue();
-    expect(component.isInsecureSv1(1)).toBeFalse();
+    expect(component.poolInsecure).toEqual([true, false]);
     expect(getWarning()).toBeTrue();
 
     pool.get('stratumTLS')?.setValue(1);
-    expect(component.isInsecureSv1(0)).toBeFalse();
-    pool.get('stratumTLS')?.setValue(0);
-
-    pool.get('stratumProtocol')?.setValue('SV2');
-    expect(component.isInsecureSv1(0)).toBeFalse();
     fixture.detectChanges();
-    expect(getWarning()).toBeFalse();
+    expect(getWarning()).toBeTrue();
+
+    systemServiceSpy.getInfo.and.returnValue(of({ pools: [{ id: 0, stratumInsecure: 0 }, { id: 1, stratumInsecure: 1 }] } as any));
+    component.updateSystem();
+    expect(systemServiceSpy.updateSystem.calls.mostRecent().args[1].pools[0].stratumInsecure).toBeUndefined();
+    expect(component.poolInsecure).toEqual([false, true]);
+
+    component.movePool(0, 1);
+    expect(component.poolInsecure).toEqual([true, false]);
+
+    component.deletePool(0);
+    expect(component.poolInsecure).toEqual([false]);
   });
 });
 
