@@ -256,15 +256,64 @@ static bool is_local_network_hostname(const char *host_str) {
         ".localhost"    // RFC 6761
     };
 
+    // A trailing dot is legal DNS syntax (pool.local.), ignore it for the suffix match
     size_t host_len = strlen(host_str);
+    if (host_str[host_len - 1] == '.') {
+        host_len--;
+    }
+
     for (size_t i = 0; i < sizeof(local_suffixes) / sizeof(local_suffixes[0]); i++) {
         size_t suffix_len = strlen(local_suffixes[i]);
-        if (host_len > suffix_len && strcasecmp(host_str + host_len - suffix_len, local_suffixes[i]) == 0) {
+        if (host_len > suffix_len && strncasecmp(host_str + host_len - suffix_len, local_suffixes[i], suffix_len) == 0) {
             return true;
         }
     }
 
     return false;
+}
+
+// A host on the user's own network: private, loopback or link-local address, or a local-only name
+bool is_local_network_host(const char *host)
+{
+    if (host == NULL) {
+        return false;
+    }
+
+    // Strip brackets from an IPv6 literal like [fe80::1]
+    char unbracketed[INET6_ADDRSTRLEN];
+    size_t len = strlen(host);
+    if (len > 2 && host[0] == '[' && host[len - 1] == ']' && len - 2 < sizeof(unbracketed)) {
+        memcpy(unbracketed, host + 1, len - 2);
+        unbracketed[len - 2] = '\0';
+        host = unbracketed;
+    }
+
+    struct in_addr addr;
+    bool is_ipv4 = inet_pton(AF_INET, host, &addr) == 1;
+
+    struct in6_addr addr6;
+    if (!is_ipv4 && inet_pton(AF_INET6, host, &addr6) == 1) {
+        static const uint8_t loopback[16] = { [15] = 1 };
+        static const uint8_t v4_mapped[12] = { [10] = 0xFF, [11] = 0xFF };
+        const uint8_t *b = (const uint8_t *)&addr6;
+        if (memcmp(b, v4_mapped, sizeof(v4_mapped)) != 0) {
+            return memcmp(b, loopback, sizeof(loopback)) == 0 ||
+                   (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || // fe80::/10 link-local
+                   (b[0] & 0xFE) == 0xFC;                     // fc00::/7 unique local
+        }
+        // IPv4-mapped (::ffff:192.168.1.1) follows the IPv4 rules
+        memcpy(&addr.s_addr, b + 12, sizeof(addr.s_addr));
+        is_ipv4 = true;
+    }
+
+    if (is_ipv4) {
+        uint32_t ip = ntohl(addr.s_addr);
+        return ip_in_private_range(addr.s_addr) == ESP_OK ||
+               (ip >> 24) == 127 ||    // 127.0.0.0/8 loopback
+               (ip >> 16) == 0xA9FE;   // 169.254.0.0/16 link-local
+    }
+
+    return is_local_network_hostname(host);
 }
 
 esp_err_t is_network_allowed(httpd_req_t * req)
