@@ -108,9 +108,8 @@ bzm_bringup_outcome_t fixture_clock_step(bzm_bringup_state_t *state, const bzm_b
     return BZM_BRINGUP_GOOD;
 }
 
-static void submit(bzm_device_t *device, asic_job_t *job)
+static void submit_row(bzm_device_t *device, asic_job_t *job)
 {
-    CHECK(bzm_driver_job_frequency_ms(device) == 0);
     unsigned sleeps = fixture.sleeps, polls = fixture.polls, writes = fixture.writes;
     uint16_t engine = REACTOR.next_engine;
     fixture.now += 1000; // Generate the next header while UART sends the previous one.
@@ -122,6 +121,12 @@ static void submit(bzm_device_t *device, asic_job_t *job)
     CHECK(fixture.sleeps == sleeps && fixture.polls == polls + 1 && fixture.writes > writes);
     CHECK(REACTOR.next_engine == (engine + 1) % BZM_ENGINE_ROWS);
     CHECK(REACTOR.assignments[engine].active);
+}
+
+static void submit(bzm_device_t *device, asic_job_t *job)
+{
+    CHECK(bzm_driver_job_frequency_ms(device) == 0);
+    submit_row(device, job);
 }
 
 static bzm_raw_result_t response(size_t engine)
@@ -242,14 +247,13 @@ int main(void)
     int64_t last_row[BZM_ENGINE_ROWS];
     for (size_t i = 0; i < BZM_ENGINE_ROWS; ++i) last_row[i] = started;
     for (size_t i = 0; i < 3 * BZM_ENGINE_ROWS; ++i) {
-        fixture.now = BZM_STATE->refresh_at_us - 1;
-        CHECK(bzm_driver_job_frequency_ms(&device) == 1);
-        ++fixture.now;
-        CHECK(bzm_driver_job_frequency_ms(&device) == 0);
+        double stagger_ms = bzm_driver_job_frequency_ms(&device);
+        CHECK(stagger_ms > 1710 && stagger_ms < 1720);
+        fixture.now += (int64_t)(stagger_ms * 1000.0);
         size_t row = REACTOR.next_engine;
         size_t bytes = fixture.bytes;
         unsigned before_drains = fixture.drains;
-        submit(&device, &job);
+        submit_row(&device, &job);
         CHECK(fixture.now - last_row[row] < lifetime_us * 85 / 100);
         last_row[row] = fixture.now;
         CHECK(fixture.bytes == bytes + 462 && fixture.drains == before_drains + 1);
@@ -257,6 +261,17 @@ int main(void)
         CHECK(bzm_driver_job_frequency_ms(&device) > 1710);
         CHECK(bzm_driver_job_frequency_ms(&device) < 1720);
     }
+
+    // A clean_jobs flag on the submitted template triggers invalidation and refill.
+    bzm_raw_result_t pre_clean = response(0);
+    job.clean_jobs = true;
+    submit_row(&device, &job);
+    job.clean_jobs = false;
+    bzm_result_t check_clean;
+    CHECK(!bzm_reactor_map_result(&REACTOR, &pre_clean, &check_clean));
+    CHECK(REFILL_REMAINING == BZM_ENGINE_ROWS - 1);
+    while (REFILL_REMAINING) submit(&device, &job);
+    CHECK(bzm_driver_job_frequency_ms(&device) > 1700);
 
     bzm_raw_result_t old[BZM_ENGINE_ROWS];
     for (size_t i = 0; i < BZM_ENGINE_ROWS; ++i) old[i] = response(i);

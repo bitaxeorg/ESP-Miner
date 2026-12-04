@@ -68,7 +68,6 @@ typedef struct {
     uint32_t work_replacement_completed; // Protected by REACTOR_LOCK.
     uint16_t work_replacement_remaining;
     uint16_t refill_remaining;
-    int64_t refresh_at_us;
     void (*request_work)(void *context);
     void *request_work_context;
     bzm_result_dedup_t result_dedup;
@@ -166,7 +165,6 @@ static void reset_result_dedup(void)
 static void start_work_replacement_locked(uint16_t remaining)
 {
     REFILL_REMAINING = remaining;
-    BZM_STATE->refresh_at_us = 0;
     BZM_STATE->work_replacement_remaining = remaining;
     if (remaining != 0) {
         atomic_fetch_add_explicit(
@@ -223,7 +221,6 @@ static bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
         pthread_mutex_unlock(&REACTOR_LOCK);
         return false;
     }
-    int64_t dispatch_started_us = bzm_now_us();
     bool results_were_quarantined =
         bzm_reactor_results_quarantined(&REACTOR);
 
@@ -256,11 +253,6 @@ static bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
             &WORK_REPLACEMENT_GENERATION, memory_order_relaxed);
     if (status == BZM_ASSIGN_OK && REFILL_REMAINING != 0)
         --REFILL_REMAINING;
-    /* Begin staggered renewal immediately after a full refill. Waiting a whole
-     * row lifetime first would let later rows run out before their next turn. */
-    if (status == BZM_ASSIGN_OK && REFILL_REMAINING == 0)
-        BZM_STATE->refresh_at_us = dispatch_started_us +
-            work_refresh_interval_us() / REACTOR.config.engine_count;
     if (status == BZM_ASSIGN_OK && results_were_quarantined &&
         !bzm_reactor_results_quarantined(&REACTOR)) {
         /* A clean Stratum job makes every pre-flush result unsubmitable.
@@ -309,7 +301,6 @@ bool bzm_driver_clear_work(bzm_device_t * state)
          * also count toward any startup/PLL replacement already in progress;
          * frequent pool notifications must not restart that synchronization. */
         if (INITIALIZED) REFILL_REMAINING = REACTOR.config.engine_count;
-        BZM_STATE->refresh_at_us = 0;
     }
     pthread_mutex_unlock(&REACTOR_LOCK);
     if (!cleared) {
@@ -347,9 +338,12 @@ double bzm_driver_job_frequency_ms(bzm_device_t *state)
     double interval_ms = BZM_IDLE_CHECK_INTERVAL_MS;
     if (INITIALIZED && !bzm_driver_has_io_fault() &&
         (!DRIVER_TRANSPORT_READY || DRIVER_BRINGUP.running)) {
-        int64_t remaining_us = BZM_STATE->refresh_at_us - bzm_now_us();
-        interval_ms = REFILL_REMAINING != 0 || remaining_us <= 0 ? 0 :
-                      (double)((remaining_us + 999) / 1000);
+        if (REFILL_REMAINING != 0) {
+            interval_ms = 0;
+        } else {
+            int64_t stagger_us = work_refresh_interval_us() / REACTOR.config.engine_count;
+            interval_ms = stagger_us > 1000 ? (double)stagger_us / 1000.0 : 1.0;
+        }
     }
     pthread_mutex_unlock(&REACTOR_LOCK);
     return interval_ms;
@@ -1262,6 +1256,7 @@ const bzm_result_t *bzm_driver_process_result(bzm_device_t *state)
 void bzm_driver_submit_job(bzm_device_t *state, const asic_job_t *job)
 {
     if (driver_state_load() == NULL || state == NULL || job == NULL) return;
+    if (job->clean_jobs && !bzm_driver_clear_work(state)) return;
     unsigned epoch = atomic_load_explicit(&BZM_STATE->work_epoch, memory_order_acquire);
     while (state->initialized && !bzm_driver_has_io_fault() &&
            (state->can_submit == NULL || state->can_submit(state->context)) &&

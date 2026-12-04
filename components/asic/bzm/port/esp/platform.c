@@ -11,7 +11,7 @@
 #include "driver/uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "psa/crypto.h"
+#include "utils.h"
 #include <stdio.h>
 
 static bzm_status_t esp_err_to_bzm(esp_err_t err)
@@ -52,9 +52,7 @@ static void release(void *ctx, void *ptr) { (void)ctx; heap_caps_free(ptr); }
 static bzm_status_t sha256(void *ctx, const uint8_t *data, size_t size, uint8_t digest[32])
 {
     (void)ctx;
-    size_t written = 0;
-    psa_status_t status = psa_hash_compute(PSA_ALG_SHA_256, data, size, digest, 32, &written);
-    return status == PSA_SUCCESS && written == 32 ? BZM_OK : BZM_ERR_IO;
+    return sha256_bin(data, size, digest) ? BZM_OK : BZM_ERR_IO;
 }
 static void log_message(void *ctx, char level, const char *tag, const char *format, va_list args)
 {

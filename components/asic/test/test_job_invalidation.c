@@ -21,6 +21,8 @@ typedef struct {
     bzm_raw_result_t responses[JOB_PIPELINE_HARNESS_MAX_JOBS];
     uint16_t slots[JOB_PIPELINE_HARNESS_MAX_JOBS];
     size_t sent;
+    size_t clears;
+    size_t clears_before_send[JOB_PIPELINE_HARNESS_MAX_JOBS];
 } invalidation_fixture_t;
 
 static bool accept_work(void *context, const bzm_work_t *work)
@@ -30,20 +32,15 @@ static bool accept_work(void *context, const bzm_work_t *work)
     return true;
 }
 
-static void clear_work(void *context)
-{
-    invalidation_fixture_t *fixture = context;
-    if (fixture->bonanza) {
-        TEST_ASSERT_TRUE(bzm_reactor_invalidate_work(&fixture->reactor));
-    } else {
-        bm13xx_clear_work(&fixture->bitmain_store);
-    }
-}
-
 static void send_work(void *context, const asic_job_t *job)
 {
     invalidation_fixture_t *fixture = context;
     if (fixture->bonanza) {
+        if (job->clean_jobs) {
+            TEST_ASSERT_TRUE(bzm_reactor_invalidate_work(&fixture->reactor));
+            fixture->clears++;
+        }
+        fixture->clears_before_send[fixture->sent] = fixture->clears;
         bzm_work_t work;
         TEST_ASSERT_EQUAL(BZM_ASSIGN_OK, bzm_reactor_assign(&fixture->reactor, job, &work));
         fixture->responses[fixture->sent] = (bzm_raw_result_t){
@@ -51,6 +48,7 @@ static void send_work(void *context, const asic_job_t *job)
             .sequence_id = work.logical_sequence << 2, .time = 16, .status = 8,
         };
     } else {
+        fixture->clears_before_send[fixture->sent] = fixture->clears;
         fixture->slots[fixture->sent] = asic_job_store_claim(&fixture->bitmain_store, job);
     }
     fixture->sent++;
@@ -104,8 +102,8 @@ static job_pipeline_harness_config_t fixture_config(invalidation_fixture_t *fixt
 {
     return (job_pipeline_harness_config_t){
         .asic_initialized = true, .job_frequency_ms = 1,
-        .driver_managed_work = fixture->bonanza, .packet_midstates = fixture->bonanza ? 4 : 1,
-        .on_send = send_work, .on_clear = clear_work, .context = fixture,
+        .packet_midstates = fixture->bonanza ? 4 : 1,
+        .on_send = send_work, .context = fixture,
     };
 }
 
@@ -128,8 +126,8 @@ TEST_CASE("clean activation retires old BZM results and preserves Bitmain slots"
         job_pipeline_harness_result_t result;
         job_pipeline_harness_run(fixture_config(fixture), events, 2, &result);
         TEST_ASSERT_EQUAL_UINT32(2, result.job_count);
-        TEST_ASSERT_EQUAL_UINT32(fixture->bonanza ? 1 : 0, result.clears_before_send[0]);
-        TEST_ASSERT_EQUAL_UINT32(fixture->bonanza ? 2 : 0, result.clears_before_send[1]);
+        TEST_ASSERT_EQUAL_UINT32(fixture->bonanza ? 1 : 0, fixture->clears_before_send[0]);
+        TEST_ASSERT_EQUAL_UINT32(fixture->bonanza ? 2 : 0, fixture->clears_before_send[1]);
         TEST_ASSERT_EQUAL(!fixture->bonanza, result_valid(fixture, 0, NULL));
         asic_job_t job;
         TEST_ASSERT_TRUE(result_valid(fixture, 1, &job));
@@ -152,7 +150,7 @@ TEST_CASE("non-clean notifications preserve prior BZM and Bitmain work and targe
         job_pipeline_harness_result_t result;
         job_pipeline_harness_run(fixture_config(fixture), events, 3, &result);
         TEST_ASSERT_EQUAL_UINT32(2, result.job_count);
-        TEST_ASSERT_EQUAL_UINT32(result.clears_before_send[0], result.clears_before_send[1]);
+        TEST_ASSERT_EQUAL_UINT32(fixture->clears_before_send[0], fixture->clears_before_send[1]);
         asic_job_t job;
         TEST_ASSERT_TRUE(result_valid(fixture, 0, &job));
         TEST_ASSERT_EQUAL_STRING("old", job.job_id);
@@ -178,8 +176,8 @@ TEST_CASE("refresh wakes cached work without invalidation and waits for an initi
     TEST_ASSERT_EQUAL_UINT32(2, result.job_count);
     TEST_ASSERT_EQUAL_UINT32(portMAX_DELAY, result.wait_ticks[0]);
     TEST_ASSERT_EQUAL_STRING("old", result.jobs[1]->job_id);
-    TEST_ASSERT_EQUAL_UINT32(1, result.clear_count);
-    TEST_ASSERT_EQUAL_UINT32(result.clears_before_send[0], result.clears_before_send[1]);
+    TEST_ASSERT_EQUAL_UINT32(1, fixture->clears);
+    TEST_ASSERT_EQUAL_UINT32(fixture->clears_before_send[0], fixture->clears_before_send[1]);
     TEST_ASSERT_NOT_EQUAL(result.jobs[0]->version, result.jobs[1]->version);
     TEST_ASSERT_TRUE(result_valid(fixture, 0, NULL));
     TEST_ASSERT_TRUE(result_valid(fixture, 1, NULL));

@@ -304,7 +304,7 @@ static bool self_test_should_run()
 
 esp_err_t self_test_init(GlobalState * GLOBAL_STATE)
 {
-    if (!GLOBAL_STATE->DEVICE_CONFIG.family.asic.self_test_supported) {
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.self_test_unsupported) {
         ESP_LOGI(TAG, "Self-test is not supported on %s", GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
         return ESP_OK;
     }

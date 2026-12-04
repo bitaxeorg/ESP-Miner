@@ -473,6 +473,9 @@ static esp_err_t TPS546_write_vout_limit_ratios(float vout_command)
 
 /*--- Public TPS546 functions ---*/
 
+/**
+ * @brief Set up the TPS546 regulator and turn it on
+*/
 esp_err_t TPS546_init(TPS546_CONFIG config)
 {
     uint8_t u8_value = 0;
@@ -682,11 +685,16 @@ static void tps546_write_vout_bounds(void)
     smb_write_word(PMBUS_VOUT_MIN, float_2_ulinear16(tps546_config.TPS546_INIT_VOUT_MIN));
 }
 
+/**
+ * @brief Set all the relevant config registers for normal operation 
+*/
 void TPS546_write_entire_config(void)
 {
     
     ESP_LOGI(TAG, "---Writing new config values to TPS546---");
 
+        // ON_OFF_CONFIG
+    //u8_value = (ON_OFF_CONFIG_DELAY | ON_OFF_CONFIG_POLARITY | ON_OFF_CONFIG_CP | ON_OFF_CONFIG_CMD | ON_OFF_CONFIG_PU);
     uint8_t u8_value = (ON_OFF_CONFIG_DELAY | ON_OFF_CONFIG_POLARITY | ON_OFF_CONFIG_CMD | ON_OFF_CONFIG_PU);
     if (tps546_config.TPS546_USE_ENABLE_PIN) u8_value |= ON_OFF_CONFIG_CP;
     ESP_LOGI(TAG, "Setting ON_OFF_CONFIG: %02X", u8_value);

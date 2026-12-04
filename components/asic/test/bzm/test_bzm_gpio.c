@@ -13,7 +13,7 @@ static int levels[49];
 static uint32_t pwm_duty;
 static bool pwm_running;
 static esp_err_t duty_error, update_error;
-static bool trip_on_duty;
+static bool trip_on_duty, in_isr;
 static int64_t clock_us;
 static esp_timer_cb_t timer_callback;
 static gpio_isr_t handlers[49];
@@ -37,12 +37,16 @@ static esp_err_t gpio_test_timer(const ledc_timer_config_t *c)
 static esp_err_t gpio_test_channel(const ledc_channel_config_t *c)
 { ++hardware_calls; TEST_ASSERT_EQUAL_INT(expected_pins.fan_pwm, c->gpio_num); pwm_duty = c->duty; return ESP_OK; }
 static esp_err_t gpio_test_stop(ledc_mode_t mode, ledc_channel_t channel, uint32_t idle)
-{ ++hardware_calls; (void)mode; (void)channel; TEST_ASSERT_EQUAL_UINT32(0, idle); pwm_running = false; return ESP_OK; }
+{ TEST_ASSERT_FALSE(in_isr); ++hardware_calls; (void)mode; (void)channel; TEST_ASSERT_EQUAL_UINT32(0, idle); pwm_running = false; return ESP_OK; }
 static esp_err_t gpio_test_duty(ledc_mode_t mode, ledc_channel_t channel, uint32_t duty)
 {
     ++hardware_calls;
     (void)mode; (void)channel;
-    if (trip_on_duty) handlers[expected_pins.asic_trip](NULL);
+    if (trip_on_duty) {
+        in_isr = true;
+        handlers[expected_pins.asic_trip](NULL);
+        in_isr = false;
+    }
     if (duty_error != ESP_OK) return duty_error;
     pwm_duty = duty;
     return ESP_OK;
@@ -99,7 +103,7 @@ static void gpio_fixture_with_pins(const BzmPins *config)
     memset(handlers, 0, sizeof(handlers));
     configured_mask = hardware_calls = 0;
     expected_pins = *config;
-    ready = pwm_ready = pins_bound = false;
+    ready = pwm_ready = pins_bound = fan_stop_pending = false;
     fault = BZM_CONTROL_FAULT_NONE;
     tach_sample_us = 0;
     tach_edges = fan_rpm = 0;
@@ -107,7 +111,7 @@ static void gpio_fixture_with_pins(const BzmPins *config)
     duty_error = update_error = start_timer_error = ESP_OK;
     deleted_timers = 0;
     monitor_timer = NULL;
-    trip_on_duty = false;
+    trip_on_duty = in_isr = false;
     clock_us = 1000000;
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_init(config));
 }
@@ -253,7 +257,14 @@ TEST_CASE("Bonanza 1004 trip interrupt cuts power and latches even a brief trip"
 {
     gpio_fixture();
     enable_outputs();
+    in_isr = true;
     handlers[expected_pins.asic_trip](NULL); /* Pulse has already ended. */
+    in_isr = false;
+    TEST_ASSERT_EQUAL_INT(0, levels[expected_pins.asic_reset]);
+    TEST_ASSERT_EQUAL_INT(0, levels[expected_pins.enable_5v]);
+    TEST_ASSERT_EQUAL_INT(0, levels[expected_pins.core_enable]);
+    TEST_ASSERT_TRUE(pwm_running); /* LEDC stop is deferred out of ISR context. */
+    timer_callback(NULL);
     assert_safe();
     bzm_control_status_t status;
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_status(&status));
@@ -286,7 +297,10 @@ TEST_CASE("Bonanza 1004 tolerates reset-held power-up edges but rejects an asser
     TEST_ASSERT_TRUE(status.five_volt_enabled);
     TEST_ASSERT_TRUE(status.asic_reset_asserted);
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_reset(true));
+    in_isr = true;
     handlers[expected_pins.asic_trip](NULL);
+    in_isr = false;
+    timer_callback(NULL);
     assert_safe();
 
     gpio_fixture();
@@ -342,7 +356,10 @@ TEST_CASE("Bonanza GPIO uses configured pins for outputs fan status and trip pro
     TEST_ASSERT_TRUE(status.core_enabled);
     TEST_ASSERT_TRUE(status.five_volt_enabled);
     TEST_ASSERT_FALSE(status.asic_reset_asserted);
+    in_isr = true;
     handlers[remapped.asic_trip](NULL);
+    in_isr = false;
+    timer_callback(NULL);
     assert_safe();
     levels[remapped.core_power_good] = 1;
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, gpio_test_clear(&status));
@@ -386,7 +403,10 @@ TEST_CASE("Bonanza GPIO retains its map and rejects retargeting after initializa
     enable_outputs();
     TEST_ASSERT_EQUAL_INT(1, levels[expected_pins.asic_reset]);
     TEST_ASSERT_EQUAL_INT(0, levels[config.asic_reset]);
+    in_isr = true;
     handlers[expected_pins.asic_trip](NULL);
+    in_isr = false;
+    timer_callback(NULL);
     assert_safe();
 }
 

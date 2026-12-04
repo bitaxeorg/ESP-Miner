@@ -15,7 +15,7 @@
 #define HASHRATE_UNIT 0x100000uLL // Hashrate register unit (2^20 hashes)
 
 #define POLL_RATE 1000
-#define HASHRATE_1M_SIZE (60000 / POLL_RATE)  // 60 one-second samples
+#define HASHRATE_1M_SIZE (60000 / POLL_RATE)  // 12
 #define HASHRATE_10M_SIZE 10
 #define HASHRATE_1H_SIZE 6
 #define DIV_10M (HASHRATE_1M_SIZE)
@@ -29,6 +29,17 @@ static float hashrate_1h_prev;
 static float hashrate_1h[HASHRATE_1H_SIZE];
 
 static const char *TAG = "hashrate_monitor";
+
+static float sum_hashrates(measurement_t * measurement, int asic_count)
+{
+    if (asic_count == 1) return measurement[0].hashrate;
+
+    float total = 0;
+    for (int asic_nr = 0; asic_nr < asic_count; asic_nr++) {
+        total += measurement[asic_nr].hashrate;
+    }
+    return total;
+}
 
 void hashrate_monitor_reset_measurements(void *pvParameters)
 {
@@ -143,30 +154,17 @@ void hashrate_monitor_task(void *pvParameters)
     HASHRATE_MONITOR_MODULE->total_measurement = heap_caps_malloc(asic_count * sizeof(measurement_t), MALLOC_CAP_SPIRAM);
     measurement_t* data = heap_caps_malloc(asic_count * hash_domains * sizeof(measurement_t), MALLOC_CAP_SPIRAM);
     HASHRATE_MONITOR_MODULE->domain_measurements = heap_caps_malloc(asic_count * sizeof(measurement_t*), MALLOC_CAP_SPIRAM);
-    HASHRATE_MONITOR_MODULE->error_measurement = heap_caps_malloc(asic_count * sizeof(measurement_t), MALLOC_CAP_SPIRAM);
-    if (!HASHRATE_MONITOR_MODULE->total_measurement || !data || !HASHRATE_MONITOR_MODULE->domain_measurements ||
-        !HASHRATE_MONITOR_MODULE->error_measurement) {
-        heap_caps_free(HASHRATE_MONITOR_MODULE->total_measurement);
-        heap_caps_free(data);
-        heap_caps_free(HASHRATE_MONITOR_MODULE->domain_measurements);
-        heap_caps_free(HASHRATE_MONITOR_MODULE->error_measurement);
-        HASHRATE_MONITOR_MODULE->total_measurement = NULL;
-        HASHRATE_MONITOR_MODULE->domain_measurements = NULL;
-        HASHRATE_MONITOR_MODULE->error_measurement = NULL;
-        ESP_LOGE(TAG, "Hashrate monitor allocation failed");
-        vTaskDelete(NULL);
-        return;
-    }
     for (size_t asic_nr = 0; asic_nr < asic_count; asic_nr++) {
         HASHRATE_MONITOR_MODULE->domain_measurements[asic_nr] = data + (asic_nr * hash_domains);
     }
+    HASHRATE_MONITOR_MODULE->error_measurement = heap_caps_malloc(asic_count * sizeof(measurement_t), MALLOC_CAP_SPIRAM);
 
     pthread_mutex_init(&HASHRATE_MONITOR_MODULE->lock, NULL);
-    memset(HASHRATE_MONITOR_MODULE->total_measurement, 0, asic_count * sizeof(measurement_t));
-    memset(data, 0, asic_count * hash_domains * sizeof(measurement_t));
-    memset(HASHRATE_MONITOR_MODULE->error_measurement, 0, asic_count * sizeof(measurement_t));
+    HASHRATE_MONITOR_MODULE->is_initialized = true;
+
+    hashrate_monitor_reset_measurements(GLOBAL_STATE);
+
     init_averages();
-    atomic_store_explicit(&HASHRATE_MONITOR_MODULE->is_initialized, true, memory_order_release);
 
     bool was_asic_initialized = false;
     TickType_t taskWakeTime = xTaskGetTickCount();
@@ -182,22 +180,34 @@ void hashrate_monitor_task(void *pvParameters)
         }
         was_asic_initialized = is_asic_initialized;
 
-        asic_hashrate_sample_t sample = {0};
+        float interval_hashrate = 0.0f;
         if (is_asic_initialized) {
-            ASIC_read_registers(GLOBAL_STATE);
-            vTaskDelay(100 / portTICK_PERIOD_MS);
+            if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BZM) {
+                float current_hashrate = 0.0f;
+                bool interval_valid = ASIC_sample_hashrate(GLOBAL_STATE, &interval_hashrate, &current_hashrate);
+                SYSTEM_MODULE->current_hashrate = current_hashrate;
+                SYSTEM_MODULE->error_percentage = 0;
+                if (interval_valid) update_hashrate_averages(SYSTEM_MODULE, interval_hashrate);
+            } else {
+                ASIC_read_registers(GLOBAL_STATE);
+                vTaskDelay(100 / portTICK_PERIOD_MS);
 
-            sample = ASIC_sample_hashrate(GLOBAL_STATE);
-            SYSTEM_MODULE->error_percentage = sample.interval_hashrate > 0
-                ? sample.error_hashrate / sample.interval_hashrate * 100.f : 0;
+                pthread_mutex_lock(&HASHRATE_MONITOR_MODULE->lock);
+                float current_hashrate = sum_hashrates(HASHRATE_MONITOR_MODULE->total_measurement, asic_count);
+                float error_hashrate = sum_hashrates(HASHRATE_MONITOR_MODULE->error_measurement, asic_count);
+                pthread_mutex_unlock(&HASHRATE_MONITOR_MODULE->lock);
+
+                interval_hashrate = current_hashrate;
+                SYSTEM_MODULE->current_hashrate = current_hashrate;
+                SYSTEM_MODULE->error_percentage = current_hashrate > 0 ? error_hashrate / current_hashrate * 100.f : 0;
+
+                if (current_hashrate > 0.0f) update_hashrate_averages(SYSTEM_MODULE, current_hashrate);
+            }
+        } else {
+            SYSTEM_MODULE->current_hashrate = 0;
         }
 
-        SYSTEM_MODULE->current_hashrate = sample.current_hashrate;
-        if (sample.interval_valid) {
-            update_hashrate_averages(SYSTEM_MODULE, sample.interval_hashrate);
-        }
-
-        SYSTEM_noinit_update(SYSTEM_MODULE, sample.interval_hashrate);
+        SYSTEM_noinit_update(SYSTEM_MODULE, interval_hashrate);
 
         vTaskDelayUntil(&taskWakeTime, POLL_RATE / portTICK_PERIOD_MS);
     }

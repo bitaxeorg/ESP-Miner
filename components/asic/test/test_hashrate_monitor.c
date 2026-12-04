@@ -14,7 +14,7 @@
 #include "main/global_state.h"
 #include "asic.h"
 
-static unsigned allocations, fail_allocation, outstanding, deletes;
+static unsigned allocations, fail_allocation, outstanding;
 static unsigned average_scan_checks;
 static int monitor_isnan(float value)
 {
@@ -40,11 +40,10 @@ static void monitor_free(void *memory)
 {
     if (memory) { --outstanding; free(memory); }
 }
-static void monitor_delete(TaskHandle_t task) { (void)task; ++deletes; }
 static void monitor_noinit(SystemModule *system, float interval_hashrate);
 static void monitor_delay(TickType_t ticks);
 static void monitor_delay_until(TickType_t *wake, TickType_t ticks);
-static asic_hashrate_sample_t monitor_sample_hashrate(GlobalState *s);
+static bool monitor_sample_hashrate(GlobalState *s, float *interval_hashrate, float *current_hashrate);
 static void monitor_read(GlobalState *s);
 esp_err_t monitor_total_measurement(GlobalState *s, uint8_t asic, asic_domain_measurement_t *measurement);
 esp_err_t monitor_domain_measurement(GlobalState *s, uint8_t asic, uint8_t domain,
@@ -58,7 +57,6 @@ esp_err_t monitor_domain_measurement(GlobalState *s, uint8_t asic, uint8_t domai
 #define ASIC_get_asic_measurement monitor_total_measurement
 #define SYSTEM_noinit_update monitor_noinit
 #define vTaskDelay monitor_delay
-#define vTaskDelete monitor_delete
 #undef vTaskDelayUntil
 #define vTaskDelayUntil monitor_delay_until
 #define hashrate_monitor_task monitor_task
@@ -129,13 +127,15 @@ static float monitor_domain_rate(GlobalState *s, uint8_t asic, uint8_t domain)
 }
 
 #undef ASIC_sample_hashrate
-static asic_hashrate_sample_t monitor_sample_hashrate(GlobalState *s)
+static uint32_t credits(unsigned asic, unsigned domain);
+static bool monitor_sample_hashrate(GlobalState *s, float *interval_hashrate, float *current_hashrate)
 {
-    if (!from_shares) return ASIC_sample_hashrate(s);
-
-    asic_hashrate_sample_t result = {0};
+    *interval_hashrate = 0.0f;
+    *current_hashrate = 0.0f;
+    bool interval_valid = false;
     for (unsigned a = 0; a < test_asics; ++a) {
         for (unsigned d = 0; d <= test_domains; ++d) {
+            counters[a][d] += credits(a, d);
             bzm_hashrate_t *rate = &software_rates[a][d];
             if (s->SYSTEM_MODULE.mining_paused) {
                 rate->baseline_valid = false;
@@ -145,13 +145,13 @@ static asic_hashrate_sample_t monitor_sample_hashrate(GlobalState *s)
             bool valid = bzm_hashrate_sample(rate, counters[a][d],
                                              (uint64_t)(sample + 1) * 1000000, &interval);
             if (d == 0) {
-                result.interval_valid |= valid;
-                result.interval_hashrate += interval;
-                result.current_hashrate += rate->rate;
+                interval_valid |= valid;
+                *interval_hashrate += interval;
+                *current_hashrate += rate->rate;
             }
         }
     }
-    return result;
+    return interval_valid;
 }
 
 static uint32_t credits(unsigned asic, unsigned domain)
@@ -303,7 +303,7 @@ static void run_monitor(AsicConfig asic, unsigned asics, unsigned domains)
     end_sample = resume_sample + 5;
     state->DEVICE_CONFIG.family.asic_count = test_asics = asics;
     state->DEVICE_CONFIG.family.asic.hash_domains = test_domains = domains;
-    sample = poll_count = allocations = fail_allocation = deletes = history_count = 0;
+    sample = poll_count = allocations = fail_allocation = history_count = 0;
     software_rates = from_shares ? calloc(asics, sizeof(*software_rates)) : NULL;
     if (from_shares) TEST_ASSERT_NOT_NULL(software_rates);
     total_sum = 0;
@@ -355,31 +355,6 @@ TEST_CASE("Bitmain startup and pause/resume preserve upstream live rates and pos
     }
 }
 
-TEST_CASE("Hashrate averaging allocation failures clean up and leave telemetry unavailable", "[asic][hashrate]")
-{
-    const AsicConfig asics[] = {ASIC_BZM, ASIC_BM1397, ASIC_BM1370};
-    for (unsigned i = 0; i < sizeof(asics) / sizeof(asics[0]); ++i) {
-        for (unsigned failed = 1; failed <= 4; ++failed) {
-            state = calloc(1, sizeof(*state));
-            TEST_ASSERT_NOT_NULL(state);
-            state->ASIC_initalized = true;
-            state->DEVICE_CONFIG.family.asic = asics[i];
-            state->DEVICE_CONFIG.family.asic_count = 2;
-            state->DEVICE_CONFIG.family.asic.hash_domains = 2;
-            allocations = deletes = 0;
-            fail_allocation = failed;
-            monitor_task(state);
-            TEST_ASSERT_FALSE(state->HASHRATE_MONITOR_MODULE.is_initialized);
-            TEST_ASSERT_EQUAL_UINT32(0, outstanding);
-            TEST_ASSERT_EQUAL_UINT32(1, deletes);
-            TEST_ASSERT_EQUAL_FLOAT(0, monitor_asic_rate(state, 0));
-            TEST_ASSERT_EQUAL_FLOAT(0, monitor_domain_rate(state, 0, 0));
-            free(state);
-            state = NULL;
-        }
-    }
-}
-
 TEST_CASE("Pool reset rebaselines raw measurements without a counter spike or clearing reported history", "[asic][hashrate]")
 {
     const FamilyConfig families[] = {FAMILY_GAMMA, FAMILY_BONANZA};
@@ -400,7 +375,7 @@ TEST_CASE("Pool reset rebaselines raw measurements without a counter spike or cl
         monitor->error_measurement = errors;
         monitor->domain_measurements = domain_pointers;
         pthread_mutex_init(&monitor->lock, NULL);
-        atomic_init(&monitor->is_initialized, true);
+        monitor->is_initialized = true;
         state->SYSTEM_MODULE.current_hashrate = 1234;
         monitor_reset(state);
         for (unsigned a = 0; a < families[f].asic_count; ++a) {

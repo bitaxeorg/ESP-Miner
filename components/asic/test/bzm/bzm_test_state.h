@@ -13,6 +13,7 @@ typedef struct {
     uint8_t current_difficulty_power;
 } SystemModule;
 typedef struct GlobalState {
+    void *create_jobs_task_handle;
     DeviceConfig DEVICE_CONFIG;
     PowerManagementModule POWER_MANAGEMENT_MODULE;
     SystemModule SYSTEM_MODULE;

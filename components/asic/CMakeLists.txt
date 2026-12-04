@@ -21,7 +21,6 @@ SRCS
     "asic_common.c"
     "asic_job_slot.c"
     "asic.c"
-    "asic_measurement.c"
     "asic_submit.c"
     "bm_hashrate.c"
     "bm_job_packet.c"
@@ -44,14 +43,8 @@ REQUIRES
     "tcp_transport"
 
 PRIV_REQUIRES
-    "pthread"
-    "esp_timer"
-    "esp_psram"
     "esp_driver_gpio"
     "esp_driver_ledc"
-    "heap"
-    "mbedtls"
-    "esp_rom"
 )
 
 target_include_directories(${COMPONENT_LIB} PRIVATE

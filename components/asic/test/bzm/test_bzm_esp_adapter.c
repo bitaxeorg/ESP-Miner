@@ -32,7 +32,9 @@
 #define bzm_driver_set_difficulty adapter_mock_set_difficulty
 #define bzm_driver_hold_reset adapter_mock_hold_reset
 #define bzm_driver_process_result adapter_mock_process_result
-#define create_jobs_refresh adapter_mock_refresh
+static BaseType_t adapter_mock_notify(TaskHandle_t task, uint32_t value, eNotifyAction action);
+#undef xTaskNotify
+#define xTaskNotify(task, value, action) adapter_mock_notify(task, value, action)
 static BaseType_t adapter_create_task(TaskFunction_t task, const char *name, void *context, TaskHandle_t *handle);
 #define xTaskCreate(task, name, stack, context, priority, handle) adapter_create_task(task, name, context, handle)
 #include "components/asic/bzm/port/esp/driver.c"
@@ -43,7 +45,9 @@ static uint8_t startup_count;
 static unsigned task_calls, reset_calls;
 static bzm_device_t last_device;
 static bzm_result_t share;
-static GlobalState *refresh_state;
+static TaskHandle_t notified_task;
+static uint32_t notified_value;
+static eNotifyAction notified_action;
 static const UartPins *bound_uart_pins;
 static esp_err_t uart_bind_result;
 static unsigned uart_bind_calls;
@@ -55,7 +59,13 @@ esp_err_t adapter_mock_uart_pins(const UartPins *pins)
     return pins ? uart_bind_result : ESP_ERR_INVALID_ARG;
 }
 
-void adapter_mock_refresh(GlobalState *state) { refresh_state = state; }
+static BaseType_t adapter_mock_notify(TaskHandle_t task, uint32_t value, eNotifyAction action)
+{
+    notified_task = task;
+    notified_value = value;
+    notified_action = action;
+    return pdPASS;
+}
 
 bool adapter_mock_platform_init(void) { return platform_ok; }
 bool adapter_mock_state_init(bzm_device_t *device) { last_device = *device; return allocation_ok; }
@@ -143,8 +153,11 @@ TEST_CASE("BZM ESP adapter owns task retry, application callbacks and result con
     TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
     TEST_ASSERT_TRUE(last_device.can_submit(last_device.context));
     TEST_ASSERT_NOT_NULL(last_device.request_work);
+    state.create_jobs_task_handle = (void *)0x1234;
     last_device.request_work(last_device.context);
-    TEST_ASSERT_EQUAL_PTR(&state, refresh_state);
+    TEST_ASSERT_EQUAL_PTR(state.create_jobs_task_handle, notified_task);
+    TEST_ASSERT_EQUAL_UINT32(CREATE_JOBS_NOTIFY_REFRESH, notified_value);
+    TEST_ASSERT_EQUAL(eSetValueWithoutOverwrite, notified_action);
     state.SYSTEM_MODULE.pools_unavailable = true;
     TEST_ASSERT_FALSE(last_device.can_submit(last_device.context));
     state.SYSTEM_MODULE.pools_unavailable = false;

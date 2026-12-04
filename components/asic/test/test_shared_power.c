@@ -30,7 +30,6 @@ static esp_err_t shared_flush(uart_port_t port);
 #define ASIC_init shared_asic_init
 #define ASIC_set_frequency shared_frequency
 #define ASIC_get_min_frequency shared_min_frequency
-#define ASIC_set_nonce_space shared_nonce_space
 #define ASIC_set_max_baud shared_max_baud
 #define asic_hold_reset_low shared_hold_reset
 #define asic_reset shared_reset
@@ -79,9 +78,12 @@ void shared_output(GlobalState *s, float *power, float *current) { (void)s; *pow
 float shared_vr_temp(GlobalState *s) { (void)s; return 40; }
 float shared_chip_temp(GlobalState *s) { (void)s; return chip_temp; }
 float shared_chip_temp2(GlobalState *s) { (void)s; return -1; }
-float shared_min_frequency(GlobalState *s) { return s->DEVICE_CONFIG.family.asic.min_frequency_mhz; }
+float shared_min_frequency(GlobalState *s)
+{
+    uint16_t min_freq = s->DEVICE_CONFIG.family.asic.min_frequency_mhz;
+    return min_freq > 0 ? (float)min_freq : 50.0f;
+}
 void shared_frequency(GlobalState *s) { ++clock_writes; applied_frequency = s->POWER_MANAGEMENT_MODULE.frequency_value; }
-void shared_nonce_space(GlobalState *s) { (void)s; }
 void shared_difficulty(GlobalState *s, uint8_t power) { (void)s; applied_difficulty = power; }
 uint8_t shared_asic_init(GlobalState *s) { ++chip_inits; return fail_init ? 0 : s->DEVICE_CONFIG.family.asic_count; }
 int shared_max_baud(GlobalState *s) { (void)s; return 1000000; }
@@ -167,10 +169,10 @@ TEST_CASE("Shared power shuts down BZM after the driver reports a hardware fault
     TEST_ASSERT_EQUAL_UINT32(0, chip_inits);
 }
 
-TEST_CASE("Shared thermal recovery respects the BZM frequency and voltage floors", "[asic][power][shared]")
+TEST_CASE("Shared thermal recovery respects the BZM voltage floor", "[asic][power][shared]")
 {
     fixture(ASIC_BZM);
-    saved_frequency = 825; saved_voltage = 2150; chip_temp = 80;
+    saved_frequency = 900; saved_voltage = 2150; chip_temp = 80;
     shared_power_task(&state);
     TEST_ASSERT_EQUAL_FLOAT(800, saved_frequency);
     TEST_ASSERT_EQUAL_UINT16(2100, saved_voltage);
@@ -194,8 +196,12 @@ TEST_CASE("Shared power applies live BZM settings through the common interfaces"
 TEST_CASE("Shared power retains the Bitmain stop frequency and UART initialization", "[asic][power][shared]")
 {
     fixture(ASIC_BM1370);
+    TEST_ASSERT_EQUAL_UINT16(0, ASIC_BM1370.min_frequency_mhz);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ASIC_BM1370.hashes_per_clock);
+    TEST_ASSERT_FALSE(ASIC_BM1370.self_test_unsupported);
     shared_init_frequency(&state);
     TEST_ASSERT_EQUAL_FLOAT(50, state.POWER_MANAGEMENT_MODULE.actual_frequency);
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.0f, state.POWER_MANAGEMENT_MODULE.expected_hashrate);
     mining_stop(&state);
     TEST_ASSERT_EQUAL_FLOAT(50, applied_frequency);
     TEST_ASSERT_EQUAL_UINT32(1, resets);

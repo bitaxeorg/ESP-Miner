@@ -11,8 +11,8 @@
 #include "utils.h"
 #include "asic_init.h"
 #include "asic_reset.h"
+#include "create_jobs_task.h"
 #include "driver/uart.h"
-#include <math.h>
 
 #define POLL_RATE 100
 #define MAX_TEMP 90.0
@@ -39,7 +39,6 @@ static void mining_stop(GlobalState * GLOBAL_STATE)
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate = 0;
 
     ASIC_set_frequency(GLOBAL_STATE);
-    ASIC_set_nonce_space(GLOBAL_STATE);
 
     // Cut ASIC power and hold in reset
     const VcoreDriver *driver = GLOBAL_STATE->DEVICE_CONFIG.vcore_driver;
@@ -192,6 +191,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
 
             last_known_asic_voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
             last_known_asic_frequency = nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
+            // Intentionally left in manual at 100% after recovery, so the user notices the device overheated.
             nvs_config_set_bool(NVS_CONFIG_AUTO_FAN_SPEED, false);
             nvs_config_set_u16(NVS_CONFIG_MANUAL_FAN_SPEED, 100);
             nvs_config_set_bool(NVS_CONFIG_OVERHEAT_MODE, true);
@@ -232,8 +232,6 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             
             uint16_t reduced_voltage = last_known_asic_voltage > ASIC_REDUCTION ? last_known_asic_voltage - ASIC_REDUCTION : 1000;
             float reduced_asic_frequency = last_known_asic_frequency > ASIC_REDUCTION ? last_known_asic_frequency - ASIC_REDUCTION : 400.0;
-
-            reduced_asic_frequency = fmaxf(reduced_asic_frequency, ASIC_get_min_frequency(GLOBAL_STATE));
 
             // Never drop below the regulator's minimum core voltage. TPS546_set_vout()
             // rejects anything lower (out of range), which leaves the VR stuck in a
@@ -279,9 +277,11 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             power_management->expected_hashrate = expected_hashrate(GLOBAL_STATE);
 
             ASIC_set_frequency(GLOBAL_STATE);
-            ASIC_set_nonce_space(GLOBAL_STATE);
             uint8_t difficulty_power = calculate_effective_asic_difficulty(power_management->expected_hashrate);
             ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
+            if (GLOBAL_STATE->create_jobs_task_handle != NULL) {
+                xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithOverwrite);
+            }
             
             last_asic_frequency = asic_frequency;
         }

@@ -17,7 +17,7 @@
 static const char *TAG = "bonanza_gpio";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static pthread_mutex_t fan_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool ready, pwm_ready, pins_bound;
+static bool ready, pwm_ready, pins_bound, fan_stop_pending;
 static BzmPins pins;
 static bzm_control_fault_t fault;
 static int64_t tach_window_start_us, tach_sample_us;
@@ -27,15 +27,39 @@ static uint8_t fan_percent = 100;
 static uint8_t requested_fan_percent = 100;
 static esp_timer_handle_t monitor_timer;
 
-/* Called with lock held, including from the trip ISR. No PMBus transaction or
- * board mutex is needed to cut power. The GPIO ISR service is installed by main. */
+/* Called with lock held, including from the trip ISR. No PMBus transaction,
+ * LEDC driver call, or board mutex is allowed here. */
 static void safe_outputs_locked(void)
 {
     gpio_set_level(pins.core_enable, 0);
     gpio_set_level(pins.asic_reset, 0);
     gpio_set_level(pins.enable_5v, 0);
-    if (pwm_ready) ledc_stop(FAN_MODE, FAN_CHANNEL, 0);
+    if (pwm_ready) fan_stop_pending = true;
     fan_percent = 100; /* Q1 inverts: a low gate releases the fan PWM high. */
+}
+
+static void flush_fan_stop_locked(void)
+{
+    bool stop = false;
+    portENTER_CRITICAL(&lock);
+    if (fan_stop_pending) {
+        fan_stop_pending = false;
+        stop = pwm_ready && (fault != BZM_CONTROL_FAULT_NONE || !gpio_get_level(pins.asic_reset));
+    }
+    portEXIT_CRITICAL(&lock);
+    if (stop) (void)ledc_stop(FAN_MODE, FAN_CHANNEL, 0);
+}
+
+static void flush_fan_stop(void)
+{
+    bool pending = false;
+    portENTER_CRITICAL(&lock);
+    pending = fan_stop_pending;
+    portEXIT_CRITICAL(&lock);
+    if (!pending) return;
+    pthread_mutex_lock(&fan_lock);
+    flush_fan_stop_locked();
+    pthread_mutex_unlock(&fan_lock);
 }
 
 static void check_locked(void)
@@ -82,6 +106,7 @@ static void monitor(void *arg)
         tach_window_start_us = tach_sample_us = now;
     }
     portEXIT_CRITICAL(&lock);
+    flush_fan_stop();
 }
 
 esp_err_t bzm_gpio_init(const BzmPins *pin_config)
@@ -128,6 +153,7 @@ esp_err_t bzm_gpio_init(const BzmPins *pin_config)
     ESP_RETURN_ON_ERROR(ledc_channel_config(&channel), TAG, "fan PWM configuration failed");
     pwm_ready = true;
     ESP_RETURN_ON_ERROR(ledc_stop(FAN_MODE, FAN_CHANNEL, 0), TAG, "full fan speed failed");
+    fan_stop_pending = false;
     esp_err_t err = ESP_OK;
     bool trip_isr_added = false;
     bool tach_isr_added = false;
@@ -204,6 +230,7 @@ static esp_err_t safety_command(enum command command, bzm_control_status_t *stat
     }
     status_locked(status);
     portEXIT_CRITICAL(&lock);
+    flush_fan_stop();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Control command %u rejected: fault=%u trip=%u reset=%u 5v=%u",
                  (unsigned)command, (unsigned)status->fault, status->trip_input_asserted,
@@ -234,7 +261,7 @@ static esp_err_t set_output(gpio_num_t pin, bool enabled)
         if (pin == pins.enable_5v && !enabled) err = gpio_set_level(pins.asic_reset, 0);
         if (err == ESP_OK) err = gpio_set_level(pin, enabled);
         if (err == ESP_OK && !enabled && (pin == pins.asic_reset || pin == pins.enable_5v)) {
-            if (pwm_ready) (void)ledc_stop(FAN_MODE, FAN_CHANNEL, 0);
+            if (pwm_ready) fan_stop_pending = true;
             fan_percent = 100;
         }
     }
@@ -250,15 +277,35 @@ static esp_err_t apply_fan_percent(uint8_t requested)
     portENTER_CRITICAL(&lock);
     check_locked();
     if (fault != BZM_CONTROL_FAULT_NONE || !gpio_get_level(pins.asic_reset)) requested = 100;
+    if (err == ESP_OK) fan_stop_pending = false;
+    portEXIT_CRITICAL(&lock);
     if (err == ESP_OK) {
         err = requested == 100 ? ledc_stop(FAN_MODE, FAN_CHANNEL, 0) : ledc_update_duty(FAN_MODE, FAN_CHANNEL);
-        if (err == ESP_OK) fan_percent = requested;
+        if (err == ESP_OK) {
+            bool stop_after = false;
+            portENTER_CRITICAL(&lock);
+            if (fault == BZM_CONTROL_FAULT_NONE && gpio_get_level(pins.asic_reset)) {
+                fan_percent = requested;
+            } else {
+                fan_percent = 100;
+                if (requested != 100 && pwm_ready) {
+                    fan_stop_pending = true;
+                    stop_after = true;
+                }
+            }
+            portEXIT_CRITICAL(&lock);
+            if (stop_after) flush_fan_stop_locked();
+        }
     }
-    portEXIT_CRITICAL(&lock);
     return err;
 }
 
-esp_err_t bzm_gpio_set_5v_enabled(bool enabled) { return set_output(pins.enable_5v, enabled); }
+esp_err_t bzm_gpio_set_5v_enabled(bool enabled)
+{
+    esp_err_t err = set_output(pins.enable_5v, enabled);
+    flush_fan_stop();
+    return err;
+}
 esp_err_t bzm_gpio_set_asic_reset(bool high)
 {
     if (!ready) return ESP_ERR_INVALID_STATE;
@@ -273,10 +320,16 @@ esp_err_t bzm_gpio_set_asic_reset(bool high)
             portEXIT_CRITICAL(&lock);
         }
     }
+    flush_fan_stop_locked();
     pthread_mutex_unlock(&fan_lock);
     return err;
 }
-esp_err_t bzm_gpio_set_core_enabled(bool enabled) { return set_output(pins.core_enable, enabled); }
+esp_err_t bzm_gpio_set_core_enabled(bool enabled)
+{
+    esp_err_t err = set_output(pins.core_enable, enabled);
+    flush_fan_stop();
+    return err;
+}
 
 esp_err_t bzm_gpio_set_fan_percent(float percent)
 {

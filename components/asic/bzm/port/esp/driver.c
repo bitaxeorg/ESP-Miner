@@ -5,6 +5,8 @@
 #include "bzm/serial_buffers.h"
 #include "bzm/serial.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "global_state.h"
 #include "create_jobs_task.h"
 #include <stdio.h>
@@ -33,7 +35,11 @@ static void frequency_changed(void *context, float actual_mhz)
 }
 static void request_work(void *context)
 {
-    create_jobs_refresh(context);
+    GlobalState *state = context;
+    if (state && state->create_jobs_task_handle) {
+        // Keep any pending pool job or clear-work notification.
+        xTaskNotify(state->create_jobs_task_handle, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithoutOverwrite);
+    }
 }
 static bzm_device_t device_view(GlobalState *state)
 {
