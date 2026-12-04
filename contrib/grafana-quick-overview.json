@@ -124,6 +124,14 @@
               {
                 "id": "unit",
                 "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
               }
             ]
           },
@@ -472,7 +480,7 @@
       "id": 33,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "percentChangeColorMode": "standard",
@@ -492,8 +500,9 @@
         {
           "editorMode": "builder",
           "expr": "espminer_network_difficulty{instance=~\"${hostname}\"}",
+          "instant": true,
           "legendFormat": "{{instance}} - Network Diff",
-          "range": true,
+          "range": false,
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -507,9 +516,9 @@
           },
           "editorMode": "builder",
           "expr": "espminer_pool_difficulty{instance=~\"${hostname}\"}",
-          "instant": false,
+          "instant": true,
           "legendFormat": "{{instance}} - Pool Diff",
-          "range": true,
+          "range": false,
           "refId": "B"
         }
       ],
@@ -888,8 +897,7 @@
             "lineWidth": 1,
             "pointSize": 5,
             "scaleDistribution": {
-              "log": 2,
-              "type": "log"
+              "type": "linear"
             },
             "showPoints": "auto",
             "showValues": false,
@@ -915,7 +923,9 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "min": 0,
+          "unit": "shares/min"
         },
         "overrides": []
       },
@@ -1028,7 +1038,8 @@
             ]
           },
           "unit": "percent",
-          "min": 0
+          "min": 0,
+          "max": 100
         },
         "overrides": []
       },
@@ -1133,7 +1144,9 @@
               }
             ]
           },
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0,
+          "max": 100
         },
         "overrides": []
       },
