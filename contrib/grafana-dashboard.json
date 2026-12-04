@@ -1197,6 +1197,7 @@
             }
           },
           "mappings": [],
+          "min": 0,
           "max": 100,
           "thresholds": {
             "mode": "absolute",
@@ -1426,7 +1427,9 @@
               }
             ]
           },
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0,
+          "max": 100
         },
         "overrides": []
       },
@@ -1725,7 +1728,7 @@
           "exemplar": false,
           "expr": "espminer_asic_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
           "format": "time_series",
-          "hide": true,
+          "hide": false,
           "instant": false,
           "legendFormat": "{{instance}} - ASIC {{asic}}",
           "range": true,
@@ -1895,7 +1898,8 @@
           },
           "fieldMinMax": false,
           "mappings": [],
-          "max": 5,
+          "min": 0,
+          "max": 100,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -1983,7 +1987,9 @@
             "lineWidth": 1,
             "pointSize": 5,
             "scaleDistribution": {
-              "type": "linear"
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 1
             },
             "showPoints": "auto",
             "showValues": false,
