@@ -22,6 +22,7 @@
 #define SV2_MSG_OPEN_EXTENDED_MINING_CHANNEL            0x13
 #define SV2_MSG_OPEN_EXTENDED_MINING_CHANNEL_SUCCESS    0x14
 #define SV2_MSG_NEW_MINING_JOB                          0x15
+#define SV2_MSG_CLOSE_CHANNEL                           0x18
 #define SV2_MSG_NEW_EXTENDED_MINING_JOB                 0x1f
 #define SV2_MSG_SUBMIT_SHARES_STANDARD                  0x1a
 #define SV2_MSG_SUBMIT_SHARES_EXTENDED                  0x1b
@@ -37,6 +38,10 @@
 #define SV2_MIN_EXTRANONCE_SIZE 2
 // Stratum V2 B0_32 wire type maximum length (spec 5.4.5 & 5.4.11)
 #define SV2_MAX_EXTRANONCE_SIZE 32
+
+// Stratum V2 STR0_255 wire type max payload length and NUL-terminated buffer size
+#define SV2_STR0_255_MAX_LEN 255
+#define SV2_STR0_255_BUF_SIZE (SV2_STR0_255_MAX_LEN + 1)
 
 // Authority public key size (32-byte x-only pubkey, spec 4.1.1)
 #define SV2_AUTHORITY_PUBKEY_SIZE 32
@@ -176,6 +181,11 @@ int sv2_parse_set_extranonce_prefix(const uint8_t *payload, uint32_t len,
                                     uint32_t *channel_id,
                                     uint8_t *extranonce_prefix,
                                     uint8_t *extranonce_prefix_len);
+
+// Parse a channel closure and its bounded reason_code STR0_255 field.
+int sv2_parse_close_channel(const uint8_t *payload, uint32_t len,
+                            uint32_t *channel_id, char *reason_code,
+                            size_t reason_code_size);
 
 int sv2_parse_set_target(const uint8_t *payload, uint32_t len,
                          uint32_t *channel_id, uint8_t max_target[32]);
