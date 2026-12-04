@@ -79,35 +79,35 @@ static TickType_t compute_wait_ticks(const GlobalState *GLOBAL_STATE,
     return (remaining_ms > 0) ? pdMS_TO_TICKS((uint32_t)remaining_ms) : 0;
 }
 
-static void advance_work_cursor(job_scheduler_state_t *sched,
+static void advance_work_cursor(job_scheduler_state_t *job_scheduler_state,
                                 uint32_t hw_version_mask,
                                 uint8_t packet_midstates,
                                 bool built)
 {
-    uint32_t sw_mask = sched->current_work->version_mask & ~hw_version_mask;
+    uint32_t sw_mask = job_scheduler_state->current_work->version_mask & ~hw_version_mask;
     uint8_t step = (packet_midstates > 0) ? packet_midstates : 1;
 
     if (built && sw_mask != 0) {
         for (uint8_t i = 0; i < step; i++) {
-            sched->active_asic_job.version = increment_bitmask(sched->active_asic_job.version, sw_mask);
+            job_scheduler_state->active_asic_job.version = increment_bitmask(job_scheduler_state->active_asic_job.version, sw_mask);
         }
-        sched->sw_versions_rolled += step;
+        job_scheduler_state->sw_versions_rolled += step;
 
         int pop = __builtin_popcount(sw_mask);
         uint64_t max_versions = UINT64_C(1) << pop;
-        if ((uint64_t)sched->sw_versions_rolled < max_versions) {
+        if ((uint64_t)job_scheduler_state->sw_versions_rolled < max_versions) {
             return;
         }
 
-        sched->sw_versions_rolled = 0;
-        sched->active_asic_job.version = sched->current_work->version;
+        job_scheduler_state->sw_versions_rolled = 0;
+        job_scheduler_state->active_asic_job.version = job_scheduler_state->current_work->version;
     }
 
-    if (miner_job_is_rollable(sched->current_work)) {
-        sched->extranonce_2++;
-        sched->need_build = true;
+    if (miner_job_is_rollable(job_scheduler_state->current_work)) {
+        job_scheduler_state->extranonce_2++;
+        job_scheduler_state->need_build = true;
     } else if (built) {
-        sched->exhausted = true;
+        job_scheduler_state->exhausted = true;
     }
 }
 
@@ -118,7 +118,7 @@ void create_jobs_task(void *pvParameters)
     // active_jobs slots are zeroed by SYSTEM_init_system(),
     // before any task that touches them can run.
 
-    job_scheduler_state_t sched = {
+    job_scheduler_state_t job_scheduler_state = {
         .need_build = true,
     };
 
@@ -127,88 +127,95 @@ void create_jobs_task(void *pvParameters)
     ESP_LOGI(TAG, "ASIC Ready!");
 
     while (1) {
-        uint32_t active_mask = (sched.current_work != NULL)
-                               ? (sched.current_work_sent ? sched.current_work->version_mask : sched.current_version_mask)
+        uint32_t active_mask = (job_scheduler_state.current_work != NULL)
+                               ? (job_scheduler_state.current_work_sent ? job_scheduler_state.current_work->version_mask : job_scheduler_state.current_version_mask)
                                : BIP320_VERSION_ROLLING_MASK;
         int job_interval_ms = (int)ASIC_get_asic_job_frequency_ms(GLOBAL_STATE, active_mask);
 
         uint64_t wait_start_us = esp_timer_get_time();
-        TickType_t wait_ticks = compute_wait_ticks(GLOBAL_STATE, &sched, job_interval_ms, wait_start_us);
+        TickType_t wait_ticks = compute_wait_ticks(GLOBAL_STATE, &job_scheduler_state, job_interval_ms, wait_start_us);
         uint32_t slot_notify = 0;
         BaseType_t notified = xTaskNotifyWait(0, ULONG_MAX, &slot_notify, wait_ticks);
 
         if (!GLOBAL_STATE->ASIC_initalized) {
-            sched.current_version_mask = 0;
-            sched.current_work_sent = false;
-            sched.exhausted = false;
-            sched.last_send_time_us = 0;
+            job_scheduler_state.current_version_mask = 0;
+            job_scheduler_state.current_work_sent = false;
+            job_scheduler_state.exhausted = false;
+            job_scheduler_state.last_send_time_us = 0;
         }
 
         if (notified == pdTRUE) {
             if (slot_notify == CREATE_JOBS_NOTIFY_CLEAR_WORK) {
                 ESP_LOGI(TAG, "Work Cleared");
-                sched.current_work = NULL;
-                sched.current_work_sent = false;
-                sched.current_work_decoded = false;
-                sched.exhausted = false;
-                sched.last_send_time_us = 0;
+                job_scheduler_state.current_work = NULL;
+                job_scheduler_state.current_work_sent = false;
+                job_scheduler_state.current_work_decoded = false;
+                job_scheduler_state.exhausted = false;
+                job_scheduler_state.last_send_time_us = 0;
                 continue;
             }
 
-            miner_job_t *new_work = POOL_resolve_notified_job(GLOBAL_STATE, slot_notify);
-            if (!new_work) {
-                continue;
-            }
-
-            bool asic_working = (sched.current_work != NULL) && (sched.last_send_time_us != 0);
-            if (!asic_working) {
-                sched.last_send_time_us = 0;
-            }
-
-            ESP_LOGI(TAG, "New Work Activated %s (type %d)", new_work->job_id, new_work->type);
-            sched.current_work = new_work;
-            GLOBAL_STATE->active_job_slot_idx = (uint8_t)(slot_notify % MINER_JOB_POOL_SIZE);
-            sched.current_work_sent = false;
-            sched.current_work_decoded = false;
-            sched.sw_versions_rolled = 0;
-            sched.extranonce_2 = 0;
-            sched.need_build = true;
-            sched.exhausted = false;
-
-            if (!new_work->clean_jobs && asic_working && job_interval_ms > 0) {
-                int throttle_ms = (job_interval_ms < MIN_JOB_RUNTIME_MS) ? job_interval_ms : MIN_JOB_RUNTIME_MS;
-                int64_t elapsed_ms = (int64_t)((esp_timer_get_time() - sched.last_send_time_us) / 1000ULL);
-                if (elapsed_ms < (int64_t)throttle_ms) {
+            if (slot_notify == CREATE_JOBS_NOTIFY_REFRESH) {
+                if (job_scheduler_state.current_work == NULL) {
                     continue;
+                }
+                job_scheduler_state.exhausted = false;
+            } else {
+                miner_job_t *new_work = POOL_resolve_notified_job(GLOBAL_STATE, slot_notify);
+                if (!new_work) {
+                    continue;
+                }
+
+                bool asic_working = (job_scheduler_state.current_work != NULL) && (job_scheduler_state.last_send_time_us != 0);
+                if (!asic_working) {
+                    job_scheduler_state.last_send_time_us = 0;
+                }
+
+                ESP_LOGI(TAG, "New Work Activated %s (type %d)", new_work->job_id, new_work->type);
+                job_scheduler_state.current_work = new_work;
+                GLOBAL_STATE->active_job_slot_idx = (uint8_t)(slot_notify % MINER_JOB_POOL_SIZE);
+                job_scheduler_state.current_work_sent = false;
+                job_scheduler_state.current_work_decoded = false;
+                job_scheduler_state.sw_versions_rolled = 0;
+                job_scheduler_state.extranonce_2 = 0;
+                job_scheduler_state.need_build = true;
+                job_scheduler_state.exhausted = false;
+
+                if (!new_work->clean_jobs && asic_working && job_interval_ms > 0) {
+                    int throttle_ms = (job_interval_ms < MIN_JOB_RUNTIME_MS) ? job_interval_ms : MIN_JOB_RUNTIME_MS;
+                    int64_t elapsed_ms = (int64_t)((esp_timer_get_time() - job_scheduler_state.last_send_time_us) / 1000ULL);
+                    if (elapsed_ms < (int64_t)throttle_ms) {
+                        continue;
+                    }
                 }
             }
         } else {
-            if (sched.current_work == NULL) {
-                sched.current_work_sent = false;
-                sched.current_work_decoded = false;
-                sched.exhausted = false;
-                sched.last_send_time_us = 0;
+            if (job_scheduler_state.current_work == NULL) {
+                job_scheduler_state.current_work_sent = false;
+                job_scheduler_state.current_work_decoded = false;
+                job_scheduler_state.exhausted = false;
+                job_scheduler_state.last_send_time_us = 0;
                 continue;
             }
-            if (sched.exhausted) {
+            if (job_scheduler_state.exhausted) {
                 continue;
             }
         }
 
-        if (!sched.current_work_sent && GLOBAL_STATE->ASIC_initalized) {
-            if (sched.current_work->version_mask != sched.current_version_mask) {
-                uint32_t hw_mask = sched.current_work->version_mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
+        if (!job_scheduler_state.current_work_sent && GLOBAL_STATE->ASIC_initalized) {
+            if (job_scheduler_state.current_work->version_mask != job_scheduler_state.current_version_mask) {
+                uint32_t hw_mask = job_scheduler_state.current_work->version_mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
                 ESP_LOGI(TAG, "Set chip version rolls %i", (int)(hw_mask >> 13));
-                ASIC_set_version_mask(GLOBAL_STATE, sched.current_work->version_mask);
-                sched.current_version_mask = sched.current_work->version_mask;
+                ASIC_set_version_mask(GLOBAL_STATE, job_scheduler_state.current_work->version_mask);
+                job_scheduler_state.current_version_mask = job_scheduler_state.current_work->version_mask;
             }
         }
 
         bool built = false;
-        if (sched.need_build) {
-            if (mining_build_asic_job(sched.current_work, sched.extranonce_2, sched.current_work->version, &sched.active_asic_job)) {
+        if (job_scheduler_state.need_build) {
+            if (mining_build_asic_job(job_scheduler_state.current_work, job_scheduler_state.extranonce_2, job_scheduler_state.current_work->version, &job_scheduler_state.active_asic_job)) {
                 built = true;
-                sched.need_build = false;
+                job_scheduler_state.need_build = false;
             } else {
                 ESP_LOGE(TAG, "Failed to build ASIC job");
             }
@@ -217,24 +224,24 @@ void create_jobs_task(void *pvParameters)
         }
 
         if (built) {
-            send_asic_job(GLOBAL_STATE, sched.current_work, &sched.active_asic_job);
+            send_asic_job(GLOBAL_STATE, job_scheduler_state.current_work, &job_scheduler_state.active_asic_job);
         }
 
         uint64_t cycle_done_us = esp_timer_get_time();
-        sched.last_cycle_time_us = cycle_done_us;
+        job_scheduler_state.last_cycle_time_us = cycle_done_us;
         if (built && GLOBAL_STATE->ASIC_initalized) {
-            sched.last_send_time_us = cycle_done_us;
+            job_scheduler_state.last_send_time_us = cycle_done_us;
         }
 
-        if (!sched.current_work_decoded) {
-            SYSTEM_decode_and_apply_coinbase(GLOBAL_STATE, sched.current_work);
-            sched.current_work_decoded = true;
+        if (!job_scheduler_state.current_work_decoded) {
+            SYSTEM_decode_and_apply_coinbase(GLOBAL_STATE, job_scheduler_state.current_work);
+            job_scheduler_state.current_work_decoded = true;
         }
 
         if (GLOBAL_STATE->ASIC_initalized) {
-            sched.current_work_sent = true;
+            job_scheduler_state.current_work_sent = true;
 
-            advance_work_cursor(&sched,
+            advance_work_cursor(&job_scheduler_state,
                                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask,
                                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.packet_midstates,
                                 built);
