@@ -48,6 +48,10 @@ describe('UpdateComponent', () => {
       expect(website).not.toHaveBeenCalled();
       expect(fixture.nativeElement.querySelector('input[type="file"]').disabled).toBeTrue();
       expect(fixture.nativeElement.querySelector('#otaButtonRequired').disabled).toBeTrue();
+      const protection = spyOn(service, 'updateSystem');
+      fixture.nativeElement.querySelector('label[for="otaButtonRequired"]').click();
+      expect(protection).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.querySelector('#otaButtonRequired').checked).toBeTrue();
       const browse: HTMLButtonElement = fixture.nativeElement.querySelector('button[aria-label="Browse firmware"]');
       const fileInput: HTMLInputElement = fixture.nativeElement.querySelector('input[type="file"]');
       const openPicker = spyOn(fileInput, 'click');
