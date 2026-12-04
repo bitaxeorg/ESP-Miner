@@ -14,6 +14,7 @@
 #include "global_state.h"
 #include "http_server.h"
 #include "nvs_config.h"
+#include "ota_security.h"
 #include "stratum_task.h"
 #include "system.h"
 #include "ota_api.h"
@@ -151,6 +152,10 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
         httpd_resp_set_hdr(req, "Connection", "close");
         httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
         return ESP_FAIL;
+    }
+
+    if (!ota_security_is_update_allowed()) {
+        return ota_send_error_and_close(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
     }
 
     wifi_mode_t mode;
@@ -305,6 +310,10 @@ esp_err_t POST_WWW_update(httpd_req_t *req)
         httpd_resp_set_hdr(req, "Connection", "close");
         httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
         return ESP_FAIL;
+    }
+
+    if (!ota_security_is_update_allowed()) {
+        return ota_send_error_and_close(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
     }
 
     wifi_mode_t mode;
