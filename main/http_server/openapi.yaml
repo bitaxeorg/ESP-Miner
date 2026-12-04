@@ -387,10 +387,10 @@ components:
           description: Hardware board version
         coreVoltage:
           type: number
-          description: Configured ASIC core voltage
+          description: Configured ASIC core voltage in millivolts
         coreVoltageActual:
           type: number
-          description: Actual measured ASIC core voltage
+          description: Actual measured ASIC core voltage in millivolts
         current:
           type: number
           description: Current draw in milliamps
@@ -533,13 +533,13 @@ components:
           description: Fan speed when auto fan speed is disabled
         maxPower:
           type: integer
-          description: Maxmium power draw of the board in watts
+          description: Maximum power draw of the board in watts
         minFanSpeed:
           type: integer
           description: Minimum fan speed percentage when using auto fan control
         nominalVoltage:
           type: integer
-          description: Nominal board voltage
+          description: Nominal board voltage in volts
         overheat_mode:
           type: number
           description: Overheat protection mode
@@ -681,7 +681,7 @@ components:
           description: AxeOS version
         voltage:
           type: number
-          description: Input voltage
+          description: Input voltage in millivolts
         vrTemp:
           type: number
           description: Voltage regulator temperature
