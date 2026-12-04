@@ -240,6 +240,18 @@ components:
           type: string
           description: Lowercase hex SHA-256 of the running image, comparable to the release esp-miner.bin checksum
 
+    PrometheusMetrics:
+      type: string
+      description: |
+        Prometheus metrics in text exposition format (see https://prometheus.io/docs/instrumenting/exposition_formats/)
+        Example:
+          # HELP espminer_uptime_seconds Device uptime in seconds
+          # TYPE espminer_uptime_seconds gauge
+          espminer_uptime_seconds 12345.67
+          # HELP espminer_hashrate_hashes_per_second Current hashrate (H/s)
+          # TYPE espminer_hashrate_hashes_per_second gauge
+          espminer_hashrate_hashes_per_second 123400000000
+
     SystemInfo:
       type: object
       required:
@@ -1229,6 +1241,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SystemStatistics'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '500':
+          description: Internal server error
+
+  /api/system/metrics:
+    get:
+      summary: Get Prometheus metrics
+      description: |
+        Returns system telemetry in Prometheus text exposition format.
+        Mining state is exported as `espminer_mining_paused` (1=paused).
+        Fan and chip temperature metrics are exported as labeled series:
+        `espminer_fan_rpm{fan="1|2"}` and `espminer_chip_temp_celsius{chip="1|2"}`.
+        Secondary series are emitted only when the active hardware configuration supports them.
+        Pool difficulty, block height, network difficulty, and coinbase samples are omitted
+        when the active pool has no live work or the corresponding value is unavailable.
+      operationId: getSystemMetrics
+      tags:
+        - system
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PrometheusMetrics'
         '401':
           description: Unauthorized - Client not in allowed network range
         '500':
