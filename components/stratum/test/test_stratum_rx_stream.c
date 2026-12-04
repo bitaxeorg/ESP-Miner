@@ -477,3 +477,52 @@ TEST_CASE("stratum_rx_stream_free discards unread bytes across reconnect", "[str
     esp_transport_destroy(transport_a);
     esp_transport_destroy(transport_b);
 }
+
+TEST_CASE("stratum_rx_stream handles unclosed large coinb2 quote without losing next line", "[stratum][rx_stream]")
+{
+    const size_t hex_len = 5000U;
+    size_t payload_cap = hex_len + 512U;
+    char *payload = malloc(payload_cap);
+    TEST_ASSERT_NOT_NULL(payload);
+
+    size_t off = (size_t)snprintf(
+        payload, payload_cap,
+        "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"job_bad\","
+        "\"0000000000000000000000000000000000000000000000000000000000000000\","
+        "\"01000000\",\"");
+    memset(payload + off, 'a', hex_len);
+    off += hex_len;
+    // Deliberately omit closing quote on coinb2 before newline, followed by a valid response line
+    off += (size_t)snprintf(payload + off, payload_cap - off, "\n{\"id\":77,\"result\":true}\n");
+
+    const size_t chunk_sizes[] = { off, 1024U };
+    for (size_t i = 0; i < sizeof(chunk_sizes) / sizeof(chunk_sizes[0]); ++i) {
+        stream_mock_transport_t mock = {
+            .data = payload,
+            .length = off,
+            .max_chunk = chunk_sizes[i],
+        };
+        esp_transport_handle_t transport = create_stream_mock_transport(&mock);
+        TEST_ASSERT_NOT_NULL(transport);
+
+        stratum_rx_stream_t stream = {0};
+        TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+
+        const char *line_buf = NULL;
+        size_t line_len = 0;
+        TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+        TEST_ASSERT_NOT_NULL(line_buf);
+        TEST_ASSERT_FALSE(stratum_rx_stream_has_coinb2(&stream, "*", NULL));
+        stratum_rx_stream_consume_line(&stream, line_len);
+
+        // Next pipelined JSON-RPC line must still be readable and intact
+        TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+        TEST_ASSERT_EQUAL_STRING("{\"id\":77,\"result\":true}", line_buf);
+        stratum_rx_stream_consume_line(&stream, line_len);
+
+        stratum_rx_stream_free(&stream);
+        esp_transport_destroy(transport);
+    }
+
+    free(payload);
+}

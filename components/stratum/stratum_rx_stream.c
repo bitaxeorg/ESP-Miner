@@ -346,14 +346,19 @@ static bool try_begin_coinb2_stream(stratum_rx_stream_t *stream, rx_line_state_t
         return true;
     }
 
+    char *close_quote = memchr(stream->json_rpc_buffer + coinb2_start, '"',
+                               parse_len - coinb2_start);
+    if (close_quote == NULL && parse_len < stream->json_rpc_buffer_len) {
+        // Line already ended at newline with an unclosed coinb2 string; leave buffer intact.
+        return true;
+    }
+
     discard_coinb2(stream);
     line->suffix_capacity = 0;
     line->suffix_error = false;
     line->hex_carry = '\0';
     line->coinb2_hex_count = 0;
 
-    char *close_quote = memchr(stream->json_rpc_buffer + coinb2_start, '"',
-                               parse_len - coinb2_start);
     if (close_quote == NULL) {
         size_t hex_len = parse_len - coinb2_start;
         if (!stream_coinb2_hex_bytes(stream, line, stream->json_rpc_buffer + coinb2_start, hex_len)) {
@@ -455,27 +460,38 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
 
             if (line.streaming_coinb2) {
                 const char *close_quote = memchr(chunk_ptr, '"', chunk_len);
-                if (close_quote == NULL) {
+                const char *nl_in_chunk = memchr(chunk_ptr, '\n', chunk_len);
+                if (nl_in_chunk != NULL && (close_quote == NULL || nl_in_chunk < close_quote)) {
+                    // Line terminated before closing quote of coinb2; abort coinb2 stream at newline.
+                    line.streaming_coinb2 = false;
+                    discard_coinb2(stream);
+                    line.suffix_capacity = 0;
+                    line.coinb2_hex_count = 0;
+                    size_t skipped = (size_t)(nl_in_chunk - chunk_ptr);
+                    chunk_ptr = nl_in_chunk;
+                    chunk_len -= skipped;
+                } else if (close_quote == NULL) {
                     if (!stream_coinb2_hex_bytes(stream, &line, chunk_ptr, chunk_len)) {
                         reset_json_rpc_buffer(stream);
                         return false;
                     }
                     continue;
-                }
-                size_t hex_len = (size_t)(close_quote - chunk_ptr);
-                if (!stream_coinb2_hex_bytes(stream, &line, chunk_ptr, hex_len)) {
-                    reset_json_rpc_buffer(stream);
-                    return false;
-                }
-                line.streaming_coinb2 = false;
-                if (!line.suffix_error && stream->suffix_len > 0 && line.hex_carry == '\0') {
-                    stream->suffix_valid = true;
                 } else {
-                    discard_coinb2(stream);
-                    line.suffix_capacity = 0;
+                    size_t hex_len = (size_t)(close_quote - chunk_ptr);
+                    if (!stream_coinb2_hex_bytes(stream, &line, chunk_ptr, hex_len)) {
+                        reset_json_rpc_buffer(stream);
+                        return false;
+                    }
+                    line.streaming_coinb2 = false;
+                    if (!line.suffix_error && stream->suffix_len > 0 && line.hex_carry == '\0') {
+                        stream->suffix_valid = true;
+                    } else {
+                        discard_coinb2(stream);
+                        line.suffix_capacity = 0;
+                    }
+                    chunk_ptr = close_quote;
+                    chunk_len -= hex_len;
                 }
-                chunk_ptr = close_quote;
-                chunk_len -= hex_len;
             }
 
             size_t required_size = stream->json_rpc_buffer_len + chunk_len + 1U;
@@ -516,6 +532,10 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
             return false;
         }
         newline_pos = memchr(stream->json_rpc_buffer, '\n', stream->json_rpc_buffer_len);
+        if (newline_pos == NULL) {
+            reset_json_rpc_buffer(stream);
+            return false;
+        }
         line_len = (size_t)(newline_pos - stream->json_rpc_buffer);
     }
     if (line_len > STRATUM_V1_MAX_JSON_LINE_SIZE) {
