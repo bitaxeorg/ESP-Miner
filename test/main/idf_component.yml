@@ -1,3 +1,4 @@
 dependencies:
+  espressif/cjson: "^1.7.19"
   lvgl/lvgl: "9.5.0"
   espressif/esp_lvgl_port: "2.8.0"

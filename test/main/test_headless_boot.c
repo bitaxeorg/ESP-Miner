@@ -6,6 +6,7 @@
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
+#include "test_nvs_helper.h"
 #include "../../main/global_state.h"
 #include "../../main/display_driver.h"
 #include "../../main/nvs_config.h"
@@ -19,7 +20,7 @@ typedef enum {
 } DisplayOutcome;
 
 static GlobalState fixture;
-static const char * configured_display;
+static bool simulate_null_display;
 static DisplayOutcome display_outcome;
 static int64_t headless_time_us;
 static int lock_depth;
@@ -33,28 +34,12 @@ static int64_t headless_get_time(void)
     return headless_time_us;
 }
 
-static bool headless_get_bool(NvsConfigKey key)
-{
-    TEST_ASSERT_EQUAL(NVS_CONFIG_OTA_BUTTON_REQUIRED, key);
-    return true;
-}
-
 static char * headless_get_string(NvsConfigKey key)
 {
-    TEST_ASSERT_EQUAL(NVS_CONFIG_DISPLAY, key);
-    return configured_display ? strdup(configured_display) : NULL;
-}
-
-static uint16_t headless_get_u16(NvsConfigKey key)
-{
-    TEST_ASSERT_EQUAL(NVS_CONFIG_ROTATION, key);
-    return 0;
-}
-
-static int32_t headless_get_i32(NvsConfigKey key)
-{
-    TEST_ASSERT_EQUAL(NVS_CONFIG_DISPLAY_TIMEOUT, key);
-    return -1;
+    if (key == NVS_CONFIG_DISPLAY && simulate_null_display) {
+        return NULL;
+    }
+    return nvs_config_get_string(key);
 }
 
 static esp_err_t headless_get_rssi(int8_t * rssi)
@@ -182,10 +167,8 @@ const lv_font_t ui_font_AngelWish40 = {0};
 #define ota_security_remaining_seconds headless_remaining_seconds
 #define ota_security_is_update_allowed headless_is_update_allowed
 #define esp_timer_get_time headless_get_time
-#define nvs_config_get_bool headless_get_bool
 #include "../../main/ota_security.c"
 #undef esp_timer_get_time
-#undef nvs_config_get_bool
 
 #define lvgl_port_lock headless_lvgl_lock
 #define lvgl_port_unlock headless_lvgl_unlock
@@ -195,11 +178,10 @@ const lv_font_t ui_font_AngelWish40 = {0};
 #define esp_lcd_panel_del headless_delete_panel
 #define esp_lcd_panel_io_del headless_delete_panel_io
 #define nvs_config_get_string headless_get_string
-#define nvs_config_get_u16 headless_get_u16
 #define TAG headless_display_tag
 #include "../../main/display.c"
 #undef TAG
-#define nvs_config_get_i32 headless_get_i32
+#undef nvs_config_get_string
 #define get_wifi_current_rssi headless_get_rssi
 #define POOL_get_active_session headless_active_session
 #define TAG headless_screen_tag
@@ -209,7 +191,6 @@ const lv_font_t ui_font_AngelWish40 = {0};
 #define gpio_config headless_gpio_config
 #define gpio_isr_handler_add headless_add_gpio_handler
 #define TAG headless_input_tag
-#define CONFIG_GPIO_BUTTON_BOOT 0
 #include "../../main/input.c"
 #undef TAG
 #undef gpio_isr_handler_add
@@ -217,12 +198,18 @@ const lv_font_t ui_font_AngelWish40 = {0};
 
 static void start_fixture(const char * display, DisplayOutcome outcome)
 {
+    nvs_handle_t h = nvs_test_begin();
+    if (display) {
+        TEST_ASSERT_EQUAL(ESP_OK, nvs_set_str(h, "display", display));
+    }
+    nvs_test_load(h);
+
     memset(&fixture, 0, sizeof(fixture));
     fixture.SYSTEM_MODULE.ssid = "test";
     strcpy(fixture.SYSTEM_MODULE.ap_ssid, "bitaxe-test");
     fixture.DEVICE_CONFIG.family.name = "Gamma";
     fixture.DEVICE_CONFIG.board_version = "601";
-    configured_display = display;
+    simulate_null_display = (display == NULL);
     display_outcome = outcome;
     headless_time_us = 0;
     headless_lock();
@@ -245,6 +232,8 @@ static void end_fixture(void)
     active_panel = NULL;
     active_driver = NULL;
     display_state_on = false;
+    simulate_null_display = false;
+    nvs_test_end();
 }
 
 static void press_boot(void)
