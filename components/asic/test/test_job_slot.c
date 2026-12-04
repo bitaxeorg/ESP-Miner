@@ -255,12 +255,39 @@ TEST_CASE("ASIC hardware job slot wire encoding and decoding roundtrip",
                 ok = bm1397_decode_job_result(store, 256, 0x11223344, wire_rx, &result);
             } else {
                 ok = bm13xx_decode_job_result(store, asic_types[a].rx_shift, 256, 0x11223344, wire_rx, 0, &result);
-                TEST_ASSERT_EQUAL_UINT8(sub_id, result.small_core_id);
             }
             TEST_ASSERT_TRUE_MESSAGE(ok, asic_types[a].name);
+            TEST_ASSERT_EQUAL_UINT8_MESSAGE(sub_id, result.small_core_id, asic_types[a].name);
             TEST_ASSERT_EQUAL_STRING_MESSAGE(job.job_id, result.job.job_id, asic_types[a].name);
             TEST_ASSERT_EQUAL_HEX32(job.version, result.job.version);
         }
         asic_job_store_destroy(store);
     }
+}
+
+TEST_CASE("BM1397 decodes 8-bit core_id, 2-bit small_core_id, and nonce[23:16] asic_nr", "[asic][job_slot]")
+{
+    asic_job_store_t *store = &s_test_store;
+    asic_job_store_init(store, s_test_entries, BM1397_JOB_SLOT_COUNT);
+
+    asic_job_t job = {.version = 0x20000000, .version_mask = 0x1fffe000};
+    uint8_t slot = (uint8_t)asic_job_store_claim(store, &job);
+    uint8_t wire_rx = (uint8_t)((slot << BM1397_MIDSTATE_BITS) | 3);
+
+    // Host-order nonce: core_id=0xD3 (211, bank 1, bit 24=1), chip_addr=0x00 -> asic_nr=0 even on 2-chip stride=128
+    task_result result = {0};
+    uint32_t wire_nonce_chip0 = htonl(0xD3001234U);
+    TEST_ASSERT_TRUE(bm1397_decode_job_result(store, 128, wire_nonce_chip0, wire_rx, &result));
+    TEST_ASSERT_EQUAL_UINT16(211, result.core_id);
+    TEST_ASSERT_EQUAL_UINT8(3, result.small_core_id);
+    TEST_ASSERT_EQUAL_UINT8(0, result.asic_nr);
+
+    // Host-order nonce: core_id=0x52 (82, bank 0, bit 24=0), chip_addr=0x80 -> asic_nr=1 on 2-chip stride=128
+    uint32_t wire_nonce_chip1 = htonl(0x52801234U);
+    TEST_ASSERT_TRUE(bm1397_decode_job_result(store, 128, wire_nonce_chip1, wire_rx, &result));
+    TEST_ASSERT_EQUAL_UINT16(82, result.core_id);
+    TEST_ASSERT_EQUAL_UINT8(3, result.small_core_id);
+    TEST_ASSERT_EQUAL_UINT8(1, result.asic_nr);
+
+    asic_job_store_destroy(store);
 }
