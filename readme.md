@@ -353,7 +353,7 @@ bitaxetool --config ./configs/config-xxx.csv --firmware ./esp-miner-merged.bin
 
 where xxx is the config file for your hardware version. You can see the list of available config files in the `configs` directory.
 
-A custom board version is also possible with `configs/config-custom.csv`. A custom board needs to be based on an existing `devicemodel` and `asicmodel`.
+A custom board version is also possible with `configs/config-custom.csv`. An omitted or empty `boardmodel` falls back to `boardversion`; setting `boardmodel` explicitly to a supported board selects its hardware definition (pin layout and peripherals), while `boardversion` supplies the display name (for example, `boardmodel=601` with `boardversion=myCustom601`). Without a matching `boardmodel`, no default pin layout (such as I2C or BAP pins) is loaded unless overridden via Kconfig, and the board must specify an existing `devicemodel` and `asicmodel`.
 
 **Notes:** 
   - If you are developing within a dev container, you will need to run the bitaxetool command from outside the container. Otherwise, you will get an error about the device not being found.
