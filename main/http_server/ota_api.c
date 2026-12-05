@@ -85,12 +85,17 @@ static bool ota_pause_mining(GlobalState *GLOBAL_STATE)
     return was_paused;
 }
 
-static void ota_restore_after_failure(GlobalState *GLOBAL_STATE, bool was_mining_paused, const char *status)
+static void ota_finish_failed_status(GlobalState *GLOBAL_STATE, const char *status)
 {
     GLOBAL_STATE->SYSTEM_MODULE.firmware_update_percent = 0;
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "%s", status ? status : "");
     GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = false;
+}
+
+static void ota_restore_after_failure(GlobalState *GLOBAL_STATE, bool was_mining_paused, const char *status)
+{
+    ota_finish_failed_status(GLOBAL_STATE, status);
     if (!was_mining_paused) {
         ESP_LOGI(TAG, "Resuming mining after aborted/failed OTA update");
         GLOBAL_STATE->SYSTEM_MODULE.mining_paused = false;
@@ -98,7 +103,7 @@ static void ota_restore_after_failure(GlobalState *GLOBAL_STATE, bool was_mining
 }
 
 static esp_err_t ota_recv_into_psram(httpd_req_t *req, ota_blocks_t *b,
-                                     GlobalState *GLOBAL_STATE, bool was_mining_paused)
+                                     GlobalState *GLOBAL_STATE)
 {
     size_t content_len = b->total_len;
     size_t cur_len = 0;
@@ -116,13 +121,13 @@ static esp_err_t ota_recv_into_psram(httpd_req_t *req, ota_blocks_t *b,
                 continue;
             }
             ota_blocks_free(b);
-            ota_restore_after_failure(GLOBAL_STATE, was_mining_paused, "Receive Timeout");
+            ota_finish_failed_status(GLOBAL_STATE, "Receive Timeout");
             return ota_send_error_and_close(req, "408 Request Timeout", "Receive Timeout");
         } else if (recv_len <= 0) {
             ESP_LOGW(TAG, "OTA upload aborted after %u/%u bytes (recv_len=%d)",
                      (unsigned int)cur_len, (unsigned int)content_len, recv_len);
             ota_blocks_free(b);
-            ota_restore_after_failure(GLOBAL_STATE, was_mining_paused, "Upload Aborted");
+            ota_finish_failed_status(GLOBAL_STATE, "Upload Aborted");
             return ESP_FAIL;
         }
         timeouts = 0;
@@ -184,14 +189,9 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
         return ota_send_error_and_close(req, "400 Bad Request", "File provided is too large for device partition");
     }
 
-    bool was_mining_paused = ota_pause_mining(GLOBAL_STATE);
-
     ota_blocks_t ota_blocks;
     if (!ota_blocks_alloc(&ota_blocks, content_len)) {
         ESP_LOGE(TAG, "Failed to allocate %u bytes across 64 KB PSRAM blocks for OTA update", (unsigned int)content_len);
-        if (!was_mining_paused) {
-            GLOBAL_STATE->SYSTEM_MODULE.mining_paused = false;
-        }
         return ota_send_error_and_close(req, "500 Internal Server Error", "Insufficient PSRAM for OTA update");
     }
 
@@ -206,7 +206,7 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "Receiving (0%%)");
 
     // Phase 1: High-Speed Receive into PSRAM
-    if (ota_recv_into_psram(req, &ota_blocks, GLOBAL_STATE, was_mining_paused) != ESP_OK) {
+    if (ota_recv_into_psram(req, &ota_blocks, GLOBAL_STATE) != ESP_OK) {
         return ESP_FAIL;
     }
 
@@ -218,7 +218,7 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
     if (content_len < sizeof(esp_image_header_t) || hdr_block[0] != ESP_IMAGE_HEADER_MAGIC) {
         ESP_LOGE(TAG, "Validation failed: Invalid ESP image header magic (0x%02x)", hdr_block[0]);
         ota_blocks_free(&ota_blocks);
-        ota_restore_after_failure(GLOBAL_STATE, was_mining_paused, "Invalid Image");
+        ota_finish_failed_status(GLOBAL_STATE, "Invalid Image");
         HTTP_send_json_error(req, "400 Bad Request", "Invalid firmware binary format");
         return ESP_OK;
     }
@@ -228,7 +228,7 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
     if (content_len < app_desc_offset + sizeof(esp_app_desc_t)) {
         ESP_LOGE(TAG, "Validation failed: Firmware image too small (%u bytes)", (unsigned int)content_len);
         ota_blocks_free(&ota_blocks);
-        ota_restore_after_failure(GLOBAL_STATE, was_mining_paused, "Invalid Image");
+        ota_finish_failed_status(GLOBAL_STATE, "Invalid Image");
         HTTP_send_json_error(req, "400 Bad Request", "Invalid firmware binary format");
         return ESP_OK;
     }
@@ -236,15 +236,18 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
     if (app_desc.magic_word != ESP_APP_DESC_MAGIC_WORD) {
         ESP_LOGE(TAG, "Validation failed: Invalid app description magic (0x%08x)", (unsigned int)app_desc.magic_word);
         ota_blocks_free(&ota_blocks);
-        ota_restore_after_failure(GLOBAL_STATE, was_mining_paused, "Invalid Image");
+        ota_finish_failed_status(GLOBAL_STATE, "Invalid Image");
         HTTP_send_json_error(req, "400 Bad Request", "Invalid firmware app description");
         return ESP_OK;
     }
     ESP_LOGI(TAG, "Validated firmware image: project '%s', version '%s'", app_desc.project_name, app_desc.version);
 
     // Phase 3: Flash Erase & Write (PSRAM -> Flash)
+    bool was_mining_paused = ota_pause_mining(GLOBAL_STATE);
+
+    GLOBAL_STATE->SYSTEM_MODULE.firmware_update_percent = 0;
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status,
-             sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "Flashing (0%%)");
+             sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "Erasing flash...");
 
     esp_ota_handle_t ota_handle;
     if (esp_ota_begin(ota_partition, content_len, &ota_handle) != ESP_OK) {
@@ -253,6 +256,9 @@ esp_err_t POST_OTA_update(httpd_req_t *req)
         HTTP_send_json_error(req, "500 Internal Server Error", "Failed to begin OTA erase");
         return ESP_OK;
     }
+
+    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status,
+             sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "Flashing (0%%)");
 
     size_t write_offset = 0;
     for (size_t i = 0; i < ota_blocks.count; i++) {
@@ -343,14 +349,9 @@ esp_err_t POST_WWW_update(httpd_req_t *req)
         return ota_send_error_and_close(req, "400 Bad Request", "File provided is too large for device partition");
     }
 
-    bool was_mining_paused = ota_pause_mining(GLOBAL_STATE);
-
     ota_blocks_t www_blocks;
     if (!ota_blocks_alloc(&www_blocks, content_len)) {
         ESP_LOGE(TAG, "Failed to allocate %u bytes across 64 KB PSRAM blocks for WWW update", (unsigned int)content_len);
-        if (!was_mining_paused) {
-            GLOBAL_STATE->SYSTEM_MODULE.mining_paused = false;
-        }
         return ota_send_error_and_close(req, "500 Internal Server Error", "Insufficient PSRAM for WWW update");
     }
 
@@ -361,11 +362,14 @@ esp_err_t POST_WWW_update(httpd_req_t *req)
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "Receiving (0%%)");
 
-    if (ota_recv_into_psram(req, &www_blocks, GLOBAL_STATE, was_mining_paused) != ESP_OK) {
+    if (ota_recv_into_psram(req, &www_blocks, GLOBAL_STATE) != ESP_OK) {
         return ESP_FAIL;
     }
 
     // Erase & Write WWW partition
+    bool was_mining_paused = ota_pause_mining(GLOBAL_STATE);
+
+    GLOBAL_STATE->SYSTEM_MODULE.firmware_update_percent = 0;
     snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status,
              sizeof(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status), "Erasing flash...");
     size_t erase_size = OTA_BLOCK_SIZE;
