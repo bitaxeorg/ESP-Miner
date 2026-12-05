@@ -1041,8 +1041,8 @@ components:
             - 450
         rotation:
           type: integer
-          description: Whether to rotate the screen orientation (0, 90, 180, 270 degrees)
-          enum: [0, 1]
+          description: Screen rotation setting in degrees (0, 90, 180, 270)
+          enum: [0, 90, 180, 270]
           examples:
             - 0
         overheat_mode:
