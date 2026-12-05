@@ -1,6 +1,9 @@
 CONFIG_ESP_INT_WDT=n
 CONFIG_ESP_TASK_WDT=n
+# Exercise large Stratum jobs with QEMU's emulated Quad PSRAM (-m 4).
 CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_40M=y
 # QEMU esp32s3 GDMA SHA peripheral does not support external PSRAM buffers
 CONFIG_MBEDTLS_HARDWARE_SHA=n
 # Unity runs job fixtures and production hashing on the main task; use the
