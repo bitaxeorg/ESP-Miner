@@ -1024,6 +1024,8 @@ components:
         hostname:
           type: string
           description: Device hostname
+          minLength: 1
+          maxLength: 32
           pattern: "^[a-zA-Z0-9-]+$"
           examples:
             - "esp-miner-1"
@@ -1091,10 +1093,23 @@ components:
         temptarget:
           type: integer
           description: Manual Temperature Target in °C when autofanspeed is enabled
-          minimum: 0
-          maximum: 100
+          minimum: 35
+          maximum: 66
           examples:
             - 66
+        minFanSpeed:
+          type: integer
+          description: Lowest fan speed percentage the automatic fan control may use
+          minimum: 0
+          maximum: 99
+          examples:
+            - 25
+        useNTP:
+          type: integer
+          description: Whether to synchronize the clock over NTP (0=disabled, 1=enabled)
+          enum: [0, 1]
+          examples:
+            - 1
         displayTimeout:
           type: integer
           description: Set display timeout time in minutes (-1=display on, 0=display off)
