@@ -38,6 +38,7 @@
 #include "coinbase_decoder.h"
 #include "sv2_protocol.h"
 #include "asic.h"
+#include "create_jobs_task.h"
 
 #define NVS_COUNTER_UPDATE_INTERVAL_MS 60 * 60 * 1000  // Update NVS once per hour
 #define NOINIT_SENTINEL_VALUE 0x4C4F4732       // "LOG2" in hex
@@ -271,7 +272,6 @@ void SYSTEM_init_system(GlobalState * GLOBAL_STATE)
 
     // Initialize mutexes and job slots
     ASIC_init_job_slots(GLOBAL_STATE);
-    GLOBAL_STATE->has_work = false;
 }
 
 void SYSTEM_init_versions(GlobalState * GLOBAL_STATE)
@@ -404,7 +404,9 @@ void SYSTEM_clean_jobs_queue(GlobalState * GLOBAL_STATE)
     ESP_LOGI(TAG, "Clean Jobs: invalidating active jobs");
 
     ASIC_clear_work(GLOBAL_STATE);
-    GLOBAL_STATE->has_work = false;
+    if (GLOBAL_STATE->create_jobs_task_handle) {
+        xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, CREATE_JOBS_NOTIFY_CLEAR_WORK, eSetValueWithOverwrite);
+    }
 
     // Reset hashrate measurements to prevent a spike on reconnection
     hashrate_monitor_reset_measurements(GLOBAL_STATE);
@@ -512,10 +514,11 @@ void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_jo
 
 
     ESP_LOGI(TAG, "Coinbase outputs: %d, total value: %llu%s",
-             result->output_count, result->total_value_satoshis,
+             result->total_output_count, result->total_value_satoshis,
              result->decode_coinbase_tx ? " sats" : "");
 
-    if (result->output_count != GLOBAL_STATE->coinbase.output_count ||
+    if (result->total_output_count != GLOBAL_STATE->coinbase.total_output_count ||
+        result->output_count != GLOBAL_STATE->coinbase.output_count ||
         result->others_count != GLOBAL_STATE->coinbase.others_count ||
         result->others_value_satoshis != GLOBAL_STATE->coinbase.others_value_satoshis ||
         memcmp(result->outputs, GLOBAL_STATE->coinbase.outputs, sizeof(coinbase_output_t) * result->output_count) != 0) {
