@@ -21,9 +21,9 @@ static bool is_auth_required(httpd_req_t *req)
     }
     free(password);
 
-    // 2. AP Mode physically proves ownership and bypasses all auth (grandma-proof)
+    // 2. AP Mode enabled via physical button proves ownership and bypasses all auth (grandma-proof)
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
-    if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled) {
+    if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button) {
         return false;
     }
 
@@ -110,7 +110,7 @@ esp_err_t http_auth_validate(httpd_req_t *req)
     bool is_xhr = (httpd_req_get_hdr_value_str(req, "X-Requested-With", requested_with, sizeof(requested_with)) == ESP_OK) &&
                   (strcasecmp(requested_with, "XMLHttpRequest") == 0);
     if (!is_xhr) {
-        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Restricted\"");
+        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Requires password\"");
     }
 
     httpd_resp_set_type(req, "text/plain");
