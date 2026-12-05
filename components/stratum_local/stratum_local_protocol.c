@@ -55,7 +55,7 @@ static bool validate_template_vouts(const uint8_t *vouts, size_t vouts_len,
 
     size_t offset = 0;
     uint64_t total = 0;
-    for (uint16_t i = 0; i < vout_count; i++) {
+    for (uint32_t i = 0; i < vout_count; i++) {
         if (vouts_len - offset < 8) {
             return false;
         }

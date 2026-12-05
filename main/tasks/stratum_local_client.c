@@ -59,6 +59,7 @@ typedef struct stratum_local_conn {
     uint8_t last_prev_hash[32];
     uint8_t *last_job_frame;
     size_t last_job_frame_len;
+    size_t last_job_frame_cap;
     uint32_t active_job_ids[STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS];
     int active_job_ids_count;
 } stratum_local_conn_t;
@@ -216,6 +217,8 @@ void stratum_local_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx
         if (conn->last_job_frame) {
             free(conn->last_job_frame);
             conn->last_job_frame = NULL;
+            conn->last_job_frame_len = 0;
+            conn->last_job_frame_cap = 0;
         }
         clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         free(conn);
@@ -284,16 +287,22 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
-    if (rx_buf != conn->last_job_frame) {
-        if (!conn->last_job_frame) {
+    if (rx_buf != conn->last_job_frame && rx_len > 0 && rx_len <= CAPNP_MAX_FRAME_SIZE) {
+        if (!conn->last_job_frame || conn->last_job_frame_cap < rx_len) {
+            uint8_t *new_frame = NULL;
             if (esp_psram_is_initialized()) {
-                conn->last_job_frame = heap_caps_aligned_alloc(8, CAPNP_MAX_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+                new_frame = heap_caps_aligned_alloc(8, rx_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             }
-            if (!conn->last_job_frame) {
-                conn->last_job_frame = heap_caps_aligned_alloc(8, CAPNP_MAX_FRAME_SIZE, MALLOC_CAP_8BIT);
+            if (!new_frame) {
+                new_frame = heap_caps_aligned_alloc(8, rx_len, MALLOC_CAP_8BIT);
+            }
+            if (new_frame) {
+                free(conn->last_job_frame);
+                conn->last_job_frame = new_frame;
+                conn->last_job_frame_cap = rx_len;
             }
         }
-        if (conn->last_job_frame && rx_len <= CAPNP_MAX_FRAME_SIZE) {
+        if (conn->last_job_frame && conn->last_job_frame_cap >= rx_len) {
             memcpy(conn->last_job_frame, rx_buf, rx_len);
             conn->last_job_frame_len = rx_len;
         }
@@ -376,11 +385,36 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
 
+    size_t pfx_len = 4 + 1 + 32 + 4 + compact_size_len(total_ss_len) + head_len;
+    if (pfx_len > MAX_COINBASE_PREFIX_LEN) {
+        ESP_LOGE(TAG, "Coinbase prefix length %zu exceeds max (%d); dropping job",
+                 pfx_len, MAX_COINBASE_PREFIX_LEN);
+        return ESP_OK;
+    }
+
+    size_t sfx_len = tmpl_graf_len + graffiti_len + tail_len + 4 +
+                     compact_size_len(total_outs) +
+                     (payout_count ? payout_len : 0) +
+                     job.template_vouts_len + 4;
+    if (sfx_len > MAX_COINBASE_SUFFIX_LEN) {
+        ESP_LOGE(TAG, "Coinbase suffix length %zu exceeds max (%d); dropping job",
+                 sfx_len, MAX_COINBASE_SUFFIX_LEN);
+        return ESP_OK;
+    }
+
+    uint8_t active_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
+    if ((uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE) == active_slot) {
+        conn->job_slot_idx = (conn->job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
+    }
     uint8_t slot = (uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE);
     miner_job_t *mjob = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
     if (!mjob) {
         ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
         return ESP_FAIL;
+    }
+    if (!miner_job_resize_coinbase_suffix(mjob, sfx_len)) {
+        ESP_LOGE(TAG, "Failed to resize coinbase suffix to %zu bytes; dropping job", sfx_len);
+        return ESP_OK;
     }
 
     bool is_clean = force_clean ||
@@ -486,7 +520,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         memcpy(sfx + sfx_off, &nLock, 4);
         sfx_off += 4;
 
-        mjob->coinbase_suffix_len = (uint16_t)sfx_off;
+        mjob->coinbase_suffix_len = (uint32_t)sfx_off;
     } else {
         mjob->coinbase_suffix_len = 0;
     }
@@ -813,19 +847,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     conn->transport = transport;
     pthread_mutex_unlock(&s_local_conn_mutex);
 
-    size_t rx_buf_size = CAPNP_MAX_FRAME_SIZE;
-    if (esp_psram_is_initialized()) {
-        rx_buf = heap_caps_aligned_alloc(8, rx_buf_size, MALLOC_CAP_SPIRAM);
-    }
-    if (!rx_buf) {
-        rx_buf = heap_caps_aligned_alloc(8, rx_buf_size, MALLOC_CAP_8BIT);
-    }
-    if (!rx_buf) {
-        ESP_LOGE(TAG, "Failed to allocate frame RX buffer");
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No memory");
-        run_result = ESP_ERR_NO_MEM;
-        goto cleanup;
-    }
+    size_t rx_buf_cap = 0;
 
     POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Registering...");
 
@@ -838,7 +860,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     // Await RegisterResponse
     size_t rx_len = 0;
-    err = capnp_read_frame(transport, rx_buf, rx_buf_size, TRANSPORT_TIMEOUT_MS, &rx_len);
+    err = capnp_read_frame_dynamic(transport, &rx_buf, &rx_buf_cap, CAPNP_MAX_FRAME_SIZE, TRANSPORT_TIMEOUT_MS, &rx_len);
     if (err != ESP_OK) {
         if (stratum_reconnect_requested()) {
             ESP_LOGI(TAG, "Reconnect requested while awaiting RegisterResponse");
@@ -915,7 +937,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         }
 
         rx_len = 0;
-        err = capnp_read_frame(transport, rx_buf, rx_buf_size, TRANSPORT_TIMEOUT_MS, &rx_len);
+        err = capnp_read_frame_dynamic(transport, &rx_buf, &rx_buf_cap, CAPNP_MAX_FRAME_SIZE, TRANSPORT_TIMEOUT_MS, &rx_len);
         if (err == ESP_ERR_TIMEOUT) {
             if (stratum_reconnect_requested()) {
                 ESP_LOGI(TAG, "Reconnect requested");

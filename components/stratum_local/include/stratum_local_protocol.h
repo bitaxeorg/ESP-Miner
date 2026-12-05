@@ -114,7 +114,6 @@ typedef struct {
 
 typedef struct {
     uint8_t share_id;
-    uint8_t target_id;                          // Echoes SetTarget.targetId this share was mined against (0 = initial default)
     uint32_t job_id;
     stratum_local_share_status_t status;
     char reason[129];

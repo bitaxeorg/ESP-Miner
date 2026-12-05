@@ -8,4 +8,6 @@ idf_component_register(
         "stratum"
         "tcp_transport"
         "esp_timer"
+    PRIV_REQUIRES
+        "esp_psram"
 )

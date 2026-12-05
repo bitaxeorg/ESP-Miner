@@ -12,11 +12,9 @@ extern "C" {
 #endif
 
 /**
- * Constrained client receive cap for Stratum Local frames (16 KiB).
- * BIP Section 1.1 defines a 1 MiB protocol ceiling while permitting constrained
- * non-streaming clients to enforce a lower local receive cap.
+ * Protocol maximum frame size for Stratum Local (1 MiB, BIP Section 1.1).
  */
-#define CAPNP_MAX_FRAME_SIZE 16384
+#define CAPNP_MAX_FRAME_SIZE 1048576
 
 // Cap'n Proto Pointer Types (bits 0..1 of pointer word)
 typedef enum {
@@ -260,14 +258,14 @@ int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len,
  * fail-closed before reading Segment 0 (BIP Section 1.1).
  *
  * Note on framing desync: Stream framing lacks delimiters or magic sync markers.
- * If the stream header is invalid, exceeds CAPNP_MAX_FRAME_SIZE (16 KiB), or a
+ * If the stream header is invalid, exceeds CAPNP_MAX_FRAME_SIZE (1 MiB), or a
  * partial read fails mid-frame, framing synchronization is irreversibly lost. In
  * all such cases, this function returns an error and the caller MUST close and
  * drop the underlying transport connection.
  *
  * @param transport ESP transport handle.
  * @param buf Buffer to receive frame payload (must be 8-byte aligned).
- * @param buf_cap Buffer capacity in bytes (must be >= 8 and >= CAPNP_MAX_FRAME_SIZE).
+ * @param buf_cap Buffer capacity in bytes (must be >= 8).
  * @param timeout_ms Timeout in milliseconds.
  * @param[out] out_len Output byte length of the received frame (including 8-byte header).
  * @return esp_err_t ESP_OK on success, ESP_ERR_TIMEOUT, ESP_ERR_NOT_SUPPORTED,
@@ -276,6 +274,18 @@ int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len,
 esp_err_t capnp_read_frame(esp_transport_handle_t transport,
                            uint8_t *buf, size_t buf_cap,
                            int timeout_ms, size_t *out_len);
+
+/**
+ * @brief Read a single-segment Cap'n Proto frame, growing an 8-byte-aligned
+ * heap buffer on demand up to min(max_frame_size, CAPNP_MAX_FRAME_SIZE).
+ *
+ * Validates the 8-byte stream header fail-closed before allocating Segment 0.
+ * Caller owns *buf and must free() it when done.
+ */
+esp_err_t capnp_read_frame_dynamic(esp_transport_handle_t transport,
+                                   uint8_t **buf, size_t *buf_cap,
+                                   size_t max_frame_size,
+                                   int timeout_ms, size_t *out_len);
 
 /**
  * @brief Write a single-segment Cap'n Proto frame directly to transport.

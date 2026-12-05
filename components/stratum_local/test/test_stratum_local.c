@@ -2,7 +2,11 @@
 #include "stratum_local_protocol.h"
 #include "capnp_wire.h"
 #include "mining.h"
+#include "coinbase_decoder.h"
+#include "miner_job.h"
 #include "utils.h"
+#include "esp_heap_caps.h"
+#include <stdlib.h>
 #include <string.h>
 
 TEST_CASE("stratum_local encode register request golden vector", "[stratum_local]")
@@ -1042,4 +1046,129 @@ TEST_CASE("stratum_local skips unknown root envelope data words per schema evolu
                       stratum_local_decode_set_target((const uint8_t *)words, sizeof(words), &target));
     TEST_ASSERT_EQUAL_UINT8(0, target.target_id);
     TEST_ASSERT_EQUAL_HEX8(0x42, target.target[30]);
+}
+
+TEST_CASE("stratum_local decodes large >64 KiB MiningJob with thousands of payout outputs", "[stratum_local]")
+{
+    const uint16_t num_vouts = 2500;
+    const uint64_t sats_each = 100000ULL;
+    // P2WPKH output: 8B value + 1B scriptLen(22) + 22B scriptPubKey = 31 bytes each (77,500 bytes total)
+    const size_t vout_size = 31;
+    const size_t vouts_len = (size_t)num_vouts * vout_size;
+    const uint8_t scriptsig_head[4] = {0x03, 0x10, 0x20, 0x0d};
+    const uint8_t prev_hash[32] = {0x11};
+
+    size_t head_words = (sizeof(scriptsig_head) + 7) / 8;
+    size_t vouts_words = (vouts_len + 7) / 8;
+    size_t prev_words = 4;
+    // Header(1) + RootPtr(1) + Disc(1) + JobPtr(1) + Data(8) + Ptrs(6) = 18 words
+    size_t total_words = 18 + head_words + vouts_words + prev_words;
+    size_t frame_len = total_words * 8;
+    TEST_ASSERT_GREATER_THAN(65536, frame_len);
+    TEST_ASSERT_LESS_OR_EQUAL(CAPNP_MAX_FRAME_SIZE, frame_len);
+
+    uint64_t *words = heap_caps_aligned_calloc(8, total_words, sizeof(uint64_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!words) {
+        words = heap_caps_aligned_calloc(8, total_words, sizeof(uint64_t), MALLOC_CAP_8BIT);
+    }
+    TEST_ASSERT_NOT_NULL(words);
+
+    uint8_t *vouts_buf = heap_caps_malloc(vouts_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!vouts_buf) {
+        vouts_buf = malloc(vouts_len);
+    }
+    TEST_ASSERT_NOT_NULL(vouts_buf);
+
+    for (uint32_t i = 0; i < num_vouts; i++) {
+        uint8_t *p = vouts_buf + (size_t)i * vout_size;
+        uint64_t val = sats_each;
+        memcpy(p, &val, 8);
+        p[8] = 22;
+        p[9] = 0x00;
+        p[10] = 0x14;
+        memset(p + 11, (uint8_t)(i & 0xFF), 20);
+    }
+
+    words[0] = capnp_make_single_segment_header((uint32_t)(total_words - 1));
+    words[1] = capnp_make_struct_ptr(0, 1, 1);
+    words[2] = STRATUM_LOCAL_MSG_MINING_JOB;
+    words[3] = capnp_make_struct_ptr(0, 8, 6);
+
+    uint8_t *d = (uint8_t *)&words[4];
+    uint32_t job_id = 42, cb_ver = 2, cb_seq = 0xFFFFFFFFU, cb_lock = 0;
+    uint16_t vout_cnt = num_vouts, tx_cnt = 1;
+    uint32_t ver = 0x20000000U, ntime = 1700000000U, nbits = 0x1d00ffffU, height = 860176;
+    uint64_t total_sats = (uint64_t)num_vouts * sats_each;
+    uint64_t unalloc_sats = 0;
+    uint32_t cb_budget = 2000;
+    memcpy(d + 0, &job_id, 4);
+    memcpy(d + 8, &cb_ver, 4);
+    memcpy(d + 12, &cb_seq, 4);
+    memcpy(d + 16, &cb_lock, 4);
+    memcpy(d + 20, &vout_cnt, 2);
+    memcpy(d + 22, &tx_cnt, 2);
+    memcpy(d + 24, &ver, 4);
+    memcpy(d + 28, &ntime, 4);
+    memcpy(d + 32, &nbits, 4);
+    memcpy(d + 36, &height, 4);
+    memcpy(d + 40, &total_sats, 8);
+    memcpy(d + 48, &unalloc_sats, 8);
+    memcpy(d + 56, &cb_budget, 4);
+
+    size_t cur_word = 18;
+    TEST_ASSERT_TRUE(capnp_append_data(words, total_words, 12, &cur_word, scriptsig_head, sizeof(scriptsig_head)));
+    TEST_ASSERT_TRUE(capnp_append_data(words, total_words, 15, &cur_word, vouts_buf, vouts_len));
+    TEST_ASSERT_TRUE(capnp_append_data(words, total_words, 17, &cur_word, prev_hash, sizeof(prev_hash)));
+
+    stratum_local_job_t decoded;
+    TEST_ASSERT_EQUAL(ESP_OK, stratum_local_decode_job((const uint8_t *)words, frame_len, &decoded));
+    TEST_ASSERT_EQUAL_UINT16(num_vouts, decoded.template_vout_count);
+    TEST_ASSERT_EQUAL_UINT32(vouts_len, decoded.template_vouts_len);
+
+    // Verify shared miner_job_resize_coinbase_suffix + coinbase_process_miner_job handle >64 KiB suffix
+    miner_job_t mjob = {0};
+    uint8_t prefix[64] = {0};
+    size_t pfx_off = 0;
+    memcpy(prefix + pfx_off, &cb_ver, 4); pfx_off += 4;
+    prefix[pfx_off++] = 0x01;
+    pfx_off += 32;
+    uint32_t prev_n = 0xFFFFFFFFU;
+    memcpy(prefix + pfx_off, &prev_n, 4); pfx_off += 4;
+    prefix[pfx_off++] = (uint8_t)(sizeof(scriptsig_head) + 5); // head + 1B en1 + 4B en2
+    memcpy(prefix + pfx_off, scriptsig_head, sizeof(scriptsig_head)); pfx_off += sizeof(scriptsig_head);
+
+    mjob.type = JOB_TYPE_LOCAL;
+    mjob.version = ver;
+    mjob.extranonce1_len = 1;
+    mjob.extranonce2_len = 4;
+    mjob.coinbase_prefix = prefix;
+    mjob.coinbase_prefix_len = (uint16_t)pfx_off;
+
+    size_t sfx_len = 4 + 3 + vouts_len + 4; // nSeq + 3B CompactSize(2500) + vouts + nLockTime
+    TEST_ASSERT_TRUE(miner_job_resize_coinbase_suffix(&mjob, sfx_len));
+    size_t sfx_off = 0;
+    memcpy(mjob.coinbase_suffix + sfx_off, &cb_seq, 4); sfx_off += 4;
+    mjob.coinbase_suffix[sfx_off++] = 0xFD;
+    mjob.coinbase_suffix[sfx_off++] = (uint8_t)(num_vouts & 0xFF);
+    mjob.coinbase_suffix[sfx_off++] = (uint8_t)((num_vouts >> 8) & 0xFF);
+    memcpy(mjob.coinbase_suffix + sfx_off, decoded.template_vouts, decoded.template_vouts_len);
+    sfx_off += decoded.template_vouts_len;
+    memcpy(mjob.coinbase_suffix + sfx_off, &cb_lock, 4); sfx_off += 4;
+    mjob.coinbase_suffix_len = (uint32_t)sfx_off;
+
+    mining_notification_result_t res = {0};
+    TEST_ASSERT_EQUAL(ESP_OK, coinbase_process_miner_job(&mjob, NULL, true, &res));
+    TEST_ASSERT_EQUAL_INT(num_vouts, res.total_output_count);
+    TEST_ASSERT_TRUE(res.total_value_satoshis == total_sats);
+    TEST_ASSERT_EQUAL_INT(MAX_COINBASE_TX_OUTPUTS, res.output_count);
+    TEST_ASSERT_EQUAL_INT(num_vouts - MAX_COINBASE_TX_OUTPUTS, res.others_count);
+
+    // Verify oversized frame (> 1 MiB) is rejected
+    size_t seg_words_out = 0;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE,
+                      capnp_parse_single_segment_header((const uint8_t *)words, CAPNP_MAX_FRAME_SIZE + 8, &seg_words_out));
+
+    free(mjob.coinbase_suffix);
+    free(vouts_buf);
+    free(words);
 }
