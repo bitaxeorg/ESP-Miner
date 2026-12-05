@@ -349,7 +349,7 @@ esp_err_t ASIC_get_asic_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
 esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
                                       uint8_t domain_nr, asic_domain_measurement_t * measurement)
 {
-    if (!GLOBAL_STATE || !measurement) {
+    if (GLOBAL_STATE == NULL || measurement == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -369,7 +369,7 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
         return ESP_OK;
     }
 
-    HashrateMonitorModule *monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
+    HashrateMonitorModule * monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
     if (!monitor->is_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -382,7 +382,6 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
     measurement->hashrate = register_measurement.hashrate;
     return ESP_OK;
 }
-
 
 void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
 {

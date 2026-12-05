@@ -10,7 +10,7 @@
 #include "global_state.h"
 #include "system.h"
 
-#include "main/tasks/create_jobs_task.h"
+#include "../../../main/tasks/create_jobs_task.h"
 
 static jmp_buf harness_exit;
 static const job_pipeline_harness_event_t *harness_events;
@@ -120,10 +120,6 @@ static void spy_decode_coinbase(GlobalState *state, const miner_job_t *job)
 #ifdef xTaskNotifyWait
 #undef xTaskNotifyWait
 #endif
-#ifdef xTaskNotify
-#undef xTaskNotify
-#endif
-#define xTaskNotify fake_task_notify
 #define xTaskNotifyWait fake_task_notify_wait
 #define esp_timer_get_time fake_esp_timer_get_time
 #define ASIC_send_work spy_asic_send_work
@@ -132,7 +128,7 @@ static void spy_decode_coinbase(GlobalState *state, const miner_job_t *job)
 #define ASIC_get_asic_job_frequency_ms stub_asic_get_job_frequency
 #define SYSTEM_decode_and_apply_coinbase spy_decode_coinbase
 #define POOL_resolve_notified_job(gs, notify) miner_job_get_slot((size_t)(notify))
-#include "main/tasks/create_jobs_task.c"
+#include "../../../main/tasks/create_jobs_task.c"
 #undef POOL_resolve_notified_job
 #undef SYSTEM_decode_and_apply_coinbase
 #undef ASIC_get_asic_job_frequency_ms
@@ -141,7 +137,6 @@ static void spy_decode_coinbase(GlobalState *state, const miner_job_t *job)
 #undef ASIC_send_job
 #undef esp_timer_get_time
 #undef xTaskNotifyWait
-#undef xTaskNotify
 
 void job_pipeline_harness_run(
     job_pipeline_harness_config_t config,
