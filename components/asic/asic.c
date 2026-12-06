@@ -4,6 +4,7 @@
 #include <inttypes.h>
 
 #include "bm1397.h"
+#include "bzm/driver.h"
 #include "bm1366.h"
 #include "bm1368.h"
 #include "bm1370.h"
@@ -27,6 +28,8 @@ uint8_t ASIC_init(GlobalState * GLOBAL_STATE)
     s_active_hcn = 0;
     uint8_t chip_count = 0;
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            return BZM_init(GLOBAL_STATE);
         case BM1397:
             chip_count = BM1397_init(GLOBAL_STATE);
             break;
@@ -58,6 +61,8 @@ uint8_t ASIC_init(GlobalState * GLOBAL_STATE)
 task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
 {
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            return BZM_process_work(GLOBAL_STATE);
         case BM1397:
             return BM1397_process_work(GLOBAL_STATE);
         case BM1366:
@@ -76,6 +81,8 @@ task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
 int ASIC_set_max_baud(GlobalState * GLOBAL_STATE)
 {
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            return BZM_set_max_baud();
         case BM1397:
             return BM1397_set_max_baud();
         case BM1366:
@@ -94,6 +101,9 @@ int ASIC_set_max_baud(GlobalState * GLOBAL_STATE)
 void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 {
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            BZM_submit_job(GLOBAL_STATE, next_job);
+            break;
         case BM1397:
             BM1397_send_work(GLOBAL_STATE, next_job);
             break;
@@ -119,6 +129,9 @@ void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
 {
     uint32_t hw_mask = mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            // No version-mask register: bzm_work_build uses each job's version_mask.
+            break;
         case BM1397:
             BM1397_set_version_mask(hw_mask);
             break;
@@ -140,9 +153,18 @@ void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
     }
 }
 
+float ASIC_get_min_frequency(GlobalState * GLOBAL_STATE)
+{
+    uint16_t min_frequency = GLOBAL_STATE->DEVICE_CONFIG.family.asic.min_frequency_mhz;
+    return min_frequency > 0 ? (float)min_frequency : 50.0f;
+}
+
 void ASIC_set_frequency(GlobalState * GLOBAL_STATE)
 {
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            BZM_set_frequency(GLOBAL_STATE);
+            return;
         case BM1397:
             do_frequency_transition(GLOBAL_STATE, BM1397_send_hash_frequency);
             break;
@@ -219,6 +241,10 @@ float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t versio
     const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
     int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
 
+    if (asic->id == BZM) {
+        return BZM_job_frequency_ms(GLOBAL_STATE);
+    }
+
     uint32_t hw_bits = version_mask & asic->hw_version_mask;
     uint8_t midstates = (asic->packet_midstates > 0) ? asic->packet_midstates : 1;
     uint64_t versions_per_packet = (uint64_t)midstates << __builtin_popcount(hw_bits);
@@ -238,6 +264,8 @@ float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t versio
 void ASIC_read_registers(GlobalState * GLOBAL_STATE)
 {
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            return;
         case BM1397:
             BM1397_read_registers(GLOBAL_STATE);
             break;
@@ -259,6 +287,65 @@ void ASIC_read_registers(GlobalState * GLOBAL_STATE)
     }
 }
 
+bool ASIC_sample_hashrate(GlobalState *state, float *interval_hashrate, float *current_hashrate)
+{
+    if (interval_hashrate) *interval_hashrate = 0.0f;
+    if (current_hashrate) *current_hashrate = 0.0f;
+    if (state == NULL || state->DEVICE_CONFIG.family.asic.id != BZM) {
+        return false;
+    }
+    return BZM_sample_hashrate(state, interval_hashrate, current_hashrate);
+}
+
+float ASIC_get_temperature(GlobalState *state)
+{
+    if (state == NULL || !state->DEVICE_CONFIG.family.asic.native_temperature) {
+        return -1;
+    }
+    switch (state->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            return BZM_read_temperature(state);
+        default:
+            return -1;
+    }
+}
+
+esp_err_t ASIC_get_asic_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
+                                    asic_domain_measurement_t * measurement)
+{
+    if (!GLOBAL_STATE || !measurement) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *measurement = (asic_domain_measurement_t){0};
+
+    if (asic_nr >= GLOBAL_STATE->DEVICE_CONFIG.family.asic_count) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BZM) {
+        asic_domain_measurement_t sample = {0};
+        if (!BZM_get_hashrate_measurement(GLOBAL_STATE, asic_nr, &sample.time_us, &sample.hashrate)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        *measurement = sample;
+        return ESP_OK;
+    }
+
+    HashrateMonitorModule *monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
+    if (!monitor->is_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    pthread_mutex_lock(&monitor->lock);
+    measurement_t register_measurement = monitor->total_measurement[asic_nr];
+    pthread_mutex_unlock(&monitor->lock);
+
+    measurement->time_us = register_measurement.time_us;
+    measurement->hashrate = register_measurement.hashrate;
+    return ESP_OK;
+}
+
 esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
                                       uint8_t domain_nr, asic_domain_measurement_t * measurement)
 {
@@ -266,14 +353,25 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
         return ESP_ERR_INVALID_ARG;
     }
 
-    HashrateMonitorModule * monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
-    if (!monitor->is_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
+    *measurement = (asic_domain_measurement_t){0};
 
     if (asic_nr >= GLOBAL_STATE->DEVICE_CONFIG.family.asic_count ||
         domain_nr >= GLOBAL_STATE->DEVICE_CONFIG.family.asic.hash_domains) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BZM) {
+        asic_domain_measurement_t sample = {0};
+        if (!BZM_get_hashrate_measurement(GLOBAL_STATE, asic_nr, &sample.time_us, &sample.hashrate)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        *measurement = sample;
+        return ESP_OK;
+    }
+
+    HashrateMonitorModule * monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
+    if (!monitor->is_initialized) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     pthread_mutex_lock(&monitor->lock);
@@ -291,11 +389,18 @@ void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
         return;
     }
 
+    uint8_t minimum = GLOBAL_STATE->DEVICE_CONFIG.family.asic.min_difficulty_power;
+    if (difficulty_power < minimum) {
+        difficulty_power = minimum;
+    }
     GLOBAL_STATE->SYSTEM_MODULE.current_difficulty_power = difficulty_power;
 
     ESP_LOGI(TAG, "ASIC difficulty set to %u", 1U << difficulty_power);
 
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            BZM_set_difficulty(GLOBAL_STATE, difficulty_power);
+            return;
         case BM1397:
             BM1397_set_difficulty(difficulty_power);
             return;
@@ -322,6 +427,9 @@ void ASIC_clear_work(GlobalState * GLOBAL_STATE)
     }
 
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            (void)BZM_clear_work(GLOBAL_STATE);
+            return;
         case BM1397:
         case BM1366:
         case BM1368:
@@ -340,6 +448,9 @@ void ASIC_init_job_slots(GlobalState * GLOBAL_STATE)
     }
 
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+        case BZM:
+            // BZM allocates its generation-aware store at board startup.
+            return;
         case BM1397:
             bm13xx_init_job_slots(&GLOBAL_STATE->job_store, BM1397_JOB_SLOT_COUNT);
             return;

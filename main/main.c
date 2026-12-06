@@ -141,8 +141,6 @@ void app_main(void)
 
     // Allow the ASIC reset line to settle before continuing startup.
     vTaskDelay(100 / portTICK_PERIOD_MS);
-    // Init ADC
-    ADC_init();
 
     // initialize the ESP32 NVS
     if (nvs_config_init() != ESP_OK) {
@@ -177,6 +175,11 @@ void app_main(void)
     if (device_config_init(&GLOBAL_STATE) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init device config");
         return;
+    }
+
+    // Init ADC (skip on boards whose custom Vcore driver repurposes the ADC pin)
+    if (GLOBAL_STATE.DEVICE_CONFIG.vcore_driver == NULL) {
+        ADC_init();
     }
 
     // Init I2C

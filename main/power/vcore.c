@@ -135,6 +135,12 @@ esp_err_t VCORE_init(GlobalState * GLOBAL_STATE)
     vcore_initialized = false;
     ESP_RETURN_ON_FALSE(GLOBAL_STATE->DEVICE_CONFIG.family.voltage_domains != 0, ESP_FAIL, TAG, "voltage_domains not defined");
 
+    if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver) {
+        esp_err_t err = GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->init(
+            GLOBAL_STATE, get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family));
+        vcore_initialized = err == ESP_OK;
+        return err;
+    }
     configure_asic_power_enable(GLOBAL_STATE);
 
     if (GLOBAL_STATE->DEVICE_CONFIG.DS4432U) {
@@ -159,6 +165,10 @@ bool VCORE_is_initialized(void)
 
 esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver) {
+        return GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->set_voltage(GLOBAL_STATE, core_voltage);
+    }
+
     ESP_LOGI(TAG, "Set ASIC voltage = %.3fV", core_voltage);
 
     // Enable/disable the ASIC power enable GPIO before touching the regulator

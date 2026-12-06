@@ -26,6 +26,7 @@ typedef struct asic_job {
     uint32_t starting_nonce;
     uint8_t pool_target[32];
     uint8_t pool_id;
+    bool clean_jobs;
     mining_job_source_t source_type;
     char job_id[ASIC_JOB_ID_LEN];
     char extranonce2[ASIC_JOB_EXTRANONCE2_HEX_SIZE];
