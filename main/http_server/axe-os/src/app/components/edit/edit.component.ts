@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
-import { Component, Input, OnInit, OnDestroy, OnChanges, SimpleChanges } from '@angular/core';
+import { Component, Input, OnInit, OnDestroy, OnChanges, SimpleChanges, ViewChild } from '@angular/core';
 import { FormBuilder, FormGroup, FormControl, Validators, ReactiveFormsModule } from '@angular/forms';
 import { ToastrService } from 'ngx-toastr';
 import { forkJoin, startWith, Subject, takeUntil, pairwise, BehaviorSubject, Observable, first } from 'rxjs';
@@ -14,6 +14,7 @@ import { SelectOption } from '../../models/select-option.model';
 import { TooltipDirective } from '../../directives/tooltip.directive';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
 import { SliderComponent } from '../slider/slider.component';
+import { ModalComponent } from '../modal/modal.component';
 
 const DISPLAY_TIMEOUT_STEPS = [0, 1, 2, 5, 15, 30, 60, 60 * 2, 60 * 4, 60* 8, -1];
 const STATS_FREQUENCY_STEPS = [0, 1, 2, 5, 10, 30, 60, 60 * 2, 60 * 6, 60 * 14, 60 * 28, 60 * 60];
@@ -27,6 +28,7 @@ const STATS_FREQUENCY_STEPS = [0, 1, 2, 5, 10, 30, 60, 60 * 2, 60 * 6, 60 * 14, 
         CheckboxComponent,
         DropdownComponent,
         SliderComponent,
+        ModalComponent,
         TooltipDirective,
         DateAgoPipe,
     ]
@@ -42,6 +44,8 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
   public settingsUnlocked: boolean = false;
 
   @Input() uri = '';
+
+  @ViewChild('bitcoinOnlyModal') bitcoinOnlyModal?: ModalComponent;
 
   // Store frequency and voltage options from API
   public defaultFrequency: number = 0;
@@ -372,6 +376,29 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     return options;
+  }
+
+  onBitcoinOnlyChange(event: { checked: boolean, originalEvent: Event }) {
+    if (!event.checked) {
+      return;
+    }
+    // Keep the box unchecked until the user confirms in the dialog
+    (event.originalEvent.target as HTMLInputElement).checked = false;
+    const control = this.form.controls['bitcoinOnly'];
+    control.setValue(false, { emitEvent: false });
+    control.markAsPristine();
+    if (this.bitcoinOnlyModal) {
+      this.bitcoinOnlyModal.isVisible = true;
+    }
+  }
+
+  confirmBitcoinOnly() {
+    const control = this.form.controls['bitcoinOnly'];
+    control.setValue(true);
+    control.markAsDirty();
+    if (this.bitcoinOnlyModal) {
+      this.bitcoinOnlyModal.isVisible = false;
+    }
   }
 
   get noRestartFields(): string[] {
