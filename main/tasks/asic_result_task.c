@@ -11,7 +11,6 @@
 #include "freertos/task.h"
 #include "scoreboard.h"
 #include "self_test.h"
-#include "nvs_config.h"
 
 static const char *TAG = "asic_result";
 
@@ -57,7 +56,7 @@ void ASIC_result_task(void *pvParameters)
         bool is_block = uint256_lte(hash_result, network_target);
 
         // 2. Submit if it meets share or block target IMMEDIATELY, unless the job is not Bitcoin work
-        bool withheld = (is_share || is_block) && nvs_config_get_bool(NVS_CONFIG_BITCOIN_ONLY) &&
+        bool withheld = (is_share || is_block) && GLOBAL_STATE->SYSTEM_MODULE.bitcoin_only &&
                         !is_bitcoin_work(job->prev_hash, job->nbits);
         if (withheld) {
             ESP_LOGW(TAG, "Withholding %s for non-Bitcoin job %s (nbits %08" PRIX32 ")",
