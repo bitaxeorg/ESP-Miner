@@ -22,7 +22,7 @@ TEST_CASE("Bonanza 1004 supplies its control pin map through device configuratio
 {
     DeviceConfig config = {0};
     for (unsigned i = 0; i < (sizeof(default_configs) / sizeof(default_configs[0])); ++i) {
-        if (strcmp(default_configs[i].board_version, "1004") == 0) config = default_configs[i];
+        if (strcmp(default_configs[i].board_model, "1004") == 0) config = default_configs[i];
     }
     TEST_ASSERT_EQUAL_PTR(&BONANZA_1004_CONTROL_PINS, config.pins.bzm);
     TEST_ASSERT_EQUAL_PTR(&BONANZA_1004_UART_PINS, config.pins.asic_uart);
