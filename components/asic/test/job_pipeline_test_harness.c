@@ -12,6 +12,8 @@
 
 #include "../../../main/tasks/create_jobs_task.h"
 
+#define JOB_PIPELINE_HARNESS_MAX_ZERO_POLLS 128
+
 static jmp_buf harness_exit;
 static const job_pipeline_harness_event_t *harness_events;
 static size_t harness_event_count;
@@ -23,6 +25,7 @@ static GlobalState harness_state;
 static job_pipeline_harness_config_t harness_config;
 static bool harness_notification_pending;
 static uint32_t harness_notification;
+static size_t harness_zero_polls;
 
 static BaseType_t fake_task_notify(TaskHandle_t task, uint32_t value, eNotifyAction action)
 {
@@ -31,6 +34,11 @@ static BaseType_t fake_task_notify(TaskHandle_t task, uint32_t value, eNotifyAct
     harness_notification = value;
     harness_notification_pending = true;
     return pdPASS;
+}
+
+void job_pipeline_harness_notify(uint32_t value, bool overwrite)
+{
+    fake_task_notify(NULL, value, overwrite ? eSetValueWithOverwrite : eSetValueWithoutOverwrite);
 }
 
 static int64_t fake_esp_timer_get_time(void)
@@ -44,6 +52,24 @@ static BaseType_t fake_task_notify_wait(
 {
     (void)bits_to_clear_on_entry;
     (void)bits_to_clear_on_exit;
+
+    harness_result->last_wait_ticks = ticks_to_wait;
+    if (harness_config.job_frequency_ms_fn != NULL && ticks_to_wait == 0) {
+        if (harness_result->wait_count < JOB_PIPELINE_HARNESS_MAX_EVENTS)
+            harness_result->wait_ticks[harness_result->wait_count++] = ticks_to_wait;
+        if (harness_notification_pending) {
+            *notification_value = harness_notification;
+            harness_notification_pending = false;
+            harness_zero_polls = 0;
+            return pdTRUE;
+        }
+        if (++harness_zero_polls > JOB_PIPELINE_HARNESS_MAX_ZERO_POLLS) {
+            harness_result->poll_limit_hit = true;
+            longjmp(harness_exit, 3);
+        }
+        return pdFALSE;
+    }
+    harness_zero_polls = 0;
 
     if (!harness_notification_pending && harness_event_index >= harness_event_count) {
         longjmp(harness_exit, 1);
@@ -62,7 +88,9 @@ static BaseType_t fake_task_notify_wait(
                 fake_task_notify(NULL, CREATE_JOBS_NOTIFY_CLEAR_WORK, eSetValueWithOverwrite);
             } else if (event->type == JOB_PIPELINE_HARNESS_REFRESH) {
                 // The driver has pending assignments when it requests a wakeup.
-                harness_job_frequency_ms = 0;
+                if (harness_config.job_frequency_ms_fn == NULL) {
+                    harness_job_frequency_ms = 0;
+                }
                 fake_task_notify(NULL, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithoutOverwrite);
             }
         } while (event->coalesce_next && harness_event_index < harness_event_count);
@@ -78,20 +106,22 @@ static BaseType_t fake_task_notify_wait(
 void spy_asic_send_work(GlobalState *state, const asic_job_t *job)
 {
     (void)state;
-    if (harness_result->job_count >= JOB_PIPELINE_HARNESS_MAX_JOBS) {
+    if (harness_result->job_count < JOB_PIPELINE_HARNESS_MAX_JOBS) {
+        if (job != NULL) {
+            harness_result->storage[harness_result->job_count] = *job;
+            harness_result->jobs[harness_result->job_count] =
+                &harness_result->storage[harness_result->job_count];
+        } else {
+            harness_result->jobs[harness_result->job_count] = NULL;
+        }
+        harness_result->job_count++;
+    } else if (harness_config.job_frequency_ms_fn == NULL) {
         longjmp(harness_exit, 2);
     }
-    if (job != NULL) {
-        harness_result->storage[harness_result->job_count] = *job;
-        harness_result->jobs[harness_result->job_count] =
-            &harness_result->storage[harness_result->job_count];
-    } else {
-        harness_result->jobs[harness_result->job_count] = NULL;
-    }
+    harness_result->total_job_count++;
     if (harness_config.on_send) {
         harness_config.on_send(harness_config.context, job);
     }
-    harness_result->job_count++;
 }
 
 static void spy_asic_set_version_mask(GlobalState *state, uint32_t mask)
@@ -107,6 +137,9 @@ static float stub_asic_get_job_frequency(GlobalState *state, uint32_t version_ma
 {
     (void)state;
     (void)version_mask;
+    if (harness_config.job_frequency_ms_fn != NULL) {
+        return harness_config.job_frequency_ms_fn(harness_config.context);
+    }
     return harness_job_frequency_ms;
 }
 
@@ -163,6 +196,7 @@ void job_pipeline_harness_run(
     harness_job_frequency_ms = config.job_frequency_ms;
     harness_config = config;
     harness_notification_pending = false;
+    harness_zero_polls = 0;
     harness_now_us = 1000000ULL;
     mining_allocator_fault_injector_reset(config.allocation_failure_at);
     mining_hash_fault_injector_reset(config.hash_failure_at);

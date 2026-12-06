@@ -47,6 +47,9 @@
 void *test_driver_calloc(size_t count, size_t size, bool large);
 #define bzm_calloc test_driver_calloc
 #include "components/asic/bzm/bzm_driver.c"
+#include "job_pipeline_test_harness.h"
+#include "miner_job.h"
+#include "mining.h"
 #include "unity.h"
 
 static bool authorized, fail_write, cancel_write, fail_flush;
@@ -783,5 +786,167 @@ TEST_CASE("BZM temperature reader keeps a hot chip actionable when another readi
     };
     TEST_ASSERT_EQUAL_FLOAT(100, bzm_driver_read_temperature(&test_state));
     TEST_ASSERT_FALSE(reported_fault);
+    fixture_destroy();
+}
+
+typedef struct {
+    size_t send_count;
+    size_t interrupt_after_send;
+    uint32_t interrupt_slot;
+    size_t revoke_after_send;
+    bzm_raw_result_t results[JOB_PIPELINE_HARNESS_MAX_JOBS];
+    uint16_t refill_after_send[JOB_PIPELINE_HARNESS_MAX_JOBS];
+} scheduler_driver_ctx_t;
+
+static void scheduler_driver_fixture_init(uint16_t engine_count)
+{
+    fixture_init();
+    bzm_reactor_config_t config = {
+        .engine_count = engine_count, .timestamp_count = 16,
+        .lead_zeros = 36, .nonce_offset = BZM_NONCE_GAP,
+    };
+    bzm_transport_ops_t ops = {.write_work = write_work, .flush = flush};
+    TEST_ASSERT_TRUE(bzm_reactor_init(&REACTOR, &BZM_STATE->job_store, &config, &ops, NULL));
+    test_state.can_submit = allow_dispatch;
+    miner_job_pool_init();
+    for (size_t slot = 0; slot < 3; ++slot) {
+        miner_job_t *job = miner_job_get_slot(slot);
+        job->type = JOB_TYPE_SV2_STANDARD;
+        job->version = (slot == 1) ? 0x20000004 : 0x20000000;
+        job->version_mask = BIP320_VERSION_ROLLING_MASK;
+        job->ntime = 0x65010203;
+        job->nbits = 0x1705dd01;
+        job->pool_id = (slot == 1) ? 1 : 0;
+        job->clean_jobs = slot < 2;
+        strcpy(job->job_id, slot == 0 ? "clean1" : slot == 1 ? "clean2" : "nonclean");
+        memset(job->prev_hash, (int)(slot + 1), sizeof(job->prev_hash));
+        memset(job->merkle_root, (int)(slot + 2), sizeof(job->merkle_root));
+        diff_to_target(slot == 1 ? 4096 : 1000, job->pool_target);
+    }
+}
+
+static float scheduler_driver_job_frequency_ms(void *context)
+{
+    (void)context;
+    return (float)bzm_driver_job_frequency_ms(&test_state);
+}
+
+static void scheduler_driver_on_send(void *context, const asic_job_t *job)
+{
+    scheduler_driver_ctx_t *ctx = context;
+    bzm_driver_submit_job(&test_state, job);
+    if (ctx->send_count < JOB_PIPELINE_HARNESS_MAX_JOBS) {
+        ctx->results[ctx->send_count] = (bzm_raw_result_t){
+            .asic_id = BZM_FIRST_ASIC_ID, .engine_id = last_work.engine_id,
+            .sequence_id = last_work.logical_sequence << 2, .time = 16, .status = 8,
+        };
+        ctx->refill_after_send[ctx->send_count] = REFILL_REMAINING;
+    }
+    ctx->send_count++;
+    if (ctx->interrupt_after_send != 0 && ctx->send_count == ctx->interrupt_after_send) {
+        job_pipeline_harness_notify(ctx->interrupt_slot, true);
+    }
+    if (ctx->revoke_after_send != 0 && ctx->send_count == ctx->revoke_after_send) {
+        authorized = false;
+    }
+}
+
+static job_pipeline_harness_config_t scheduler_driver_config(scheduler_driver_ctx_t *ctx)
+{
+    return (job_pipeline_harness_config_t){
+        .asic_initialized = true,
+        .hw_version_mask = 0,
+        .packet_midstates = 4,
+        .on_send = scheduler_driver_on_send,
+        .job_frequency_ms_fn = scheduler_driver_job_frequency_ms,
+        .context = ctx,
+    };
+}
+
+TEST_CASE("Production scheduler drives real BZM refill timing, clean restarts, throttling, and dispatch pause",
+          "[asic][bzm][driver][scheduler]")
+{
+    enum { ENGINES = 4 };
+
+    /* 1-3, 5: Clean refill with 0-tick waits, version step of 4, stagger settle, and 1 s non-clean throttle. */
+    scheduler_driver_fixture_init(ENGINES);
+    scheduler_driver_ctx_t ctx = {0};
+    const job_pipeline_harness_event_t refill_and_throttle[] = {
+        {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
+        {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 2, .advance_ms = 200},
+        {.type = JOB_PIPELINE_HARNESS_TIMEOUT, .advance_ms = 800},
+    };
+    job_pipeline_harness_result_t result;
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), refill_and_throttle, 3, &result);
+    TEST_ASSERT_FALSE(result.poll_limit_hit);
+    TEST_ASSERT_EQUAL_UINT32(5, result.total_job_count);
+    TEST_ASSERT_EQUAL_UINT32(1, atomic_load(&BZM_STATE->work_epoch));
+    TEST_ASSERT_EQUAL_UINT16(0, REFILL_REMAINING);
+    TEST_ASSERT_TRUE(result.jobs[0]->clean_jobs);
+    for (size_t i = 1; i < 5; ++i) {
+        TEST_ASSERT_FALSE(result.jobs[i]->clean_jobs);
+    }
+    for (size_t i = 0; i < ENGINES; ++i) {
+        TEST_ASSERT_EQUAL_UINT16(ENGINES - 1 - i, ctx.refill_after_send[i]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(portMAX_DELAY, result.wait_ticks[0]);
+    for (size_t i = 1; i < ENGINES; ++i) {
+        TEST_ASSERT_EQUAL_UINT32(0, result.wait_ticks[i]);
+    }
+    uint32_t expected_stagger = pdMS_TO_TICKS((uint32_t)(int)bzm_driver_job_frequency_ms(&test_state));
+    TEST_ASSERT_GREATER_THAN_UINT32(pdMS_TO_TICKS(1000), expected_stagger);
+    TEST_ASSERT_EQUAL_UINT32(expected_stagger, result.wait_ticks[4]);
+    TEST_ASSERT_EQUAL_UINT32(pdMS_TO_TICKS(800), result.wait_ticks[5]);
+    TEST_ASSERT_EQUAL_UINT32(expected_stagger, result.last_wait_ticks);
+    TEST_ASSERT_EQUAL_STRING("nonclean", result.jobs[4]->job_id);
+    uint32_t expected_version = 0x20000000;
+    for (size_t i = 0; i < ENGINES; ++i) {
+        TEST_ASSERT_EQUAL_HEX32(expected_version, result.jobs[i]->version);
+        for (size_t j = 0; j < i; ++j) {
+            bool same_en2 = strcmp(result.jobs[i]->extranonce2, result.jobs[j]->extranonce2) == 0;
+            TEST_ASSERT_FALSE(same_en2 && result.jobs[i]->version == result.jobs[j]->version);
+        }
+        for (unsigned step = 0; step < 4; ++step) {
+            expected_version = increment_bitmask(expected_version, BIP320_VERSION_ROLLING_MASK);
+        }
+    }
+    fixture_destroy();
+
+    /* 4: Second clean notify mid-refill restarts refill at N and invalidates earlier results. */
+    scheduler_driver_fixture_init(ENGINES);
+    ctx = (scheduler_driver_ctx_t){.interrupt_after_send = 2, .interrupt_slot = 1};
+    const job_pipeline_harness_event_t interrupt_events[] = {
+        {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
+    };
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), interrupt_events, 1, &result);
+    TEST_ASSERT_FALSE(result.poll_limit_hit);
+    TEST_ASSERT_EQUAL_UINT32(2 + ENGINES, result.total_job_count);
+    TEST_ASSERT_EQUAL_UINT32(2, atomic_load(&BZM_STATE->work_epoch));
+    TEST_ASSERT_EQUAL_UINT16(0, REFILL_REMAINING);
+    TEST_ASSERT_TRUE(result.jobs[0]->clean_jobs);
+    TEST_ASSERT_FALSE(result.jobs[1]->clean_jobs);
+    TEST_ASSERT_TRUE(result.jobs[2]->clean_jobs);
+    TEST_ASSERT_EQUAL_UINT16(ENGINES - 1, ctx.refill_after_send[2]);
+    TEST_ASSERT_EQUAL_UINT16(0, ctx.refill_after_send[5]);
+    TEST_ASSERT_EQUAL_UINT32(expected_stagger, result.last_wait_ticks);
+    bzm_result_t mapped;
+    TEST_ASSERT_FALSE(bzm_reactor_map_result(&REACTOR, &ctx.results[0], &mapped));
+    TEST_ASSERT_FALSE(bzm_reactor_map_result(&REACTOR, &ctx.results[1], &mapped));
+    TEST_ASSERT_TRUE(bzm_reactor_map_result(&REACTOR, &ctx.results[5], &mapped));
+    TEST_ASSERT_EQUAL_STRING("clean2", mapped.job.job_id);
+    fixture_destroy();
+
+    /* 6: Withdrawing dispatch returns the idle interval and does not block the scheduler. */
+    scheduler_driver_fixture_init(ENGINES);
+    ctx = (scheduler_driver_ctx_t){.revoke_after_send = 1};
+    const job_pipeline_harness_event_t pause_events[] = {
+        {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
+        {.type = JOB_PIPELINE_HARNESS_TIMEOUT, .advance_ms = 100},
+    };
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), pause_events, 2, &result);
+    TEST_ASSERT_FALSE(result.poll_limit_hit);
+    TEST_ASSERT_EQUAL_UINT32(pdMS_TO_TICKS((uint32_t)BZM_IDLE_CHECK_INTERVAL_MS), result.wait_ticks[1]);
+    TEST_ASSERT_EQUAL_UINT32(pdMS_TO_TICKS((uint32_t)BZM_IDLE_CHECK_INTERVAL_MS), result.last_wait_ticks);
+    TEST_ASSERT_EQUAL_UINT16(ENGINES - 1, REFILL_REMAINING);
     fixture_destroy();
 }
