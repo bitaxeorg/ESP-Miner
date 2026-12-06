@@ -1202,4 +1202,55 @@ TEST_CASE("Coinbase outputs stable partition with multiple user and pool outputs
     TEST_ASSERT_TRUE(3000ULL == result.outputs[3].value_satoshis);
 }
 
+// Testnet 4 block 1 (0000000012982b6d5f621229286b880e909984df669c2afabb102ce311b13f28),
+// its coinbase scriptSig is 09 5100062f4077697a2f, so the height is OP_1.
+TEST_CASE("BIP 34 opcode height, testnet 4 block 1", "[coinbase_decoder]")
+{
+    const char *c1 = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0951";
+    const char *c2 = "00062f4077697a2fffffffff0200f2052a010000001976a9140a59837ccd4df25adc31cdad39be6a8d97557ed688ac0000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf900000000";
+
+    mining_notification_result_t result = { 0 };
+    // This pool's scriptSig holds no extranonce, so coinb1 ends at the height.
+    esp_err_t err = test_process_v1_job(c1, c2, 0x20000000, "", 0, "", true, &result);
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL(1, result.block_height);
+    TEST_ASSERT_EQUAL_INT(2, result.output_count);
+    // 50 BTC to a P2PKH and the witness commitment. The miner tag is binary
+    // (00 06 2f 40 77 69 7a 2f) and comes back with non-printables as dots, so
+    // this pins where the tag starts and how long it is, not just the height.
+    TEST_ASSERT_EQUAL_STRING("../@wiz/", result.scriptsig);
+}
+
+TEST_CASE("BIP 34 opcode height bounds (OP_16 and out-of-range opcodes)", "[coinbase_decoder]")
+{
+    const char *c2 = "00062f4077697a2fffffffff0200f2052a010000001976a9140a59837ccd4df25adc31cdad39be6a8d97557ed688ac0000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf900000000";
+
+    // OP_16 (0x60) -> block height 16
+    {
+        const char *c1 = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0960";
+        mining_notification_result_t result = { 0 };
+        esp_err_t err = test_process_v1_job(c1, c2, 0x20000000, "", 0, "", true, &result);
+        TEST_ASSERT_EQUAL(ESP_OK, err);
+        TEST_ASSERT_EQUAL(16, result.block_height);
+        TEST_ASSERT_EQUAL_INT(2, result.output_count);
+        TEST_ASSERT_EQUAL_STRING("../@wiz/", result.scriptsig);
+    }
+
+    // 0x50 (OP_RESERVED, just below OP_1) -> invalid
+    {
+        const char *c1 = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0950";
+        mining_notification_result_t result = { 0 };
+        esp_err_t err = test_process_v1_job(c1, c2, 0x20000000, "", 0, "", true, &result);
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, err);
+    }
+
+    // 0x61 (OP_NOP, just above OP_16) -> invalid
+    {
+        const char *c1 = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0961";
+        mining_notification_result_t result = { 0 };
+        esp_err_t err = test_process_v1_job(c1, c2, 0x20000000, "", 0, "", true, &result);
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, err);
+    }
+}
+
 
