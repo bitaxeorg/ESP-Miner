@@ -1,0 +1,4 @@
+ {"id":1,"result":[[["mining.set_difficulty","b4b6693b72a50c7116db18d6497cac52"],["mining.notify","ae6812eb4cd7735a302a8a9dd95cf71f"]],"08000002",4],"error":null}
+{"id":2,"result":{"version-rolling":true,"version-rolling.mask":"1fffe000"},"error":null}
+{"id":null,"method":"client.show_message","params":["Pool maintenance soon"]}
+{"id":null,"method":"client.get_version","params":[]}

@@ -1,0 +1,4 @@
+@{"id":null,"method":"mining.set_difficulty","params":[512.5]}
+{"id":null,"method":"mining.set_version_mask","params":["1fffe000"]}
+{"id":null,"method":"mining.set_extranonce","params":["08000002",4]}
+{"id":42,"method":"mining.ping","params":[]}

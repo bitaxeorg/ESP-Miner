@@ -78,3 +78,29 @@ jobs:
         with:
           name: frontend-test-results
           path: main/http_server/axe-os/report.xml
+
+  host-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: 'recursive'
+
+      - name: Install Clang and Ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang ninja-build
+
+      - name: Build host libFuzzer targets (Clang ASan+UBSan)
+        run: |
+          cmake -S test-host -B /tmp/esp-miner-host-clang -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DENABLE_LIBFUZZER=ON
+          cmake --build /tmp/esp-miner-host-clang --parallel 4
+
+      - name: Run bounded libFuzzer checks
+        run: |
+          mkdir -p /tmp/corpus-coinbase /tmp/corpus-sv1 /tmp/corpus-sv2 /tmp/corpus-asic
+          cp test-host/corpus/stratum_v1/* /tmp/corpus-sv1/
+          /tmp/esp-miner-host-clang/fuzz_coinbase_decoder /tmp/corpus-coinbase -max_total_time=10 -print_final_stats=1
+          /tmp/esp-miner-host-clang/fuzz_stratum_v1 /tmp/corpus-sv1 -max_total_time=10 -print_final_stats=1
+          /tmp/esp-miner-host-clang/fuzz_sv2_protocol /tmp/corpus-sv2 -max_total_time=10 -print_final_stats=1
+          /tmp/esp-miner-host-clang/fuzz_asic_serial_frame /tmp/corpus-asic -max_total_time=10 -print_final_stats=1
