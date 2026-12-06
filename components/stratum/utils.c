@@ -168,6 +168,17 @@ double target_to_diff(const uint8_t target[32])
     return TRUEDIFFONE / s64;
 }
 
+bool is_bitcoin_work(const uint8_t prev_hash[32], uint32_t nbits)
+{
+    uint8_t network_target[32];
+    nbits_to_target(nbits, network_target);
+    double network_diff = target_to_diff(network_target);
+    if (network_diff < BITCOIN_MIN_NETWORK_DIFF) {
+        return false;
+    }
+    return target_to_diff(prev_hash) >= network_diff / 4.0;
+}
+
 void prettyHex(unsigned char *buf, int len)
 {
     int i;

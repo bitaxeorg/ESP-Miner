@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "scoreboard.h"
 #include "self_test.h"
+#include "nvs_config.h"
 
 static const char *TAG = "asic_result";
 
@@ -55,8 +56,13 @@ void ASIC_result_task(void *pvParameters)
         nbits_to_target(job->nbits, network_target);
         bool is_block = uint256_lte(hash_result, network_target);
 
-        // 2. Submit if it meets share or block target IMMEDIATELY
-        if (is_share || is_block) {
+        // 2. Submit if it meets share or block target IMMEDIATELY, unless the job is not Bitcoin work
+        bool withheld = (is_share || is_block) && nvs_config_get_bool(NVS_CONFIG_BITCOIN_ONLY) &&
+                        !is_bitcoin_work(job->prev_hash, job->nbits);
+        if (withheld) {
+            ESP_LOGW(TAG, "Withholding %s for non-Bitcoin job %s (nbits %08" PRIX32 ")",
+                     is_block ? "block" : "share", job->job_id, job->nbits);
+        } else if (is_share || is_block) {
             uint64_t sent_time_us = 0;
             int submit_result = stratum_submit_share(GLOBAL_STATE, job, asic_result->nonce, asic_result->rolled_version, &sent_time_us);
             if (submit_result >= 0 && sent_time_us > 0) {
@@ -69,7 +75,7 @@ void ASIC_result_task(void *pvParameters)
         // 3. Telemetry & Display (deferred after submission)
         double nonce_diff = target_to_diff(hash_result);
 
-        SYSTEM_notify_found_nonce(GLOBAL_STATE, nonce_diff, is_block);
+        SYSTEM_notify_found_nonce(GLOBAL_STATE, nonce_diff, is_block && !withheld);
 
         uint32_t version_bits = asic_result->rolled_version & job->version_mask;
         scoreboard_add(&GLOBAL_STATE->SYSTEM_MODULE.scoreboard, nonce_diff, job->job_id, job->extranonce2, job->ntime, asic_result->nonce, version_bits);

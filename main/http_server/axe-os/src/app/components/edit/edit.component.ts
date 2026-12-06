@@ -185,6 +185,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
           manualFanSpeed: [info.manualFanSpeed, [Validators.required]],
           temptarget: [info.temptarget, [Validators.required]],
           overheat_mode: [info.overheat_mode, [Validators.required]],
+          bitcoinOnly: [info.bitcoinOnly == 1],
           statsFrequency: [info.statsFrequency, [
             Validators.required,
             Validators.min(0),
@@ -383,6 +384,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       'manualFanSpeed',
       'temptarget',
       'overheat_mode',
+      'bitcoinOnly',
       'statsFrequency'
     ];
   }

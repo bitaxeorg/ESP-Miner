@@ -169,6 +169,7 @@ export class SystemApiService {
         responseShareBatch: 1,
         isUsingFallbackStratum: 0,
         useFallbackStratum: 0,
+        bitcoinOnly: 0 as const,
         poolConnectionInfo: "IPv4 (TLS)",
         primaryPoolError: "",
         poolBanner: "",

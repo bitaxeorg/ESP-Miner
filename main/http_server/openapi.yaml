@@ -300,6 +300,7 @@ components:
         - primaryPoolIndex
         - secondaryPoolIndex
         - useFallbackStratum
+        - bitcoinOnly
         - pools
         - poolConnectionInfo
         - primaryPoolError
@@ -686,6 +687,10 @@ components:
         useFallbackStratum:
           type: integer
           description: Whether fallback stratum is selected as primary preference (0=no, 1=yes)
+        bitcoinOnly:
+          type: integer
+          enum: [0, 1]
+          description: Whether shares and blocks are only submitted for jobs that build on Bitcoin mainnet proof-of-work (0=no, 1=yes)
         version:
           type: string
           description: Firmware version
@@ -923,6 +928,12 @@ components:
         useFallbackStratum:
           type: number
           description: Forces the use the fallback stratum pool
+        bitcoinOnly:
+          type: integer
+          enum: [0, 1]
+          description: Withhold shares and blocks for jobs that do not build on Bitcoin mainnet proof-of-work
+          examples:
+            - 0
         primaryPoolIndex:
           type: integer
           description: Index of the primary pool
