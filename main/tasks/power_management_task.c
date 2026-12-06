@@ -233,6 +233,11 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             uint16_t reduced_voltage = last_known_asic_voltage > ASIC_REDUCTION ? last_known_asic_voltage - ASIC_REDUCTION : 1000;
             float reduced_asic_frequency = last_known_asic_frequency > ASIC_REDUCTION ? last_known_asic_frequency - ASIC_REDUCTION : 400.0;
 
+            float min_frequency = ASIC_get_min_frequency(GLOBAL_STATE);
+            if (reduced_asic_frequency < min_frequency) {
+                reduced_asic_frequency = min_frequency;
+            }
+
             // Never drop below the regulator's minimum core voltage. TPS546_set_vout()
             // rejects anything lower (out of range), which leaves the VR stuck in a
             // "power fault" — and the invalid value is persisted to NVS, so it survives

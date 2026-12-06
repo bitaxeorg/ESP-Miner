@@ -169,10 +169,10 @@ TEST_CASE("Shared power shuts down BZM after the driver reports a hardware fault
     TEST_ASSERT_EQUAL_UINT32(0, chip_inits);
 }
 
-TEST_CASE("Shared thermal recovery respects the BZM voltage floor", "[asic][power][shared]")
+TEST_CASE("Shared thermal recovery respects the BZM frequency and voltage floors", "[asic][power][shared]")
 {
     fixture(ASIC_BZM);
-    saved_frequency = 900; saved_voltage = 2150; chip_temp = 80;
+    saved_frequency = 825; saved_voltage = 2150; chip_temp = 80;
     shared_power_task(&state);
     TEST_ASSERT_EQUAL_FLOAT(800, saved_frequency);
     TEST_ASSERT_EQUAL_UINT16(2100, saved_voltage);

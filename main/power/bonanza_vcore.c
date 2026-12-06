@@ -228,10 +228,11 @@ esp_err_t BONANZA_VCORE_set_voltage(GlobalState *state, float volts)
         }
         if (err != ESP_OK) {
             (void)shutdown_power(state);
-            if (!state->SYSTEM_MODULE.hardware_fault) {
-                state->SYSTEM_MODULE.hardware_fault = true;
+            if (!__atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
                 snprintf(state->SYSTEM_MODULE.hardware_fault_msg,
                          sizeof(state->SYSTEM_MODULE.hardware_fault_msg), "BZM rail configuration failed");
+                state->SYSTEM_MODULE.asic_status = state->SYSTEM_MODULE.hardware_fault_msg;
+                __atomic_store_n(&state->SYSTEM_MODULE.hardware_fault, true, __ATOMIC_RELEASE);
             }
         }
     }

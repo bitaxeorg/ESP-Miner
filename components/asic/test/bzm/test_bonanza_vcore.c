@@ -265,6 +265,7 @@ TEST_CASE("Bonanza runtime voltage failures hold reset and disable both rails", 
         TEST_ASSERT_EQUAL_FLOAT(0, rail_voltage);
         TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
         TEST_ASSERT_EQUAL_STRING("BZM rail configuration failed", state.SYSTEM_MODULE.hardware_fault_msg);
+        TEST_ASSERT_EQUAL_PTR(state.SYSTEM_MODULE.hardware_fault_msg, state.SYSTEM_MODULE.asic_status);
         TEST_ASSERT_EQUAL_UINT32(1, fault_clears);
     }
 }
