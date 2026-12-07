@@ -174,8 +174,10 @@ TEST_CASE("Bonanza 1004 inverts fan PWM and expires stopped or stale tach sample
     enable_outputs();
     TEST_ASSERT_EQUAL_UINT32(512, pwm_duty);
     TEST_ASSERT_TRUE(pwm_running);
+    TEST_ASSERT_EQUAL(ESP_OK, gpio_test_fan(0.25f));
+    TEST_ASSERT_EQUAL_UINT32(768, pwm_duty); /* Inverted: 25% at the fan. */
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_fan(0));
-    TEST_ASSERT_EQUAL_UINT32(655, pwm_duty); /* 36% minimum at the fan. */
+    TEST_ASSERT_EQUAL_UINT32(1024, pwm_duty); /* No board floor: 0% reaches the fan. */
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_fan(1));
     TEST_ASSERT_EQUAL_UINT32(0, pwm_duty);
     TEST_ASSERT_FALSE(pwm_running);

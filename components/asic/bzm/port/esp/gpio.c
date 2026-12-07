@@ -336,7 +336,6 @@ esp_err_t bzm_gpio_set_fan_percent(float percent)
     if (!isfinite(percent) || percent < 0 || percent > 1) return ESP_ERR_INVALID_ARG;
     if (!ready) return ESP_ERR_INVALID_STATE;
     uint8_t requested = lroundf(percent * 100);
-    if (requested < 36) requested = 36;
     pthread_mutex_lock(&fan_lock);
     esp_err_t err = apply_fan_percent(requested);
     if (err == ESP_OK) requested_fan_percent = requested;
