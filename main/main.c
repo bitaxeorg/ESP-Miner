@@ -284,7 +284,12 @@ void app_main(void)
     }
 
     if (system_init_ret == ESP_OK) {
-        if (asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0) == 0) {
+        uint8_t chips = asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0);
+        bool startup_deferred = asic_cold_boot_deferred(&GLOBAL_STATE, chips);
+        if (startup_deferred) {
+            ESP_LOGI(TAG, "ASIC startup deferred while stopped; starting mining tasks for resume");
+        }
+        if (chips == 0 && !startup_deferred) {
             if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
                 return;
             }

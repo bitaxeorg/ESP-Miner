@@ -36,6 +36,7 @@ static esp_err_t shared_flush(uart_port_t port);
 #define ASIC_set_difficulty shared_difficulty
 #define POWER_MANAGEMENT_get_nominal_hashrate shared_nominal_hashrate
 #define asic_initialize shared_initialize
+#define asic_cold_boot_deferred shared_cold_boot_deferred
 #define SERIAL_init shared_serial_init
 #define SERIAL_is_initialized shared_serial_ready
 #define SERIAL_set_baud shared_serial_baud
@@ -55,7 +56,7 @@ static uint16_t saved_voltage;
 static float board_input_mv;
 static unsigned chip_inits, clock_writes, serial_calls, resets, cooling_delays, polls;
 static uint8_t applied_difficulty;
-static bool overheat, edit_settings, fail_init;
+static bool overheat, edit_settings, fail_init, pause_during_init, resume_during_shutdown, resume_on_poll;
 static esp_err_t shutdown_error;
 
 uint16_t shared_get_u16(NvsConfigKey key) { return key == NVS_CONFIG_ASIC_VOLTAGE ? saved_voltage : 100; }
@@ -66,8 +67,10 @@ bool shared_get_bool(NvsConfigKey key) { return key == NVS_CONFIG_OVERHEAT_MODE 
 void shared_set_bool(NvsConfigKey key, bool value) { if (key == NVS_CONFIG_OVERHEAT_MODE) overheat = value; }
 esp_err_t shared_voltage(GlobalState *s, float volts)
 {
-    (void)s;
     applied_voltage = volts;
+    if (volts == 0 && resume_during_shutdown) {
+        s->SYSTEM_MODULE.mining_paused = false;
+    }
     return volts == 0 ? shutdown_error : ESP_OK;
 }
 int16_t shared_voltage_mv(GlobalState *s) { (void)s; return applied_voltage * 1000; }
@@ -85,7 +88,12 @@ float shared_min_frequency(GlobalState *s)
 }
 void shared_frequency(GlobalState *s) { ++clock_writes; applied_frequency = s->POWER_MANAGEMENT_MODULE.frequency_value; }
 void shared_difficulty(GlobalState *s, uint8_t power) { (void)s; applied_difficulty = power; }
-uint8_t shared_asic_init(GlobalState *s) { ++chip_inits; return fail_init ? 0 : s->DEVICE_CONFIG.family.asic_count; }
+uint8_t shared_asic_init(GlobalState *s)
+{
+    ++chip_inits;
+    if (pause_during_init) s->SYSTEM_MODULE.mining_paused = true;
+    return fail_init ? 0 : s->DEVICE_CONFIG.family.asic_count;
+}
 int shared_max_baud(GlobalState *s) { (void)s; return 1000000; }
 esp_err_t shared_hold_reset(void) { ++resets; return ESP_OK; }
 esp_err_t shared_reset(uint32_t low, uint32_t high) { (void)low; (void)high; ++resets; return ESP_OK; }
@@ -101,6 +109,8 @@ static void shared_delay(TickType_t ticks)
     if (ticks == pdMS_TO_TICKS(100)) {
         ++polls;
         if (edit_settings && polls == 1) { saved_frequency = 900; saved_voltage = 2900; }
+        else if (resume_on_poll && polls == 2) { state.SYSTEM_MODULE.mining_paused = false; }
+        else if (resume_on_poll && polls < 4) { }
         else state.SELF_TEST_MODULE.is_finished = true;
     }
 }
@@ -117,7 +127,7 @@ static void fixture(AsicConfig asic)
     chip_temp = 40;
     board_input_mv = 12000;
     chip_inits = clock_writes = serial_calls = resets = cooling_delays = polls = 0;
-    overheat = edit_settings = fail_init = false;
+    overheat = edit_settings = fail_init = pause_during_init = resume_during_shutdown = resume_on_poll = false;
     shutdown_error = ESP_OK;
 }
 
@@ -303,4 +313,72 @@ TEST_CASE("Shared thermal guard uses the configured frequency floor when board i
             TEST_ASSERT_EQUAL_UINT16(shared_min_voltage(&state) + (above_minimum ? 0 : 50), saved_voltage);
         }
     }
+}
+
+TEST_CASE("Cold-boot pause defers driver-managed startup without a fault and recovers on resume", "[asic][power][shared]")
+{
+    fixture(ASIC_BZM);
+    state.ASIC_initalized = false;
+    pause_during_init = true;
+    uint8_t chips = shared_initialize(&state, ASIC_INIT_COLD_BOOT, 0);
+    TEST_ASSERT_EQUAL_UINT8(0, chips);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
+    TEST_ASSERT_NULL(state.SYSTEM_MODULE.asic_status);
+    TEST_ASSERT_FALSE(state.ASIC_initalized);
+    TEST_ASSERT_EQUAL_FLOAT(0, applied_voltage);
+    TEST_ASSERT_TRUE(shared_cold_boot_deferred(&state, chips));
+
+    /* Power management stops while paused, then brings BZM up when resumed. */
+    pause_during_init = false;
+    resume_on_poll = true;
+    shared_power_task(&state);
+    TEST_ASSERT_TRUE(state.ASIC_initalized);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.0f, applied_voltage);
+
+    /* Resuming mid-teardown must not falsely latch a hardware fault or block deferred boot. */
+    fixture(ASIC_BZM);
+    state.ASIC_initalized = false;
+    pause_during_init = true;
+    resume_during_shutdown = true;
+    chips = shared_initialize(&state, ASIC_INIT_COLD_BOOT, 0);
+    TEST_ASSERT_EQUAL_UINT8(0, chips);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.mining_paused);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
+    TEST_ASSERT_NULL(state.SYSTEM_MODULE.asic_status);
+    TEST_ASSERT_TRUE(shared_cold_boot_deferred(&state, chips));
+}
+
+TEST_CASE("Cold-boot deferral stays false on real faults, self-test, and Bitmain boards", "[asic][power][shared]")
+{
+    fixture(ASIC_BZM);
+    state.ASIC_initalized = false;
+    fail_init = true;
+    uint8_t chips = shared_initialize(&state, ASIC_INIT_COLD_BOOT, 0);
+    TEST_ASSERT_EQUAL_UINT8(0, chips);
+    TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
+    TEST_ASSERT_NOT_NULL(state.SYSTEM_MODULE.asic_status);
+    TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, chips));
+
+    /* A subsequent pause does not turn a latched fault into a deferred boot. */
+    state.SYSTEM_MODULE.mining_paused = true;
+    TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, chips));
+
+    /* Self-test never defers cold boot. */
+    fixture(ASIC_BZM);
+    state.ASIC_initalized = false;
+    state.SELF_TEST_MODULE.is_active = true;
+    pause_during_init = true;
+    chips = shared_initialize(&state, ASIC_INIT_COLD_BOOT, 0);
+    TEST_ASSERT_EQUAL_UINT8(0, chips);
+    TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, chips));
+
+    /* Bitmain boards keep their legacy cold-boot path unchanged. */
+    fixture(ASIC_BM1370);
+    state.ASIC_initalized = false;
+    pause_during_init = true;
+    chips = shared_initialize(&state, ASIC_INIT_COLD_BOOT, 0);
+    TEST_ASSERT_EQUAL_UINT8(state.DEVICE_CONFIG.family.asic_count, chips);
+    TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, chips));
+    TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, 0));
 }

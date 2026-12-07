@@ -23,6 +23,7 @@
 #define BZM_SERIAL_set_pins adapter_mock_uart_pins
 #define bzm_driver_state_init adapter_mock_state_init
 #define bzm_driver_init adapter_mock_init
+#define bzm_driver_set_frequency adapter_mock_set_frequency
 #define bzm_driver_set_difficulty adapter_mock_set_difficulty
 #define bzm_driver_hold_reset adapter_mock_hold_reset
 #define bzm_driver_process_result adapter_mock_process_result
@@ -36,7 +37,7 @@ static BaseType_t adapter_create_task(TaskFunction_t task, const char *name, voi
 static bool platform_ok, allocation_ok, task_ok, difficulty_ok;
 static uint8_t applied_difficulty;
 static uint8_t startup_count;
-static unsigned task_calls, reset_calls;
+static unsigned task_calls, reset_calls, frequency_calls;
 static bzm_device_t last_device;
 static bzm_result_t share;
 static TaskHandle_t notified_task;
@@ -68,6 +69,11 @@ uint8_t adapter_mock_init(bzm_device_t *device)
     bzm_device_record_frequency(device, 800);
     device->difficulty_power = 4;
     return startup_count;
+}
+void adapter_mock_set_frequency(bzm_device_t *device)
+{
+    last_device = *device;
+    ++frequency_calls;
 }
 bool adapter_mock_set_difficulty(bzm_device_t *device, uint8_t power)
 {
@@ -183,4 +189,38 @@ TEST_CASE("BZM ESP adapter owns task retry, application callbacks and result con
     TEST_ASSERT_EQUAL_STRING("BZM difficulty update failed", state.SYSTEM_MODULE.hardware_fault_msg);
     share.job_valid = false;
     TEST_ASSERT_NULL(BZM_process_work(&state));
+}
+
+TEST_CASE("BZM ESP adapter skips pre-init frequency wind-down while stop or fault is active", "[asic][bzm][adapter]")
+{
+    GlobalState state = {0};
+    state.DEVICE_CONFIG.family.asic.id = BZM;
+    frequency_calls = 0;
+
+    /* Normal startup ramp before ASIC_initalized is set still reaches the driver. */
+    BZM_set_frequency(&state);
+    TEST_ASSERT_EQUAL_UINT32(1, frequency_calls);
+
+    /* Stop or fault before init completes must skip frequency ramp so mining_stop
+     * does not block behind bringup before asserting BZM_hold_reset(). */
+    state.SYSTEM_MODULE.mining_paused = true;
+    BZM_set_frequency(&state);
+    TEST_ASSERT_EQUAL_UINT32(1, frequency_calls);
+
+    state.SYSTEM_MODULE.mining_paused = false;
+    state.SYSTEM_MODULE.pools_unavailable = true;
+    BZM_set_frequency(&state);
+    TEST_ASSERT_EQUAL_UINT32(1, frequency_calls);
+
+    state.SYSTEM_MODULE.pools_unavailable = false;
+    state.SYSTEM_MODULE.hardware_fault = true;
+    BZM_set_frequency(&state);
+    TEST_ASSERT_EQUAL_UINT32(1, frequency_calls);
+
+    /* Once initialized, pausing still winds frequency down before cutting power. */
+    state.SYSTEM_MODULE.hardware_fault = false;
+    state.SYSTEM_MODULE.mining_paused = true;
+    state.ASIC_initalized = true;
+    BZM_set_frequency(&state);
+    TEST_ASSERT_EQUAL_UINT32(2, frequency_calls);
 }

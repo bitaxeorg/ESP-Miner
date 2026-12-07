@@ -36,19 +36,31 @@ static bool startup_aborted(const GlobalState *state)
 
 static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_t stabilization_delay_ms)
 {
+    bool stop_requested = false;
     // Prepare the startup rail before ASIC_init, then reapply the saved voltage and frequency.
     float voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE) / 1000.0f;
-    if (startup_aborted(GLOBAL_STATE) || VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+    if (startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+    if (VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
 
     uint8_t chips = ASIC_init(GLOBAL_STATE);
-    if (chips == 0 || startup_aborted(GLOBAL_STATE) || VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+    if (chips == 0 || startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+    if (VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
 
     ASIC_set_frequency(GLOBAL_STATE);
     if (startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
 
@@ -57,6 +69,7 @@ static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_
         POWER_MANAGEMENT_get_nominal_hashrate(GLOBAL_STATE));
     ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
     if (startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
 
@@ -64,9 +77,10 @@ static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_
     return chips;
 
 fail:
+    stop_requested = stop_requested || startup_stop_requested(GLOBAL_STATE);
     VCORE_set_voltage(GLOBAL_STATE, 0.0f);
     GLOBAL_STATE->ASIC_initalized = false;
-    if (!startup_stop_requested(GLOBAL_STATE)) {
+    if (!stop_requested && !startup_stop_requested(GLOBAL_STATE)) {
         char msg[sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg)];
         snprintf(msg, sizeof(msg), "%s initialization failed",
                  GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
@@ -76,6 +90,17 @@ fail:
                                    &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
     }
     return 0;
+}
+
+bool asic_cold_boot_deferred(const GlobalState *GLOBAL_STATE, uint8_t chip_count)
+{
+    if (GLOBAL_STATE == NULL || chip_count > 0 ||
+        !GLOBAL_STATE->DEVICE_CONFIG.family.asic.driver_managed_startup ||
+        GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
+        return false;
+    }
+    return !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE) &&
+           GLOBAL_STATE->SYSTEM_MODULE.asic_status == NULL;
 }
 
 uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32_t stabilization_delay_ms)

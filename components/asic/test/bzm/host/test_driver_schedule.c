@@ -9,6 +9,11 @@
 #define bzm_bringup_live_frequency_domains_step fixture_clock_step
 #include "components/asic/bzm/bzm_driver.c"
 
+static bool driver_send_work(bzm_device_t *state, const asic_job_t *template)
+{
+    return driver_send_work_for_epoch(state, template, false, 0) == DRIVER_WORK_SENT;
+}
+
 static struct {
     int64_t now, tx_done;
     size_t bytes;

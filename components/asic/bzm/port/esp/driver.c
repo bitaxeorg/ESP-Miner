@@ -105,6 +105,14 @@ uint8_t BZM_init(GlobalState *state)
 void BZM_set_frequency(GlobalState *state)
 {
     if (!state) return;
+    // Skip wind-down while startup has not completed and a stop/fault is active so
+    // mining_stop() does not block behind bringup before asserting BZM_hold_reset().
+    if (!state->ASIC_initalized &&
+        (state->SYSTEM_MODULE.mining_paused ||
+         state->SYSTEM_MODULE.pools_unavailable ||
+         __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE))) {
+        return;
+    }
     bzm_device_t device = device_view(state);
     bzm_driver_set_frequency(&device);
 }

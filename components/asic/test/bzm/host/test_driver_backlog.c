@@ -7,6 +7,11 @@
 #define bzm_bringup_start fixture_chip_start
 #include "components/asic/bzm/bzm_driver.c"
 
+static bool driver_send_work(bzm_device_t *state, const asic_job_t *template)
+{
+    return driver_send_work_for_epoch(state, template, false, 0) == DRIVER_WORK_SENT;
+}
+
 /* Continuous production-baud 8N1 RX; assignment checkpoints and the idle service drain it. */
 /* Parsing is instantaneous; ESP scheduling, ISR, PSRAM and allocator delays are not modeled. */
 #define MODEL_BITS_PER_BYTE 10U

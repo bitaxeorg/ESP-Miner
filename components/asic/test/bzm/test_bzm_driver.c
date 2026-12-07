@@ -45,6 +45,11 @@
 #define bzm_port_serial_wait_tx_done test_driver_wait_tx
 #define bzm_bringup_start test_driver_chip_start
 #include "components/asic/bzm/bzm_driver.c"
+
+static bool driver_send_work(bzm_device_t *state, const asic_job_t *template)
+{
+    return driver_send_work_for_epoch(state, template, false, 0) == DRIVER_WORK_SENT;
+}
 #include "job_pipeline_test_harness.h"
 #include "miner_job.h"
 #include "mining.h"

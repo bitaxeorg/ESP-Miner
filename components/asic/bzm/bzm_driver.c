@@ -313,11 +313,6 @@ static driver_work_result_t driver_send_work_for_epoch(
     return DRIVER_WORK_SENT;
 }
 
-static inline bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
-{
-    return driver_send_work_for_epoch(state, template, false, 0) == DRIVER_WORK_SENT;
-}
-
 bool bzm_driver_clear_work(bzm_device_t * state)
 {
     if (driver_state_load() == NULL) return true;
@@ -1255,7 +1250,7 @@ const bzm_result_t *bzm_driver_process_result(bzm_device_t *state)
 
     /* Check job validity and deduplicate only after PoW verification so
      * unchecksummed corrupted frames cannot pollute the dedup table or hold
-     * REACTOR_LOCK during SHA-256 hashing. */
+     * REACTOR_LOCK during PoW verification. */
     pthread_mutex_lock(&REACTOR_LOCK);
     bool accepted = bzm_job_store_contains(&BZM_STATE->job_store, share->work_handle) &&
                     !result_is_duplicate(share);
