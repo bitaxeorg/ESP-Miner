@@ -28,11 +28,19 @@ typedef struct {
 } I80Pins;
 
 typedef struct {
+    gpio_num_t pwm;
+    gpio_num_t tach;
+    bool pwm_inverted; // the pin drives an inverting stage, so pin high pulls the fan PWM line low
+} FanPins;
+
+typedef struct {
     const BapPins * bap;
     const I2cPins * i2c;
     const I80Pins * i80;
+    const FanPins * fan; // fan driven from the ESP32 itself instead of a fan controller IC; NULL on boards with a fan controller
 } DevicePins;
 
+extern const FanPins NAJA_DUO_1202_FAN_PINS;
 extern const BapPins DEFAULT_BAP_PINS;
 extern const I2cPins DEFAULT_I2C_PINS;
 extern const I2cPins BITAXE_COLOR_I2C_PINS;
@@ -40,6 +48,8 @@ extern const I80Pins ST7789_I80_PINS;
 
 #define BITAXE_ORIGINAL_DEVICE_PINS { .bap = &DEFAULT_BAP_PINS, .i2c = &DEFAULT_I2C_PINS, .i80 = NULL }
 #define BITAXE_COLOR_DEVICE_PINS    { .bap = NULL,              .i2c = &BITAXE_COLOR_I2C_PINS, .i80 = &ST7789_I80_PINS }
+
+#define BITAXE_NAJA_DUO_1202_PINS    { .bap = NULL,              .i2c = &BITAXE_COLOR_I2C_PINS, .i80 = &ST7789_I80_PINS, .fan = &NAJA_DUO_1202_FAN_PINS }
 
 #define BITAXE_ORIGINAL_PINS        BITAXE_ORIGINAL_DEVICE_PINS
 #define BITAXE_COLOR_PINS           BITAXE_COLOR_DEVICE_PINS
