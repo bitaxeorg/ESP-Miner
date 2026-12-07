@@ -15,7 +15,7 @@ const ALIASES: Map<string, string> = (() => {
     }
     for (const alias of aliases) {
       if (typeof alias === 'string') {
-        map.set(alias, key);
+        map.set(alias.toLowerCase().replaceAll(" ", "-"), key);
       }
     }
   }
@@ -40,13 +40,14 @@ export class ShareRejectionExplanationService {
   }
 
   private translate(key: string, field: 'label' | 'explanation'): string | null {
+    key = key.toLowerCase().replaceAll(" ", "-")
     const translationKey = `share_rejection.${key}.${field}`;
     const translated = this.i18n.t(translationKey);
     if (translated !== translationKey) {
       return translated;
     }
 
-    const canonical = ALIASES.get(key.toLowerCase());
+    const canonical = ALIASES.get(key);
     if (!canonical) {
       return null;
     }

@@ -2,16 +2,11 @@
   "nav": {
     "menu": "Menú",
     "dashboard": "Panel",
-    "swarm": "Swarm",
-    "logs": "Logs",
     "system": "Sistema",
-    "pool": "Pool",
-    "scoreboard": "Scoreboard",
     "network": "Red",
     "theme": "Tema",
     "settings": "Ajustes",
-    "update": "Actualización",
-    "whitepaper": "Whitepaper"
+    "update": "Actualización"
   },
   "actions": {
     "restart": "Reiniciar",
@@ -44,24 +39,13 @@
     "remove": "Eliminar",
     "clear_logs": "Borrar logs",
     "minimize": "Minimizar",
-    "maximize": "Maximizar",
-    "close": "Close",
-    "verify": "Verify",
-    "download_logs": "Download Logs",
-    "dismiss": "Dismiss",
-    "pause_mining": "Pause Mining",
-    "resume_mining": "Resume Mining"
+    "maximize": "Maximizar"
   },
   "common": {
-    "app_name": "AxeOS",
-    "hostname": "Hostname",
-    "ip": "IP",
     "version": "Versión",
     "uptime": "Tiempo de actividad",
     "sensitive_data_hidden": "Datos sensibles ocultos",
     "sensitive_data_visible": "Datos sensibles visibles",
-    "wifi_rssi": "Wi-Fi RSSI: {value} dBm",
-    "no_value": "--",
     "filter": "Filtro",
     "total_devices": "Total de dispositivos",
     "add_device_by_ip": "Añadir dispositivo por IP",
@@ -69,26 +53,13 @@
     "other": "Otro",
     "default": "Predeterminado",
     "custom": "Personalizado",
-    "error": "Error",
     "expected": "Esperado",
     "average": "Promedio",
-    "url": "URL",
     "user": "Usuario",
     "warning": "Advertencia",
     "password": "Contraseña",
     "dont_show_again": "No volver a mostrar",
-    "scrolling": "Desplazamiento",
-    "logs": "Logs",
-    "message": "Message",
-    "mode": "Mode",
-    "amount": "Amount",
-    "actions": "Actions",
-    "active": "Active",
-    "total_uptime": "Total Uptime",
-    "tls": "TLS",
-    "restart_device_confirm": "Are you sure you want to restart the device?",
-    "address": "Address",
-    "paused": "Paused"
+    "scrolling": "Desplazamiento"
   },
   "messages": {
     "restart_required": "Debes reiniciar el dispositivo después de guardar.",
@@ -124,15 +95,13 @@
     "overheated_short": "Sobrecalentado",
     "power_fault_short": "Fallo de alimentación",
     "frequency_low_short": "Frecuencia baja",
-    "fallback_pool_short": "Pool de respaldo",
-    "block_found_dismissed": "Block found notification dismissed"
+    "fallback_pool_short": "Pool de respaldo"
   },
   "errors": {
     "save_failed": "No se pudo guardar. {error}",
     "save_failed_for": "No se pudieron guardar los ajustes para {uri}. {error}",
     "restart_failed": "No se pudo reiniciar. {error}",
     "wifi_scan_failed": "Error al escanear Wi-Fi",
-    "error_title": "Error",
     "chart_source_save_failed": "No se pudo guardar la fuente del gráfico. {error}",
     "pool_change_failed": "Error al cambiar el pool o reiniciar: {error}",
     "device_unreachable": "No se puede contactar el dispositivo",
@@ -149,10 +118,7 @@
     "device_action_failed": "Acción fallida: {action}",
     "device_action_failed_detail": "Acción fallida: {action}. {error}",
     "websocket_connection_failed": "Error al abrir la conexión WebSocket",
-    "identify_failed": "No se pudo identificar el dispositivo. {error}",
-    "redirect_failed": "Failed to redirect due to invalid URL.",
-    "mining_state_failed": "Failed to change mining state",
-    "pool_delete_active": "Cannot delete a pool that is currently selected as primary or fallback."
+    "identify_failed": "No se pudo identificar el dispositivo. {error}"
   },
   "settings": {
     "title": "Ajustes",
@@ -172,7 +138,6 @@
       "theme_colors": "Colores del tema"
     },
     "ui": {
-      "title": "UI",
       "language": "Idioma",
       "languages": {
         "en": "Inglés",
@@ -194,25 +159,7 @@
       "certificate_placeholder": "Introduce o elige un certificado (.pem, .crt, .cer)",
       "tls_none": "Sin TLS",
       "tls_system": "TLS (certificado del sistema)",
-      "tls_custom": "TLS (CA personalizada)",
-      "active_selection": "Active Pool Selection",
-      "primary_pool": "Primary Pool",
-      "fallback_pool": "Fallback Pool",
-      "configurations": "Pool Configurations",
-      "delete_pool": "Delete Pool",
-      "stratum_protocol": "Stratum Protocol",
-      "stratum_protocol_help": "Select Stratum protocol version. Note: Not all pools support Stratum V2.",
-      "sv2_channel_type": "SV2 Channel Type",
-      "sv2_channel_type_help": "Extended Channels are recommended for external pools — the pool sends the coinbase template so the miner can verify it. Standard Channels should only be used with a locally deployed SV2 node or JD client.",
-      "sv2_authority_pubkey": "SV2 Authority Pubkey",
-      "sv2_authority_pubkey_help": "The pool operator provides this key to prove you are connecting to the real pool and not an impersonator. Without it, the connection is still encrypted but a man-in-the-middle attack could redirect your hashrate.",
-      "sv2_authority_pubkey_placeholder": "Enter base58-encoded authority public key (optional, e.g., 9auqWEzQ...)",
-      "require_authentication": "Require Authentication",
-      "require_authentication_help": "Refuse to connect unless the server certificate is verified against the Authority Pubkey above. Protects against the man-in-the-middle redirect described for the Authority Pubkey. When enabled without a key set, the miner will not connect.",
-      "decode_coinbase_tx": "Decode Coinbase Tx",
-      "decode_coinbase_tx_help": "Enable decoding of the coinbase transaction to show payout addresses. Disable when mining on non-Bitcoin chains.",
-      "share_warning": "Share Warning",
-      "share_warning_help": "Warn on the dashboard when your share of the coinbase reward is low. Disable for pools that pay miners directly through many coinbase outputs."
+      "tls_custom": "TLS (CA personalizada)"
     },
     "device": {
       "custom_settings_warning": "Los ajustes personalizados pueden causar daños e inestabilidad. Modifícalos solo si entiendes los riesgos.",
@@ -250,7 +197,6 @@
   "miner": {
     "hashrate": "Tasa de hash",
     "efficiency": "Eficiencia",
-    "shares": "Shares",
     "shares_accepted": "Shares aceptadas",
     "shares_rejected": "Shares rechazadas",
     "rejected": "rechazadas",
@@ -277,7 +223,6 @@
     "fan_rpm": "RPM ventilador",
     "fan_1_rpm": "RPM ventilador 1",
     "fan_2_rpm": "RPM ventilador 2",
-    "pool": "Pool",
     "pool_primary": "Principal",
     "pool_fallback": "Respaldo",
     "pool_response_time": "Tiempo",
@@ -286,32 +231,11 @@
     "pool_diff": "Diff pool",
     "block_header": "Cabecera de bloque",
     "block_height": "Altura",
-    "scriptsig": "Scriptsig",
     "hashrate_registers": "Registros de hashrate",
-    "asic": "ASIC",
     "domain": "Dominio",
     "domains": "Dominios",
     "asic_error_count": "Conteo de errores: {count}",
-    "asic_error_count_with_index": "ASIC {index} - Conteo de errores: {count}",
-    "misc": "Misc",
-    "hashes": "Hashes",
-    "hashes_help": "Approximate number of your total accumulated hashes (personal mining effort).",
-    "hashes_total_tooltip": "{count} total hashes",
-    "work_received": "Work Received",
-    "pool_response_batched": "batched ×{count}",
-    "pool_response_batched_help": "The pool acknowledged {count} shares in one batch; the time reflects the most recent share, so it may include the pool's batching window",
-    "coinbase_value": "Value",
-    "coinbase_value_help": "Total value of transaction outputs in BTC. For non-bitcoin chains, disable 'Decode Coinbase Tx' in Advanced Pool Options.",
-    "coinbase_outputs": "Outputs",
-    "coinbase_your_payout": "Your payout address",
-    "coinbase_others_help": "Further payout outputs, not listed individually",
-    "coinbase_other_recipient": "other recipient",
-    "coinbase_other_recipients": "other recipients",
-    "coinbase_fee": "Fee",
-    "coinbase_fee_help": "Percentage of the bitcoin block reward that will be paid out to the pool if you find a block.",
-    "coinbase_share": "Share",
-    "coinbase_share_help": "Percentage of the bitcoin block reward that will be paid out to your address if you find a block.",
-    "hash_error_help": "Hash error percentage as reported by the ASIC. A small amount of errors every few seconds is normal. Frequency changes, agressive overclocking, undervoltage or a bad power supply can significantly increase the error rate."
+    "asic_error_count_with_index": "ASIC {index} - Conteo de errores: {count}"
   },
   "device": {
     "system": {
@@ -325,14 +249,11 @@
       "wifi_ssid": "SSID de Wi-Fi",
       "wifi_status": "Estado de Wi-Fi",
       "wifi_rssi": {
-        "label": "Wi-Fi RSSI",
         "excellent": "Excelente",
         "good": "Bueno",
         "fair": "Regular",
         "weak": "Débil"
       },
-      "wifi_ipv4": "Wi-Fi IPv4",
-      "wifi_ipv6": "Wi-Fi IPv6",
       "mac_address": "Dirección MAC",
       "free_heap": "Memoria heap libre",
       "free_heap_internal": "• Interna",
@@ -348,35 +269,7 @@
       "privacy_warning_title": "Aviso de privacidad",
       "release_notes": "Notas de versión",
       "axeos": "Actualizar AxeOS",
-      "firmware": "Actualizar firmware",
-      "firmware_integrity": "Firmware Integrity",
-      "firmware_integrity_help": "Compares the SHA-256 of the running firmware with the official esp-miner.bin of the same release.",
-      "checksum_computing": "Computing checksum...",
-      "checksum_matches_prefix": "Matches the official",
-      "checksum_matches_suffix": "release",
-      "checksum_mismatch_prefix": "Does not match the official",
-      "checksum_mismatch_suffix": "release",
-      "no_release_found": "No official release found for {version}. This is likely a development or custom build.",
-      "no_digest": "The {version} release does not provide a checksum for esp-miner.bin.",
-      "device_checksum": "Device ({partition}):",
-      "release_checksum": "Release",
-      "custom_frontend": "Custom Frontend",
-      "enable_custom_www": "Enable custom web UI",
-      "custom_www_restart_hint": "* A device restart is required to apply this change.",
-      "custom_www_incompatible_hint_prefix": "If an incompatible custom UI is loaded, visit",
-      "custom_www_incompatible_hint_suffix": "to disable Custom Frontend",
-      "upload_custom_www": "Upload Custom UI",
-      "installed_firmware": "Installed Firmware",
-      "partition": "Partition",
-      "build_time": "Build time",
-      "space": "Space",
-      "activate": "Activate",
-      "updating_target": "Updating {target}",
-      "restart_device": "Restart Device"
-    },
-    "network": {
-      "time_sync": "Enable Time Sync",
-      "time_sync_help": "Your device will sync with a DHCP-provided NTP server, or the nearest if not provided"
+      "firmware": "Actualizar firmware"
     }
   },
   "units": {},
@@ -386,7 +279,6 @@
     "hashrate_10m": "Tasa de hash 10m",
     "hashrate_1h": "Tasa de hash 1h",
     "asicTemp": "Temp. ASIC",
-    "errorPercentage": "Error %",
     "vrTemp": "Temp. VR",
     "asicVoltage": "Voltaje ASIC",
     "voltage": "Voltaje",
@@ -395,7 +287,6 @@
     "fanSpeed": "Vel. ventilador",
     "fanRpm": "RPM ventilador",
     "fan2Rpm": "RPM ventilador 2",
-    "wifiRssi": "Wi-Fi RSSI",
     "freeHeap": "Heap libre",
     "responseTime": "Tiempo de respuesta",
     "none": "Ninguno"
@@ -430,38 +321,17 @@
       "label": "Tamaño de array inválido",
       "explanation": "Los parámetros del array JSON tenían un tamaño inesperado."
     },
-    "Invalid authorization message": {
-      "explanation": "The miner's mining.authorize request was malformed."
-    },
-    "Invalid Bitcoin address": {
-      "explanation": "The submitted username is not a valid Bitcoin address."
-    },
-    "Invalid configuration message": {
-      "explanation": "The miner's mining.configure request was malformed."
-    },
     "Invalid JobID": {
       "label": "JobID inválido",
       "explanation": "El ID de trabajo en la entrega no se reconoció o ya no es válido."
-    },
-    "Invalid mining submit message": {
-      "explanation": "The mining.submit request was malformed."
     },
     "Invalid nonce2 length": {
       "label": "Longitud de nonce2 inválida",
       "explanation": "El valor de nonce2 no coincide con la longitud esperada para este trabajo de minería."
     },
-    "Invalid subscription message": {
-      "explanation": "The miner's mining.subscribe request was malformed."
-    },
-    "Invalid suggest difficulty message": {
-      "explanation": "The mining.suggest_difficulty request was malformed."
-    },
     "Invalid version mask": {
       "label": "Máscara de versión inválida",
       "explanation": "La máscara de versión proporcionada era inválida para este trabajo."
-    },
-    "invalid-channel-id": {
-      "explanation": "The SV2 channel ID in the share submission is not known to the pool."
     },
     "invalid-job-id": {
       "label": "JobID inválido",
@@ -495,9 +365,6 @@
       "label": "Sin usuario",
       "explanation": "A la entrega le faltaba el nombre de usuario (nombre de worker)."
     },
-    "Not subscribed": {
-      "explanation": "This connection has not subscribed — submit mining.subscribe first."
-    },
     "Ntime out of range": {
       "label": "Ntime fuera de rango",
       "explanation": "El valor ntime proporcionado estaba fuera del rango permitido."
@@ -517,38 +384,13 @@
       "label": "Suscripción inválida",
       "explanation": "La solicitud de suscripción del minero era inválida o malformada."
     },
-    "Suggest difficulty is disabled for this connection": {
-      "explanation": "This pool port does not allow miners to suggest a difficulty."
-    },
     "Suggest difficulty validation error": {
       "label": "Sugerencia de dificultad inválida",
       "explanation": "El minero sugirió un valor de dificultad inválido."
-    },
-    "Unauthorized worker": {
-      "explanation": "This worker has not been authorized — submit mining.authorize first."
     },
     "Worker mismatch": {
       "label": "Worker no coincide",
       "explanation": "El nombre del worker enviado no coincide con el worker esperado o autenticado."
     }
-  },
-  "widgets": {
-    "title": "Widgets"
-  },
-  "layout": {
-    "edit": "Edit Layout",
-    "save": "Save Layout",
-    "reset": "Reset Layout",
-    "standard_width": "Standard Width",
-    "wide_view": "Wide View"
-  },
-  "scoreboard": {
-    "rank": "Rank",
-    "difficulty": "Difficulty",
-    "job_id": "Job ID",
-    "extranonce2": "ExtraNonce2",
-    "time": "Time",
-    "nonce": "Nonce",
-    "version_bits": "Version Bits"
   }
 }

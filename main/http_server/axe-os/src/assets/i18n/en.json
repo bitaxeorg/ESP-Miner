@@ -110,6 +110,7 @@
     "pool_changed_restart": "Pool changed and device restarted",
     "pool_saved": "Saved pool settings",
     "pool_saved_for": "Saved pool settings for {uri}",
+    "pool_difficulty_low": "Pool difficulty ({poolDifficulty}) is below ASIC difficulty ({asicDifficulty}).",
     "default_btc_address_warning_prefix": "You are using the default factory Bitcoin address. Please change the",
     "default_btc_address_warning_suffix": "field to your own Bitcoin address to receive mining rewards.",
     "release_check_notice_prefix": "Please note, this will connect to",
@@ -152,7 +153,11 @@
     "identify_failed": "Could not identify device. {error}",
     "redirect_failed": "Failed to redirect due to invalid URL.",
     "mining_state_failed": "Failed to change mining state",
-    "pool_delete_active": "Cannot delete a pool that is currently selected as primary or fallback."
+    "pool_delete_active": "Cannot delete a pool that is currently selected as primary or fallback.",
+    "pool_delete_only": "Cannot delete the only configured pool.",
+    "ota_updates_locked": "Press the BOOT button to unlock updates for 120 seconds.",
+    "ota_activation_locked": "Press the BOOT button to unlock firmware activation for 120 seconds.",
+    "update_protection_failed": "Failed to change update protection. {error}"
   },
   "settings": {
     "title": "Settings",
@@ -187,6 +192,7 @@
       "stratum_port": "Stratum Port",
       "suggested_difficulty": "Suggested Difficulty",
       "suggested_difficulty_help": "Used to indicate a preference for share difficulty to the pool. Servers are not required to honour this request, even if they support the stratum method. (0 to disable)",
+      "suggested_difficulty_below_asic": "Below current ASIC difficulty ({asicDifficulty}). Shares below {asicDifficulty} are filtered by the ASIC, which may under-report pool hashrate if the pool honors this value.",
       "extranonce_subscribe": "Enable Extranonce Subscribe",
       "extranonce_subscribe_help": "Indicates to the server that the client supports the mining.set_extranonce method. Required by some pools, check the pool documentation.",
       "connection_security": "Connection Security",
@@ -199,7 +205,10 @@
       "primary_pool": "Primary Pool",
       "fallback_pool": "Fallback Pool",
       "configurations": "Pool Configurations",
+      "not_configured": "(not configured)",
       "delete_pool": "Delete Pool",
+      "move_pool_up": "Move Pool Up",
+      "move_pool_down": "Move Pool Down",
       "stratum_protocol": "Stratum Protocol",
       "stratum_protocol_help": "Select Stratum protocol version. Note: Not all pools support Stratum V2.",
       "sv2_channel_type": "SV2 Channel Type",
@@ -284,6 +293,7 @@
     "pool_response_time_help": "Time it takes for the pool to respond to a share",
     "difficulty": "Difficulty",
     "pool_diff": "Pool diff",
+    "pool_difficulty_low_tooltip": "Pool difficulty is below ASIC difficulty ({asicDifficulty})",
     "block_header": "Block Header",
     "block_height": "Height",
     "scriptsig": "Scriptsig",
@@ -372,7 +382,16 @@
       "space": "Space",
       "activate": "Activate",
       "updating_target": "Updating {target}",
-      "restart_device": "Restart Device"
+      "restart_device": "Restart Device",
+      "ota_button_protection_disabled": "Button protection is disabled. Remote updates are allowed.",
+      "ota_unlocked_for": "Updates are unlocked for {seconds} seconds.",
+      "ota_locked": "Updates are locked. Briefly press the BOOT button to unlock updates for 120 seconds.",
+      "ota_button_required": "Require a button press for updates",
+      "ota_button_required_help": "Also protects custom UI uploads and firmware activation. Disabling requires a BOOT button press. The setting is saved across restarts; enabling locks immediately.",
+      "browse_firmware": "Browse firmware",
+      "browse_custom_www": "Browse custom web UI",
+      "ota_protection_enabled": "Update button protection enabled.",
+      "ota_protection_disabled": "Update button protection disabled. Remote updates are allowed."
     },
     "network": {
       "time_sync": "Enable Time Sync",
@@ -550,5 +569,12 @@
     "time": "Time",
     "nonce": "Nonce",
     "version_bits": "Version Bits"
+  },
+  "swarm": {
+    "hashing": "hashing",
+    "idle": "idle",
+    "paused": "paused",
+    "not_accessible": "not accessible",
+    "not_accessible_notification": "Not accessible"
   }
 }
