@@ -3,6 +3,7 @@
 
 #include <esp_err.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef struct GlobalState GlobalState;
 typedef struct DeviceConfig DeviceConfig;
@@ -12,6 +13,7 @@ esp_err_t Thermal_set_fan_percent(DeviceConfig * DEVICE_CONFIG, float percent);
 uint16_t Thermal_get_fan_speed(DeviceConfig * DEVICE_CONFIG);
 uint16_t Thermal_get_fan2_speed(DeviceConfig * DEVICE_CONFIG);
 
+bool Thermal_uses_die_temperatures(const DeviceConfig * DEVICE_CONFIG);
 float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE);
 float Thermal_get_chip_temp2(GlobalState * GLOBAL_STATE);
 

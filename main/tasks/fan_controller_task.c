@@ -74,6 +74,12 @@ void FAN_CONTROLLER_task(void * pvParameters)
             update_fan_speed(GLOBAL_STATE, 30.0f, "Paused");
         } else if (GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable) {
             update_fan_speed(GLOBAL_STATE, 30.0f, "No pool");
+        } else if (Thermal_uses_die_temperatures(&GLOBAL_STATE->DEVICE_CONFIG) && GLOBAL_STATE->ASIC_initalized &&
+                   (!isfinite(power_management->chip_temp_avg) || power_management->chip_temp_avg <= 0)) {
+            // The ASICs are running with no temperature to regulate on, so do not risk under-cooling.
+            filtered_input = -1;
+            pid_set_mode(&pid, MANUAL);
+            update_fan_speed(GLOBAL_STATE, 100.0f, "Die temperature unavailable");
         } else {
             //enable the PID auto control for the FAN if set
             if (nvs_config_get_bool(NVS_CONFIG_AUTO_FAN_SPEED)) {
