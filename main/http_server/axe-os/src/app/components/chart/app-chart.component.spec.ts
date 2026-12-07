@@ -13,10 +13,9 @@ describe('AppChartComponent', () => {
     fixture = TestBed.createComponent(AppChartComponent);
     component = fixture.componentInstance;
     component.data = {
-      labels: ['1', '2'],
-      datasets: [{ data: [10, 20] }]
+      datasets: [{ data: [{ x: 1, y: 10 }, { x: 2, y: 20 }] }]
     };
-    component.options = { responsive: true, animation: false };
+    component.options = { responsive: true, animation: false, scales: { x: { type: 'linear' } } };
     fixture.detectChanges();
     component.refresh();
   });
@@ -40,8 +39,7 @@ describe('AppChartComponent', () => {
     spyOnProperty(document, 'visibilityState', 'get').and.returnValue('hidden');
 
     component.data = {
-      labels: ['1', '2', '3'],
-      datasets: [{ data: [10, 20, 30] }]
+      datasets: [{ data: [{ x: 1, y: 10 }, { x: 2, y: 20 }, { x: 3, y: 30 }] }]
     };
     component.ngOnChanges({
       data: new SimpleChange(null, component.data, false)
@@ -58,8 +56,7 @@ describe('AppChartComponent', () => {
     spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
 
     component.data = {
-      labels: ['1', '2', '3'],
-      datasets: [{ data: [10, 20, 30] }]
+      datasets: [{ data: [{ x: 1, y: 10 }, { x: 2, y: 20 }, { x: 3, y: 30 }] }]
     };
     component.ngOnChanges({
       data: new SimpleChange(null, component.data, false)
