@@ -216,12 +216,12 @@ static void setup_ble_apply_pool_url(cJSON *root, const char *value)
 
     if (strncasecmp(host, local_tls_prefix, strlen(local_tls_prefix)) == 0) {
         host += strlen(local_tls_prefix);
-        setup_ble_json_set_string(root, "stratumProtocol", "LOCAL");
+        setup_ble_json_set_string(root, "stratumProtocol", "SL");
         setup_ble_json_set_number(root, "stratumTLS", BUNDLED_CRT);
         default_port = 4332;
     } else if (strncasecmp(host, local_prefix, strlen(local_prefix)) == 0) {
         host += strlen(local_prefix);
-        setup_ble_json_set_string(root, "stratumProtocol", "LOCAL");
+        setup_ble_json_set_string(root, "stratumProtocol", "SL");
         setup_ble_json_set_number(root, "stratumTLS", DISABLED);
         default_port = 3332;
     } else if (strncasecmp(host, tcp_prefix, strlen(tcp_prefix)) == 0) {

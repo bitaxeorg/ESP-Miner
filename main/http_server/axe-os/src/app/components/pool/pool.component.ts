@@ -18,7 +18,7 @@ interface ITlsOption {
 }
 
 interface IProtocolOption {
-  value: 'SV1' | 'SV2' | 'LOCAL';
+  value: 'SV1' | 'SV2' | 'SL';
   label: string;
 }
 
@@ -52,7 +52,7 @@ export class PoolComponent implements OnInit {
   public protocolOptions: IProtocolOption[] = [
     { value: 'SV1', label: 'Stratum V1' },
     { value: 'SV2', label: 'Stratum V2' },
-    { value: 'LOCAL', label: 'Stratum Local' }
+    { value: 'SL', label: 'Stratum Local' }
   ];
 
   public sv2ChannelOptions: IChannelOption[] = [
@@ -319,8 +319,8 @@ export class PoolComponent implements OnInit {
     if (!urlValue) return;
 
     const prefixes = [
-      { prefix: 'stratum-local+tls://', tlsMode: true, protocol: 'LOCAL', defaultPort: 4332 },
-      { prefix: 'stratum-local://', tlsMode: false, protocol: 'LOCAL', defaultPort: 3332 },
+      { prefix: 'stratum-local+tls://', tlsMode: true, protocol: 'SL', defaultPort: 4332 },
+      { prefix: 'stratum-local://', tlsMode: false, protocol: 'SL', defaultPort: 3332 },
       { prefix: 'stratum+tcp://', tlsMode: false, protocol: 'SV1', defaultPort: 3333 },
       { prefix: 'stratum+tls://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 }
     ] as const;
@@ -434,7 +434,7 @@ export class PoolComponent implements OnInit {
   isPoolLocal(index: number): boolean {
     if (!this.poolsArray) return false;
     const poolGroup = this.poolsArray.at(index);
-    return poolGroup?.get('stratumProtocol')?.value === 'LOCAL';
+    return poolGroup?.get('stratumProtocol')?.value === 'SL';
   }
   hasAdvancedOptions(index: number): boolean {
     return !this.isPoolV2Enabled(index) || this.isPoolV2Extended(index);

@@ -789,10 +789,10 @@ describe('HomeComponent', () => {
   });
 
   describe('Pool protocol mode display', () => {
-    it('should set activePoolProtocol to Stratum Local when protocol is LOCAL', () => {
+    it('should set activePoolProtocol to Stratum Local when protocol is SL', () => {
       mockLiveDataService.info$.next({
         ...mockSystemInfo,
-        stratumProtocol: 'LOCAL',
+        stratumProtocol: 'SL',
         isUsingFallbackStratum: 0
       });
       fixture.detectChanges();
@@ -835,7 +835,7 @@ describe('HomeComponent', () => {
       mockLiveDataService.info$.next({
         ...mockSystemInfo,
         stratumProtocol: 'SV1',
-        fallbackStratumProtocol: 'LOCAL',
+        fallbackStratumProtocol: 'SL',
         isUsingFallbackStratum: 1
       });
       fixture.detectChanges();

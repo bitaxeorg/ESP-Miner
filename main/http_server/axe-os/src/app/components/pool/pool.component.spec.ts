@@ -229,8 +229,8 @@ describe('PoolComponent', () => {
     component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('extended');
     expect(component.hasAdvancedOptions(0)).toBe(true);
 
-    // Switch pool 0 to LOCAL -> should have advanced options
-    component.poolsArray.at(0).get('stratumProtocol')?.setValue('LOCAL');
+    // Switch pool 0 to SL -> should have advanced options
+    component.poolsArray.at(0).get('stratumProtocol')?.setValue('SL');
     expect(component.hasAdvancedOptions(0)).toBe(true);
   });
 });

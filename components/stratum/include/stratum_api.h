@@ -43,7 +43,7 @@ typedef enum {
 
 #define STRATUM_V1 "SV1"
 #define STRATUM_V2 "SV2"
-#define STRATUM_LOCAL "LOCAL"
+#define STRATUM_LOCAL "SL"
 
 stratum_protocol_t stratum_protocol_from_string(const char *s);
 const char *stratum_protocol_to_string(stratum_protocol_t p);

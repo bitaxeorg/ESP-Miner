@@ -48,7 +48,7 @@ components:
       properties:
         stratumProtocol:
           type: string
-          enum: [SV1, SV2, LOCAL]
+          enum: [SV1, SV2, SL]
           description: Stratum protocol
         graffiti:
           type: string
@@ -446,7 +446,7 @@ components:
           description: Warn on the dashboard when the payout share of the coinbase reward is low, while mining on the fallback pool
         fallbackStratumProtocol:
           type: string
-          enum: [SV1, SV2, LOCAL]
+          enum: [SV1, SV2, SL]
           description: Configured fallback stratum protocol
         fallbackStratumV2AuthorityPubkey:
           type: string
@@ -667,7 +667,7 @@ components:
           description: Primary stratum server port
         stratumProtocol:
           type: string
-          enum: [SV1, SV2, LOCAL]
+          enum: [SV1, SV2, SL]
           description: Configured stratum protocol
         stratumV2AuthorityPubkey:
           type: string
@@ -1005,7 +1005,7 @@ components:
         stratumProtocol:
           type: string
           description: Stratum protocol
-          enum: [SV1, SV2, LOCAL]
+          enum: [SV1, SV2, SL]
           examples:
             - "SV1"
         stratumV2ChannelType:
@@ -1038,7 +1038,7 @@ components:
         fallbackStratumProtocol:
           type: string
           description: Fallback stratum protocol
-          enum: [SV1, SV2, LOCAL]
+          enum: [SV1, SV2, SL]
           examples:
             - "SV1"
         fallbackStratumV2ChannelType:
