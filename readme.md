@@ -61,21 +61,33 @@ Available API endpoints:
 * `/api/system/info` Get system information
 * `/api/system/asic` Get ASIC settings information
 * `/api/system/statistics` Get system statistics (data logging should be activated)
-* `/api/system/statistics/dashboard` Get system statistics for dashboard
 * `/api/system/scoreboard` Get top 20 highest difficulty shares
 * `/api/system/wifi/scan` Scan for available Wi-Fi networks
 * `/api/system/logs` Download system logs
+* `/api/system/firmware/checksum` Get the SHA-256 of the running firmware
 
 **POST**
 
 * `/api/system/restart` Restart the system
 * `/api/system/identify` Identify the device
+* `/api/system/pause` Pause mining
+* `/api/system/resume` Resume mining
+* `/api/system/boot` Set the next boot partition
+* `/api/system/blockFound/dismiss` Dismiss the block found notification
 * `/api/system/OTA` Update system firmware
 * `/api/system/OTAWWW` Update AxeOS
 
 **PATCH**
 
 * `/api/system` Update system settings
+
+**PUT**
+
+* `/api/system/pools/{id}` Configure a stratum pool slot
+
+**DELETE**
+
+* `/api/system/pools/{id}` Remove a stratum pool slot (primary and fallback slots cannot be deleted)
 
 **WEBSOCKETS**
 
@@ -93,9 +105,6 @@ curl http://YOUR-BITAXE-IP/api/system/asic
 
 # Get system statistics
 curl http://YOUR-BITAXE-IP/api/system/statistics
-
-# Get dashboard statistics
-curl http://YOUR-BITAXE-IP/api/system/statistics/dashboard
 
 # Get available Wi-Fi networks
 curl http://YOUR-BITAXE-IP/api/system/wifi/scan
@@ -129,10 +138,11 @@ curl -X POST \
      http://YOUR-BITAXE-IP/api/system/OTAWWW
 
 
-# Update system settings
+# Update system settings (manual fan speed). `fanspeed` in GET /api/system/info is
+# the live percentage and is not a PATCH field; use manualFanSpeed (0-100).
 curl -X PATCH http://YOUR-BITAXE-IP/api/system \
      -H "Content-Type: application/json" \
-     -d '{"fanspeed": "desired_speed_value"}'
+     -d '{"autofanspeed": 0, "manualFanSpeed": 80}'
 
 # Configure a Stratum V1 Pool (Slot Index 0)
 curl -X PUT http://YOUR-BITAXE-IP/api/system/pools/0 \
