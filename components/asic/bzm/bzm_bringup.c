@@ -123,13 +123,8 @@ static bool basic_ops_are_valid(const bzm_bringup_ops_t * ops)
 static bool telemetry_policy_is_valid(const bzm_bringup_telemetry_policy_t * policy)
 {
     return policy != NULL && policy->max_age_us != 0 && policy->ch2_confirm_samples != 0 &&
-           policy->ch2_confirm_samples <= BZM_CH2_CONFIRM_MAX_SAMPLES && isfinite(policy->bounds.temperature_min_c) &&
-           isfinite(policy->bounds.temperature_max_c) && isfinite(policy->bounds.ch0_min_mv) &&
-           isfinite(policy->bounds.ch0_max_mv) && isfinite(policy->bounds.ch1_min_mv) && isfinite(policy->bounds.ch1_max_mv) &&
-           isfinite(policy->bounds.ch2_abs_max_mv) && isfinite(policy->bounds.max_stack_spread_mv) &&
-           policy->bounds.temperature_min_c <= policy->bounds.temperature_max_c &&
-           policy->bounds.ch0_min_mv <= policy->bounds.ch0_max_mv && policy->bounds.ch1_min_mv <= policy->bounds.ch1_max_mv &&
-           policy->bounds.ch2_abs_max_mv >= 0.0f && policy->bounds.max_stack_spread_mv >= 0.0f;
+           policy->ch2_confirm_samples <= BZM_CH2_CONFIRM_MAX_SAMPLES &&
+           bzm_telemetry_bounds_are_valid(&policy->bounds);
 }
 
 static bzm_bringup_outcome_t bzm_bringup_discover_chain(const bzm_bringup_ops_t * ops, void * ops_context,
@@ -194,6 +189,24 @@ static bzm_bringup_outcome_t bzm_bringup_discover_chain(const bzm_bringup_ops_t 
                       BZM_BRINGUP_ASIC_COUNT, BZM_BRINGUP_ASIC_COUNT);
 }
 
+static bzm_bringup_outcome_t verify_registers(const bzm_bringup_ops_t * ops, void * ops_context, uint8_t asic_id,
+                                              uint8_t pll_index, const bzm_register_value_t * registers,
+                                              size_t register_count, bzm_bringup_report_t * report)
+{
+    for (size_t i = 0; i < register_count; ++i) {
+        uint32_t actual = 0;
+        if (!ops->read_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, registers[i].offset, &actual)) {
+            return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll_index, registers[i].offset,
+                              registers[i].value, 0);
+        }
+        if (actual != registers[i].value) {
+            return set_report(report, BZM_BRINGUP_REASON_REGISTER_READBACK, asic_id, pll_index, registers[i].offset,
+                              registers[i].value, actual);
+        }
+    }
+    return BZM_BRINGUP_GOOD;
+}
+
 static bzm_bringup_outcome_t write_and_verify_registers(const bzm_bringup_ops_t * ops, void * ops_context, uint8_t asic_id,
                                                         const bzm_register_value_t * registers, size_t register_count, bzm_bringup_report_t * report)
 {
@@ -203,18 +216,7 @@ static bzm_bringup_outcome_t write_and_verify_registers(const bzm_bringup_ops_t 
                               0);
         }
     }
-    for (size_t i = 0; i < register_count; ++i) {
-        uint32_t actual = 0;
-        if (!ops->read_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, registers[i].offset, &actual)) {
-            return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, 0, registers[i].offset, registers[i].value,
-                              0);
-        }
-        if (actual != registers[i].value) {
-            return set_report(report, BZM_BRINGUP_REASON_REGISTER_READBACK, asic_id, 0, registers[i].offset,
-                              registers[i].value, actual);
-        }
-    }
-    return BZM_BRINGUP_GOOD;
+    return verify_registers(ops, ops_context, asic_id, 0, registers, register_count, report);
 }
 
 static bzm_bringup_outcome_t verify_telemetry_snapshot(const bzm_telemetry_store_t * store, uint64_t now_us,
@@ -439,18 +441,32 @@ static float average_domain_clocks(const bzm_bringup_state_t *state)
         (float)(BZM_BRINGUP_ASIC_COUNT * BZM_BRINGUP_PLL_COUNT);
 }
 
-static bzm_bringup_outcome_t bzm_bringup_configure_clocks(bzm_bringup_state_t * state, const bzm_bringup_ops_t * ops, void * ops_context,
-                                               const bzm_bringup_telemetry_policy_t * telemetry_policy,
-                                               bzm_bringup_report_t * report)
+static bzm_bringup_outcome_t write_pll_dividers(const bzm_bringup_ops_t * ops, void * ops_context, uint8_t asic_id,
+                                                uint8_t pll, uint32_t feedback_divider, uint32_t postdiv_register,
+                                                bzm_bringup_report_t * report)
 {
-    const uint32_t tdm_control = bzm_bringup_reference_tdm_control();
+    const uint8_t feedback_register = pll_register(pll, BZM_LOCAL_REG_PLL0_FBDIV);
+    const uint8_t postdiv_reg = pll_register(pll, BZM_LOCAL_REG_PLL0_POSTDIV);
+    if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, feedback_register, feedback_divider)) {
+        return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, feedback_register, feedback_divider, 0);
+    }
+    if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, postdiv_reg, postdiv_register)) {
+        return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, postdiv_reg, postdiv_register, 0);
+    }
+    return BZM_BRINGUP_GOOD;
+}
+
+static bzm_bringup_outcome_t quiesce_tdm(const bzm_bringup_ops_t * ops, void * ops_context, uint32_t tdm_control,
+                                         bzm_bringup_report_t * report)
+{
     /* Stop unsolicited telemetry on every ASIC before reading any control
      * register. Otherwise early ASICs can fill the UART while a later ASIC's
      * reply is still waiting for its TDM slot. */
+    const uint32_t tdm_disabled = tdm_control & ~1U;
     if (!ops->write_u32(ops_context, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID, BZM_LOCAL_REG_UART_TDM_CONTROL,
-                        tdm_control & ~1U)) {
+                        tdm_disabled)) {
         return set_report(report, BZM_BRINGUP_REASON_IO, BZM_ALL_ASICS, 0, BZM_LOCAL_REG_UART_TDM_CONTROL,
-                          tdm_control & ~1U, 0);
+                          tdm_disabled, 0);
     }
     /* Retry bounded transient readback collisions if an in-flight TDM telemetry
      * frame overlapped the disable write. */
@@ -470,117 +486,115 @@ static bzm_bringup_outcome_t bzm_bringup_configure_clocks(bzm_bringup_state_t * 
         }
         if (!read_ok) {
             return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, 0, BZM_LOCAL_REG_UART_TDM_CONTROL,
-                              tdm_control & ~1U, 0);
+                              tdm_disabled, 0);
         }
-        if (actual != (tdm_control & ~1U)) {
+        if (actual != tdm_disabled) {
             return set_report(report, BZM_BRINGUP_REASON_REGISTER_READBACK, asic_id, 0,
-                              BZM_LOCAL_REG_UART_TDM_CONTROL, tdm_control & ~1U, actual);
+                              BZM_LOCAL_REG_UART_TDM_CONTROL, tdm_disabled, actual);
+        }
+    }
+    return BZM_BRINGUP_GOOD;
+}
+
+static bzm_bringup_outcome_t configure_asic_plls(const bzm_bringup_ops_t * ops, void * ops_context, uint8_t asic_id,
+                                                 uint32_t tdm_control, bzm_bringup_report_t * report)
+{
+    for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
+        uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
+        if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register, 0)) {
+            return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, enable_register, 0, 0);
+        }
+    }
+    for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
+        bzm_bringup_outcome_t outcome =
+            write_pll_dividers(ops, ops_context, asic_id, pll, BZM_PLL_800_FBDIV, BZM_PLL_800_POSTDIV, report);
+        if (outcome != BZM_BRINGUP_GOOD) {
+            return outcome;
+        }
+    }
+    ops->delay_ms(ops_context, 1);
+    for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
+        uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
+        if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register, BZM_PLL_ENABLE_VALUE)) {
+            return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, enable_register,
+                              BZM_PLL_ENABLE_VALUE, 0);
         }
     }
 
-    for (uint8_t index = 0; index < BZM_BRINGUP_ASIC_COUNT; ++index) {
-        uint8_t asic_id = bzm_asic_wire_ids[index];
+    for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
+        const bzm_register_value_t expected[] = {
+            {pll_register(pll, BZM_LOCAL_REG_PLL0_FBDIV), BZM_PLL_800_FBDIV},
+            {pll_register(pll, BZM_LOCAL_REG_PLL0_POSTDIV), BZM_PLL_800_POSTDIV},
+        };
+        bzm_bringup_outcome_t outcome =
+            verify_registers(ops, ops_context, asic_id, pll, expected, sizeof(expected) / sizeof(expected[0]), report);
+        if (outcome != BZM_BRINGUP_GOOD) {
+            return outcome;
+        }
+    }
+
+    bool locked[BZM_PLL_COUNT] = {false, false};
+    uint32_t enable_values[BZM_PLL_COUNT] = {0, 0};
+    for (uint8_t attempt = 0; attempt < BZM_PLL_LOCK_ATTEMPTS && !(locked[0] && locked[1]); ++attempt) {
         for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
             uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
-            if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register, 0)) {
-                return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, enable_register, 0, 0);
-            }
-        }
-        for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
-            uint8_t feedback_register = pll_register(pll, BZM_LOCAL_REG_PLL0_FBDIV);
-            uint8_t postdiv_register = pll_register(pll, BZM_LOCAL_REG_PLL0_POSTDIV);
-            if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, feedback_register,
-                                BZM_PLL_800_FBDIV)) {
-                return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, feedback_register,
-                                  BZM_PLL_800_FBDIV, 0);
-            }
-            if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, postdiv_register,
-                                BZM_PLL_800_POSTDIV)) {
-                return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, postdiv_register,
-                                  BZM_PLL_800_POSTDIV, 0);
-            }
-        }
-        ops->delay_ms(ops_context, 1);
-        for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
-            uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
-            if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register, BZM_PLL_ENABLE_VALUE)) {
+            if (!ops->read_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register, &enable_values[pll])) {
                 return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, enable_register,
-                                  BZM_PLL_ENABLE_VALUE, 0);
+                                  BZM_PLL_LOCK_MASK, 0);
             }
+            locked[pll] = (enable_values[pll] & BZM_PLL_LOCK_MASK) == BZM_PLL_LOCK_MASK;
         }
+        if (!(locked[0] && locked[1]) && attempt + 1U < BZM_PLL_LOCK_ATTEMPTS) {
+            ops->delay_ms(ops_context, BZM_PLL_LOCK_POLL_MS);
+        }
+    }
+    for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
+        if (!locked[pll]) {
+            uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
+            return set_report(report, BZM_BRINGUP_REASON_PLL_UNLOCKED, asic_id, pll, enable_register,
+                              BZM_PLL_LOCK_MASK, enable_values[pll] & BZM_PLL_LOCK_MASK);
+        }
+    }
 
-        for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
-            const bzm_register_value_t expected[] = {
-                {pll_register(pll, BZM_LOCAL_REG_PLL0_FBDIV), BZM_PLL_800_FBDIV},
-                {pll_register(pll, BZM_LOCAL_REG_PLL0_POSTDIV), BZM_PLL_800_POSTDIV},
-            };
-            for (size_t item = 0; item < sizeof(expected) / sizeof(expected[0]); ++item) {
-                uint32_t actual = 0;
-                if (!ops->read_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, expected[item].offset, &actual)) {
-                    return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, expected[item].offset,
-                                      expected[item].value, 0);
-                }
-                if (actual != expected[item].value) {
-                    return set_report(report, BZM_BRINGUP_REASON_REGISTER_READBACK, asic_id, pll,
-                                      expected[item].offset, expected[item].value, actual);
-                }
-            }
-        }
+    const bzm_register_value_t dll_disabled[] = {
+        {BZM_LOCAL_REG_DLL0_CONTROL_5, 0},
+        {BZM_LOCAL_REG_DLL1_CONTROL_5, 0},
+    };
+    bzm_bringup_outcome_t dll_outcome = write_and_verify_registers(
+        ops, ops_context, asic_id, dll_disabled, sizeof(dll_disabled) / sizeof(dll_disabled[0]), report);
+    if (dll_outcome != BZM_BRINGUP_GOOD) {
+        return dll_outcome;
+    }
 
-        bool locked[BZM_PLL_COUNT] = {false, false};
-        uint32_t enable_values[BZM_PLL_COUNT] = {0, 0};
-        for (uint8_t attempt = 0; attempt < BZM_PLL_LOCK_ATTEMPTS && !(locked[0] && locked[1]); ++attempt) {
-            for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
-                uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
-                if (!ops->read_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register, &enable_values[pll])) {
-                    return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, enable_register,
-                                      BZM_PLL_LOCK_MASK, 0);
-                }
-                locked[pll] = (enable_values[pll] & BZM_PLL_LOCK_MASK) == BZM_PLL_LOCK_MASK;
-            }
-            if (!(locked[0] && locked[1]) && attempt + 1U < BZM_PLL_LOCK_ATTEMPTS) {
-                ops->delay_ms(ops_context, BZM_PLL_LOCK_POLL_MS);
-            }
-        }
-        for (uint8_t pll = 0; pll < BZM_PLL_COUNT; ++pll) {
-            if (!locked[pll]) {
-                uint8_t enable_register = pll_register(pll, BZM_LOCAL_REG_PLL0_ENABLE);
-                return set_report(report, BZM_BRINGUP_REASON_PLL_UNLOCKED, asic_id, pll, enable_register,
-                                  BZM_PLL_LOCK_MASK, enable_values[pll] & BZM_PLL_LOCK_MASK);
-            }
-        }
+    /* PLL programming must not disturb the sensor/TDM path used to
+     * produce the lock and voltage evidence below. Re-prove the known
+     * reference controls after both PLLs have locked. */
+    const bzm_register_value_t sensor_controls[] = {
+        {BZM_LOCAL_REG_UART_TDM_CONTROL, tdm_control & ~1U},
+        {BZM_LOCAL_REG_SLOW_CLOCK_DIVIDER, BZM_REFERENCE_SLOW_CLOCK_DIVIDER},
+        {BZM_LOCAL_REG_TDM_DELAY, BZM_REFERENCE_TDM_DELAY},
+        {BZM_LOCAL_REG_UART_TX, 0x0f},
+        {BZM_LOCAL_REG_SENSOR_TDM_GAP_COUNT, BZM_REFERENCE_SENSOR_TDM_GAP_COUNT},
+        {BZM_LOCAL_REG_SENSOR_CLOCK_DIVIDER, (BZM_REFERENCE_SENSOR_DIVIDER << 5) | BZM_REFERENCE_SENSOR_DIVIDER},
+    };
+    return verify_registers(ops, ops_context, asic_id, 0, sensor_controls,
+                            sizeof(sensor_controls) / sizeof(sensor_controls[0]), report);
+}
 
-        const bzm_register_value_t dll_disabled[] = {
-            {BZM_LOCAL_REG_DLL0_CONTROL_5, 0},
-            {BZM_LOCAL_REG_DLL1_CONTROL_5, 0},
-        };
-        bzm_bringup_outcome_t dll_outcome = write_and_verify_registers(
-            ops, ops_context, asic_id, dll_disabled, sizeof(dll_disabled) / sizeof(dll_disabled[0]), report);
-        if (dll_outcome != BZM_BRINGUP_GOOD) {
-            return dll_outcome;
-        }
+static bzm_bringup_outcome_t bzm_bringup_configure_clocks(bzm_bringup_state_t * state, const bzm_bringup_ops_t * ops, void * ops_context,
+                                               const bzm_bringup_telemetry_policy_t * telemetry_policy,
+                                               bzm_bringup_report_t * report)
+{
+    const uint32_t tdm_control = bzm_bringup_reference_tdm_control();
+    bzm_bringup_outcome_t outcome = quiesce_tdm(ops, ops_context, tdm_control, report);
+    if (outcome != BZM_BRINGUP_GOOD) {
+        return outcome;
+    }
 
-        /* PLL programming must not disturb the sensor/TDM path used to
-         * produce the lock and voltage evidence below. Re-prove the known
-         * reference controls after both PLLs have locked. */
-        const bzm_register_value_t sensor_controls[] = {
-            {BZM_LOCAL_REG_UART_TDM_CONTROL, tdm_control & ~1U},
-            {BZM_LOCAL_REG_SLOW_CLOCK_DIVIDER, BZM_REFERENCE_SLOW_CLOCK_DIVIDER},
-            {BZM_LOCAL_REG_TDM_DELAY, BZM_REFERENCE_TDM_DELAY},
-            {BZM_LOCAL_REG_UART_TX, 0x0f},
-            {BZM_LOCAL_REG_SENSOR_TDM_GAP_COUNT, BZM_REFERENCE_SENSOR_TDM_GAP_COUNT},
-            {BZM_LOCAL_REG_SENSOR_CLOCK_DIVIDER, (BZM_REFERENCE_SENSOR_DIVIDER << 5) | BZM_REFERENCE_SENSOR_DIVIDER},
-        };
-        for (size_t item = 0; item < sizeof(sensor_controls) / sizeof(sensor_controls[0]); ++item) {
-            uint32_t actual = 0;
-            if (!ops->read_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, sensor_controls[item].offset, &actual)) {
-                return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, 0, sensor_controls[item].offset,
-                                  sensor_controls[item].value, 0);
-            }
-            if (actual != sensor_controls[item].value) {
-                return set_report(report, BZM_BRINGUP_REASON_REGISTER_READBACK, asic_id, 0,
-                                  sensor_controls[item].offset, sensor_controls[item].value, actual);
-            }
+    for (uint8_t index = 0; index < BZM_BRINGUP_ASIC_COUNT; ++index) {
+        outcome = configure_asic_plls(ops, ops_context, bzm_asic_wire_ids[index], tdm_control, report);
+        if (outcome != BZM_BRINGUP_GOOD) {
+            return outcome;
         }
     }
 
@@ -590,7 +604,7 @@ static bzm_bringup_outcome_t bzm_bringup_configure_clocks(bzm_bringup_state_t * 
     }
 
     uint64_t clocks_configured_us = ops->now_us(ops_context);
-    bzm_bringup_outcome_t outcome = verify_telemetry(ops, ops_context, telemetry_policy, clocks_configured_us, true, 100, report);
+    outcome = verify_telemetry(ops, ops_context, telemetry_policy, clocks_configured_us, true, 100, report);
     if (outcome != BZM_BRINGUP_GOOD) {
         return outcome;
     }
@@ -622,28 +636,17 @@ static bzm_bringup_outcome_t verify_live_frequency_domain(
         {pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_POSTDIV),
          target->postdiv_register},
     };
-    for (size_t item = 0; item < sizeof(expected) / sizeof(expected[0]);
-         ++item) {
-        uint32_t actual = 0;
-        if (!ops->read_u32(ops_context, asic_id,
-                           BZM_BRINGUP_CONTROL_ENGINE_ID,
-                           expected[item].offset, &actual)) {
-            return live_frequency_report(
-                report, BZM_BRINGUP_REASON_IO, asic, pll,
-                expected[item].offset, expected[item].value, 0);
-        }
-        if (actual != expected[item].value) {
-            return live_frequency_report(
-                report,
-                BZM_BRINGUP_REASON_REGISTER_READBACK, asic, pll,
-                expected[item].offset, expected[item].value, actual);
-        }
+    bzm_bringup_outcome_t outcome = verify_registers(
+        ops, ops_context, asic_id, (uint8_t)pll, expected,
+        sizeof(expected) / sizeof(expected[0]), report);
+    if (outcome != BZM_BRINGUP_GOOD) {
+        return outcome;
     }
 
     const uint8_t enable_register =
         pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_ENABLE);
     uint32_t enable_value = 0;
-    for (uint8_t attempt = 0; attempt < 30; ++attempt) {
+    for (uint8_t attempt = 0; attempt < BZM_PLL_LOCK_ATTEMPTS; ++attempt) {
         if (!ops->read_u32(ops_context, asic_id,
                            BZM_BRINGUP_CONTROL_ENGINE_ID, enable_register,
                            &enable_value)) {
@@ -654,7 +657,9 @@ static bzm_bringup_outcome_t verify_live_frequency_domain(
         if ((enable_value & BZM_PLL_LOCK_MASK) == BZM_PLL_LOCK_MASK) {
             return BZM_BRINGUP_GOOD;
         }
-        if (ops->delay_ms != NULL) ops->delay_ms(ops_context, 100);
+        if (attempt + 1U < BZM_PLL_LOCK_ATTEMPTS && ops->delay_ms != NULL) {
+            ops->delay_ms(ops_context, BZM_PLL_LOCK_POLL_MS);
+        }
     }
     return live_frequency_report(
         report, BZM_BRINGUP_REASON_PLL_UNLOCKED, asic, pll,
@@ -666,25 +671,10 @@ static bzm_bringup_outcome_t program_live_frequency_domain(
     const bzm_bringup_ops_t *ops, void *ops_context, size_t asic, size_t pll,
     const bzm_frequency_target_t *target, bzm_bringup_report_t *report)
 {
-    const uint8_t asic_id = bzm_asic_wire_ids[asic];
-    const uint8_t feedback_register =
-        pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_FBDIV);
-    const uint8_t postdiv_register =
-        pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_POSTDIV);
-    if (!ops->write_u32(ops_context, asic_id,
-                        BZM_BRINGUP_CONTROL_ENGINE_ID, feedback_register,
-                        target->feedback_divider)) {
-        return live_frequency_report(
-            report, BZM_BRINGUP_REASON_IO, asic, pll,
-            feedback_register, target->feedback_divider, 0);
-    }
-    if (!ops->write_u32(ops_context, asic_id,
-                        BZM_BRINGUP_CONTROL_ENGINE_ID, postdiv_register,
-                        target->postdiv_register)) {
-        return live_frequency_report(
-            report, BZM_BRINGUP_REASON_IO, asic, pll,
-            postdiv_register, target->postdiv_register, 0);
-    }
+    bzm_bringup_outcome_t outcome = write_pll_dividers(
+        ops, ops_context, bzm_asic_wire_ids[asic], (uint8_t)pll,
+        target->feedback_divider, target->postdiv_register, report);
+    if (outcome != BZM_BRINGUP_GOOD) return outcome;
 
     /* Live tuning leaves the PLL enabled and waits 1 ms after changing dividers. */
     if (ops->delay_ms != NULL) ops->delay_ms(ops_context, 1);
@@ -697,26 +687,10 @@ static bzm_bringup_outcome_t program_live_broadcast_shortcut(
     const bzm_frequency_target_t *target, bzm_bringup_report_t *report)
 {
     for (size_t pll = 0; pll < BZM_BRINGUP_PLL_COUNT; ++pll) {
-        const uint8_t feedback_register =
-            pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_FBDIV);
-        const uint8_t postdiv_register =
-            pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_POSTDIV);
-        if (!ops->write_u32(
-                ops_context, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID,
-                feedback_register, target->feedback_divider)) {
-            return live_frequency_report(
-                report, BZM_BRINGUP_REASON_IO,
-                BZM_BRINGUP_ASIC_COUNT, pll, feedback_register,
-                target->feedback_divider, 0);
-        }
-        if (!ops->write_u32(
-                ops_context, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID,
-                postdiv_register, target->postdiv_register)) {
-            return live_frequency_report(
-                report, BZM_BRINGUP_REASON_IO,
-                BZM_BRINGUP_ASIC_COUNT, pll, postdiv_register,
-                target->postdiv_register, 0);
-        }
+        bzm_bringup_outcome_t outcome = write_pll_dividers(
+            ops, ops_context, BZM_ALL_ASICS, (uint8_t)pll,
+            target->feedback_divider, target->postdiv_register, report);
+        if (outcome != BZM_BRINGUP_GOOD) return outcome;
     }
     if (ops->delay_ms != NULL) ops->delay_ms(ops_context, 1);
 
@@ -884,6 +858,24 @@ bzm_bringup_outcome_t bzm_bringup_live_frequency_domains_step(
     return BZM_BRINGUP_BAD;
 }
 
+static bzm_bringup_outcome_t set_result_reporting(const bzm_bringup_ops_t * ops, void * ops_context, uint32_t mode,
+                                                  bzm_bringup_report_t * report)
+{
+    const bzm_register_value_t result_reporting[] = {
+        {BZM_LOCAL_REG_RESULT_STATUS_CONTROL, mode},
+    };
+    for (uint8_t index = 0; index < BZM_BRINGUP_ASIC_COUNT; ++index) {
+        uint8_t asic_id = bzm_asic_wire_ids[index];
+        bzm_bringup_outcome_t outcome = write_and_verify_registers(
+            ops, ops_context, asic_id, result_reporting,
+            sizeof(result_reporting) / sizeof(result_reporting[0]), report);
+        if (outcome != BZM_BRINGUP_GOOD) {
+            return outcome;
+        }
+    }
+    return BZM_BRINGUP_GOOD;
+}
+
 static bzm_bringup_outcome_t bzm_bringup_activate_engines(const bzm_bringup_ops_t * ops,
                                                       void * ops_context, const bzm_bringup_telemetry_policy_t * telemetry_policy,
                                                       bzm_bringup_report_t * report)
@@ -893,17 +885,9 @@ static bzm_bringup_outcome_t bzm_bringup_activate_engines(const bzm_bringup_ops_
      * enabled here permits raw, headerless eight-byte result/status packets
      * to escape while the framed transport is paused. Keep reports disabled
      * for the complete ramp; mining enables them only after TDM is restored. */
-    const bzm_register_value_t result_reporting_disabled[] = {
-        {BZM_LOCAL_REG_RESULT_STATUS_CONTROL, BZM_RESULT_REPORT_DISABLED},
-    };
-    for (uint8_t index = 0; index < BZM_BRINGUP_ASIC_COUNT; ++index) {
-        uint8_t asic_id = bzm_asic_wire_ids[index];
-        bzm_bringup_outcome_t result_status =
-            write_and_verify_registers(ops, ops_context, asic_id, result_reporting_disabled,
-                                       sizeof(result_reporting_disabled) / sizeof(result_reporting_disabled[0]), report);
-        if (result_status != BZM_BRINGUP_GOOD) {
-            return result_status;
-        }
+    bzm_bringup_outcome_t result_status = set_result_reporting(ops, ops_context, BZM_RESULT_REPORT_DISABLED, report);
+    if (result_status != BZM_BRINGUP_GOOD) {
+        return result_status;
     }
 
     for (uint16_t pair_index = 0; pair_index < BZM_TOPOLOGY_PAIR_COUNT; ++pair_index) {
@@ -950,20 +934,12 @@ static bzm_bringup_outcome_t bzm_bringup_enable_results(bzm_bringup_state_t * st
     /* TDM is now continuously enabled. Only at this boundary may the ASIC
      * result FSM be opened, so every mining result uses the addressed TDM
      * frame consumed by bzm_frame_parser. */
-    const bzm_register_value_t result_reporting_enabled[] = {
-        {BZM_LOCAL_REG_RESULT_STATUS_CONTROL, BZM_RESULT_REPORT_ENABLED},
-    };
-    for (uint8_t index = 0; index < BZM_BRINGUP_ASIC_COUNT; ++index) {
-        uint8_t asic_id = bzm_asic_wire_ids[index];
-        bzm_bringup_outcome_t outcome =
-            write_and_verify_registers(ops, ops_context, asic_id, result_reporting_enabled,
-                                       sizeof(result_reporting_enabled) / sizeof(result_reporting_enabled[0]), report);
-        if (outcome != BZM_BRINGUP_GOOD) {
-            return outcome;
-        }
+    bzm_bringup_outcome_t outcome = set_result_reporting(ops, ops_context, BZM_RESULT_REPORT_ENABLED, report);
+    if (outcome != BZM_BRINGUP_GOOD) {
+        return outcome;
     }
     uint64_t result_reporting_enabled_us = ops->now_us(ops_context);
-    bzm_bringup_outcome_t outcome = verify_telemetry(ops, ops_context, telemetry_policy, result_reporting_enabled_us, true, 100, report);
+    outcome = verify_telemetry(ops, ops_context, telemetry_policy, result_reporting_enabled_us, true, 100, report);
     if (outcome != BZM_BRINGUP_GOOD) {
         return outcome;
     }

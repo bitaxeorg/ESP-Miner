@@ -361,12 +361,7 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
     }
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BZM) {
-        asic_domain_measurement_t sample = {0};
-        if (!BZM_get_hashrate_measurement(GLOBAL_STATE, asic_nr, &sample.time_us, &sample.hashrate)) {
-            return ESP_ERR_INVALID_STATE;
-        }
-        *measurement = sample;
-        return ESP_OK;
+        return ASIC_get_asic_measurement(GLOBAL_STATE, asic_nr, measurement);
     }
 
     HashrateMonitorModule * monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;

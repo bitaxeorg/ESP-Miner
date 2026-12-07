@@ -88,7 +88,6 @@ static TickType_t tps_ticks(void) { return ticks; }
 #define TPS546_get_vout tps_test_get_vout
 #define TPS546_set_vout tps_test_set_vout
 #define TPS546_show_voltage_settings tps_test_show_voltage_settings
-#define TPS546_print_status tps_test_print_status
 #define TPS546_check_phase_currents tps_test_check_phase_currents
 #define TPS546_get_phase_count tps_test_get_phase_count
 #define TPS546_check_status tps_test_check_status
@@ -118,7 +117,6 @@ static void reset_pmbus(void)
     registers[PMBUS_VOUT_MIN][1] = 1;     /* 0.5 V. */
     const uint8_t device_id[] = {6, 0x54, 0x49, 0x54, 0x6d, 0x24, 0x41};
     memcpy(registers[PMBUS_IC_DEVICE_ID], device_id, sizeof(device_id));
-    esp_log_level_set("TPS546", ESP_LOG_NONE);
 }
 static uint16_t word(uint8_t reg)
 { return registers[reg][0] | ((uint16_t)registers[reg][1] << 8); }

@@ -1,5 +1,4 @@
 #include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 #include "driver/uart.h"
 #include "driver/gpio.h"
@@ -8,7 +7,6 @@
 
 #include "bzm/serial.h"
 #include "serial.h"
-#include "serial_internal.h"
 
 static const char * TAG = "serial";
 static UartPins uart_pins;
@@ -43,7 +41,6 @@ esp_err_t BZM_SERIAL_init(void)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .rx_flow_ctrl_thresh = 122,
     };
-    // Configure UART1 parameters
     esp_err_t err = uart_param_config(UART_NUM_1, &uart_config);
     if (err != ESP_OK) {
         return err;
@@ -92,18 +89,6 @@ esp_err_t BZM_SERIAL_set_baud(int baud)
     return uart_set_baudrate(UART_NUM_1, baud);
 }
 
-esp_err_t BZM_SERIAL_wait_tx_done(uint32_t timeout_ms)
-{
-    if (!SERIAL_is_initialized()) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
-    if (timeout_ms != 0 && timeout_ticks == 0) {
-        timeout_ticks = 1;
-    }
-    return uart_wait_tx_done(UART_NUM_1, timeout_ticks);
-}
-
 static TickType_t timeout_ticks(uint32_t timeout_ms)
 {
     if (timeout_ms == 0) return 0;
@@ -111,9 +96,17 @@ static TickType_t timeout_ticks(uint32_t timeout_ms)
     return ticks == 0 ? 1 : ticks;
 }
 
+esp_err_t BZM_SERIAL_wait_tx_done(uint32_t timeout_ms)
+{
+    if (!SERIAL_is_initialized()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return uart_wait_tx_done(UART_NUM_1, timeout_ticks(timeout_ms));
+}
+
 int16_t BZM_SERIAL_rx(uint8_t * buf, uint16_t size, uint16_t timeout_ms)
 {
     if (buf == NULL || size == 0 || !SERIAL_is_initialized()) return -1;
     if (size > INT16_MAX) size = INT16_MAX;
-    return SERIAL_rx_ticks(buf, size, timeout_ticks(timeout_ms));
+    return (int16_t)uart_read_bytes(UART_NUM_1, buf, size, timeout_ticks(timeout_ms));
 }

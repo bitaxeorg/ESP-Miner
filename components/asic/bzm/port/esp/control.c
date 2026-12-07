@@ -76,26 +76,22 @@ CONTROL_CALL(set_5v_enabled, bool)
 CONTROL_CALL(set_asic_reset, bool)
 CONTROL_CALL(set_fan_percent, float)
 CONTROL_CALL(get_fan_rpm, uint16_t *)
+CONTROL_CALL(set_core_enabled, bool)
 #undef CONTROL_CALL
 
-esp_err_t BZM_control_set_core_enabled(bool enabled)
+static bool bridge_reset_safe(void)
 {
-    if (!initialized) return ESP_ERR_INVALID_STATE;
-    return bzm_gpio_set_core_enabled(enabled);
+    bzm_control_status_t status;
+    esp_err_t err = BZM_control_get_safety_status(&status);
+    return err == ESP_OK && status.valid && status.fault == BZM_CONTROL_FAULT_NONE &&
+           !status.trip_input_asserted && status.asic_reset_asserted &&
+           (!status.core_enabled || gpio_get_level(bridge_pins.core_power_good) != 0);
 }
 
 esp_err_t BZM_control_reset_bridge(void)
 {
-    if (!initialized) return ESP_ERR_INVALID_STATE;
-    bzm_control_status_t status;
-    esp_err_t err = BZM_control_get_safety_status(&status);
-    if (err != ESP_OK || !status.valid || status.fault != BZM_CONTROL_FAULT_NONE ||
-        status.trip_input_asserted || !status.asic_reset_asserted) return ESP_ERR_INVALID_STATE;
-    if (status.core_enabled && gpio_get_level(bridge_pins.core_power_good) == 0) return ESP_ERR_INVALID_STATE;
-    err = bzm_bridge_reset(bridge_pins.bridge_swclk, bridge_pins.bridge_swdio);
+    if (!initialized || !bridge_reset_safe()) return ESP_ERR_INVALID_STATE;
+    esp_err_t err = bzm_bridge_reset(bridge_pins.bridge_swclk, bridge_pins.bridge_swdio);
     if (err != ESP_OK) return err;
-    err = BZM_control_get_safety_status(&status);
-    return err == ESP_OK && status.valid && status.fault == BZM_CONTROL_FAULT_NONE &&
-        !status.trip_input_asserted && status.asic_reset_asserted &&
-        (!status.core_enabled || gpio_get_level(bridge_pins.core_power_good) != 0) ? ESP_OK : ESP_ERR_INVALID_STATE;
+    return bridge_reset_safe() ? ESP_OK : ESP_ERR_INVALID_STATE;
 }

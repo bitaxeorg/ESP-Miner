@@ -14,7 +14,7 @@
 #include "main/global_state.h"
 #include "asic.h"
 
-static unsigned allocations, fail_allocation, outstanding;
+static unsigned allocations, outstanding;
 static unsigned average_scan_checks;
 static int monitor_isnan(float value)
 {
@@ -25,7 +25,6 @@ static void *monitor_calloc(size_t count, size_t size, uint32_t caps)
 {
     ++allocations;
     TEST_ASSERT_EQUAL_UINT32(MALLOC_CAP_SPIRAM, caps);
-    if (allocations == fail_allocation) return NULL;
     void *memory = calloc(count, size);
     if (memory) ++outstanding;
     return memory;
@@ -48,9 +47,7 @@ static void monitor_read(GlobalState *s);
 esp_err_t monitor_total_measurement(GlobalState *s, uint8_t asic, asic_domain_measurement_t *measurement);
 esp_err_t monitor_domain_measurement(GlobalState *s, uint8_t asic, uint8_t domain,
                                    asic_domain_measurement_t *measurement);
-#define heap_caps_calloc monitor_calloc
 #define heap_caps_malloc monitor_malloc
-#define heap_caps_free monitor_free
 #define ASIC_read_registers monitor_read
 #define ASIC_sample_hashrate monitor_sample_hashrate
 #define ASIC_get_domain_measurement monitor_domain_measurement
@@ -303,7 +300,7 @@ static void run_monitor(AsicConfig asic, unsigned asics, unsigned domains)
     end_sample = resume_sample + 5;
     state->DEVICE_CONFIG.family.asic_count = test_asics = asics;
     state->DEVICE_CONFIG.family.asic.hash_domains = test_domains = domains;
-    sample = poll_count = allocations = fail_allocation = history_count = 0;
+    sample = poll_count = allocations = history_count = 0;
     software_rates = from_shares ? calloc(asics, sizeof(*software_rates)) : NULL;
     if (from_shares) TEST_ASSERT_NOT_NULL(software_rates);
     total_sum = 0;

@@ -23,8 +23,6 @@ typedef struct {
     uint64_t timestamp_us;
     // Diagnostics only; these fields are not part of result identity.
     uint8_t asic_index;
-    uint8_t core_id;
-    uint8_t small_core_id;
     uint16_t engine_id;
     uint8_t sequence_id;
     uint8_t micro_job_id;

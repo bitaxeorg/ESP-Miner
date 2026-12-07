@@ -392,7 +392,7 @@ static void test_probe_malformed_and_broadcast_rejection(void)
 
 static void test_timeout_tdm_preservation_flush_wait_and_noop_resync(void)
 {
-    /* #3: Register timeout must not call clear_rx and must preserve live TDM telemetry
+    /* Register timeout must not call clear_rx and must preserve live TDM telemetry
      * while discarding an orphaned partial register reply. */
     bzm_serial_transport_t t;
     fixture_t f;
@@ -423,7 +423,7 @@ static void test_timeout_tdm_preservation_flush_wait_and_noop_resync(void)
     CHECK(bzm_serial_get_telemetry(&t, 0x28, &sample));
     CHECK(sample.valid && sample.pll_locked);
 
-    /* #9: Flush must wait for TX completion before clearing RX and fail if wait_tx fails. */
+    /* Flush must wait for TX completion before clearing RX and fail if wait_tx fails. */
     t.asic_count = BZM_MAX_ASIC_COUNT;
     t.engine_count = 1;
     size_t clears_before = f.clears;
@@ -436,7 +436,7 @@ static void test_timeout_tdm_preservation_flush_wait_and_noop_resync(void)
     CHECK(!bzm_serial_flush(&t));
     f.wait_tx_fail = false;
 
-    /* #10: Coincidental (wire_id, 0x0f) without "2ZB" must resync onto following telemetry. */
+    /* Coincidental (wire_id, 0x0f) without "2ZB" must resync onto following telemetry. */
     bzm_serial_transport_deinit(&t);
     init(&t, &f);
     const uint8_t bogus_noop_then_telemetry[] = {

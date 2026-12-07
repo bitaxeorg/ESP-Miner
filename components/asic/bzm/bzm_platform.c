@@ -44,23 +44,6 @@ void bzm_log(char level, const char *tag, const char *format, ...)
     platform.log(platform_context, level, tag, format, args);
     va_end(args);
 }
-void bzm_log_hex(const char *tag, const void *data, size_t size)
-{
-    if (data == NULL || size == 0 || !platform.log) return;
-    const uint8_t *bytes = data;
-    for (size_t offset = 0; offset < size; offset += 16) {
-        char line[49];
-        size_t n = size - offset < 16 ? size - offset : 16;
-        for (size_t i = 0; i < n; ++i) {
-            static const char hex[] = "0123456789abcdef";
-            line[3 * i] = hex[bytes[offset + i] >> 4];
-            line[3 * i + 1] = hex[bytes[offset + i] & 15];
-            line[3 * i + 2] = ' ';
-        }
-        line[3 * n] = 0;
-        BZM_LOGD(tag, "%s", line);
-    }
-}
 bzm_status_t bzm_serial_init(void)
 {
     if (!platform.now_us || !platform.sleep_us) return BZM_ERR_INVALID_STATE;

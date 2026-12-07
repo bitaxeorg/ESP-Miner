@@ -32,4 +32,17 @@ esp_err_t BZM_control_get_fan_rpm(uint16_t *rpm);
 esp_err_t BZM_control_set_core_enabled(bool enabled);
 esp_err_t BZM_control_reset_bridge(void);
 
+static inline bzm_status_t bzm_esp_err_to_status(esp_err_t err)
+{
+    switch (err) {
+    case ESP_OK: return BZM_OK;
+    case ESP_ERR_INVALID_ARG: return BZM_ERR_INVALID_ARG;
+    case ESP_ERR_INVALID_STATE: return BZM_ERR_INVALID_STATE;
+    case ESP_ERR_NOT_SUPPORTED: return BZM_ERR_NOT_SUPPORTED;
+    case ESP_ERR_NO_MEM: return BZM_ERR_NO_MEM;
+    case ESP_ERR_TIMEOUT: return BZM_ERR_TIMEOUT;
+    default: return BZM_ERR_IO;
+    }
+}
+
 #endif

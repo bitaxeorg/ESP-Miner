@@ -22,56 +22,66 @@ static const char *TAG = "asic_init";
 
 #define ASIC_UART_SETTLE_MS 20
 
+static bool startup_stop_requested(const GlobalState *state)
+{
+    return state->SYSTEM_MODULE.mining_paused ||
+           state->SYSTEM_MODULE.pools_unavailable;
+}
+
+static bool startup_aborted(const GlobalState *state)
+{
+    return startup_stop_requested(state) ||
+           __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE);
+}
+
+static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_t stabilization_delay_ms)
+{
+    // Prepare the startup rail before ASIC_init, then reapply the saved voltage and frequency.
+    float voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE) / 1000.0f;
+    if (startup_aborted(GLOBAL_STATE) || VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+        goto fail;
+    }
+
+    uint8_t chips = ASIC_init(GLOBAL_STATE);
+    if (chips == 0 || startup_aborted(GLOBAL_STATE) || VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+        goto fail;
+    }
+
+    ASIC_set_frequency(GLOBAL_STATE);
+    if (startup_aborted(GLOBAL_STATE)) {
+        goto fail;
+    }
+
+    GLOBAL_STATE->ASIC_initalized = true;
+    uint8_t difficulty_power = calculate_effective_asic_difficulty(
+        POWER_MANAGEMENT_get_nominal_hashrate(GLOBAL_STATE));
+    ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
+    if (startup_aborted(GLOBAL_STATE)) {
+        goto fail;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
+    return chips;
+
+fail:
+    VCORE_set_voltage(GLOBAL_STATE, 0.0f);
+    GLOBAL_STATE->ASIC_initalized = false;
+    if (!startup_stop_requested(GLOBAL_STATE)) {
+        char msg[sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg)];
+        snprintf(msg, sizeof(msg), "%s initialization failed",
+                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+        BZM_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
+                                   GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
+                                   sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
+                                   &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
+    }
+    return 0;
+}
+
 uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32_t stabilization_delay_ms)
 {
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.driver_managed_startup) {
-        // Prepare the startup rail before ASIC_init, then reapply the saved voltage and frequency.
-        float voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE) / 1000.0f;
-        bool stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
-                              GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
-        uint8_t chips = 0;
-        if (!stop_requested &&
-            !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE) &&
-            VCORE_set_voltage(GLOBAL_STATE, voltage) == ESP_OK) {
-            chips = ASIC_init(GLOBAL_STATE);
-        }
-        stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
-                         GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
-        if (chips > 0 && !stop_requested &&
-            !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE) &&
-            VCORE_set_voltage(GLOBAL_STATE, voltage) == ESP_OK) {
-            ASIC_set_frequency(GLOBAL_STATE);
-            stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
-                             GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
-            if (!stop_requested &&
-                !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
-                GLOBAL_STATE->ASIC_initalized = true;
-                uint8_t difficulty_power = calculate_effective_asic_difficulty(
-                    POWER_MANAGEMENT_get_nominal_hashrate(GLOBAL_STATE));
-                ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
-                stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
-                                 GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
-                if (!stop_requested &&
-                    !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
-                    vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
-                    return chips;
-                }
-            }
-        }
-        VCORE_set_voltage(GLOBAL_STATE, 0.0f);
-        GLOBAL_STATE->ASIC_initalized = false;
-        stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
-                         GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
-        if (!stop_requested) {
-            char msg[sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg)];
-            snprintf(msg, sizeof(msg), "%s initialization failed",
-                     GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
-            BZM_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
-                                       GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
-                                       sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
-                                       &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
-        }
-        return 0;
+        return asic_initialize_driver_managed(GLOBAL_STATE, stabilization_delay_ms);
     }
 
     const char *mode_str = (mode == ASIC_INIT_COLD_BOOT) ? "cold boot" : "recovery";

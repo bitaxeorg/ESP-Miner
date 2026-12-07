@@ -1,7 +1,6 @@
 #include "bonanza_vcore.h"
 #include "vcore.h"
 #include <math.h>
-#include <stdio.h>
 #include <pthread.h>
 #include "bzm/driver.h"
 #include "esp_check.h"
@@ -20,9 +19,9 @@ const TPS546_CONFIG TPS546_CONFIG_BONANZA_1004 = {
     .TPS546_INIT_VIN_UV_WARN_LIMIT = 11.0f,
     .TPS546_INIT_VIN_OV_FAULT_LIMIT = 14.0f,
     .TPS546_INIT_SCALE_LOOP = 0.125f,
-    .TPS546_INIT_VOUT_MIN = 2.1f,
-    .TPS546_INIT_VOUT_MAX = 3.2f,
-    .TPS546_INIT_VOUT_COMMAND = 2.8f,
+    .TPS546_INIT_VOUT_MIN = BZM_TPS546_MIN_VOUT_V,
+    .TPS546_INIT_VOUT_MAX = BZM_TPS546_MAX_VOUT_V,
+    .TPS546_INIT_VOUT_COMMAND = BZM_TPS546_FIXED_VOUT_V,
     .TPS546_INIT_IOUT_OC_WARN_LIMIT = 50.0f,
     .TPS546_INIT_IOUT_OC_FAULT_LIMIT = 55.0f,
     .TPS546_INIT_STACK_CONFIG = TPS546_SINGLE_PHASE_STACK_CONFIG,
@@ -44,19 +43,6 @@ esp_err_t BONANZA_VCORE_init(GlobalState *GLOBAL_STATE, TPS546_CONFIG config)
     minimum_input_voltage = config.TPS546_INIT_VIN_OFF;
     return TPS546_init(config);
 }
-static bzm_status_t bonanza_esp_to_bzm(esp_err_t err)
-{
-    switch (err) {
-    case ESP_OK: return BZM_OK;
-    case ESP_ERR_INVALID_ARG: return BZM_ERR_INVALID_ARG;
-    case ESP_ERR_INVALID_STATE: return BZM_ERR_INVALID_STATE;
-    case ESP_ERR_NOT_SUPPORTED: return BZM_ERR_NOT_SUPPORTED;
-    case ESP_ERR_NO_MEM: return BZM_ERR_NO_MEM;
-    case ESP_ERR_TIMEOUT: return BZM_ERR_TIMEOUT;
-    default: return BZM_ERR_IO;
-    }
-}
-
 static esp_err_t bonanza_bzm_to_esp(bzm_status_t status)
 {
     switch (status) {
@@ -73,13 +59,13 @@ static esp_err_t bonanza_bzm_to_esp(bzm_status_t status)
 static bzm_status_t bonanza_set_5v_enabled(void *context, bool enabled)
 {
     (void)context;
-    return bonanza_esp_to_bzm(BZM_control_set_5v_enabled(enabled));
+    return bzm_esp_err_to_status(BZM_control_set_5v_enabled(enabled));
 }
 
 static bzm_status_t bonanza_set_regulator_enabled(void *context, bool enabled)
 {
     (void)context;
-    return bonanza_esp_to_bzm(BZM_control_set_core_enabled(enabled));
+    return bzm_esp_err_to_status(BZM_control_set_core_enabled(enabled));
 }
 
 static bzm_status_t bonanza_set_vout(void *context, float volts)
@@ -92,15 +78,20 @@ static bzm_status_t bonanza_set_vout(void *context, float volts)
                  volts);
         return BZM_ERR_INVALID_ARG;
     }
-    return bonanza_esp_to_bzm(state->DEVICE_CONFIG.TPS546 ? TPS546_set_vout(volts)
-                                                          : ESP_ERR_INVALID_STATE);
+    return bzm_esp_err_to_status(state->DEVICE_CONFIG.TPS546 ? TPS546_set_vout(volts)
+                                                             : ESP_ERR_INVALID_STATE);
 }
 
 static bzm_status_t bonanza_validate_power(void *context, float expected_vout)
 {
     GlobalState *state = context;
-    if (!bzm_power_runtime_voltage_is_allowed(expected_vout) ||
-        gpio_get_level(state->DEVICE_CONFIG.pins.bzm->core_power_good) == 0) {
+    if (!bzm_power_runtime_voltage_is_allowed(expected_vout)) {
+        ESP_LOGE(TAG,
+                 "Bonanza TPS rail validation target %.3fV is outside %.1f..%.1fV",
+                 expected_vout, BZM_TPS546_MIN_VOUT_V, BZM_TPS546_MAX_VOUT_V);
+        return BZM_ERR_IO;
+    }
+    if (gpio_get_level(state->DEVICE_CONFIG.pins.bzm->core_power_good) == 0) {
         ESP_LOGE(TAG, "TPS546 PGOOD remained low");
         return BZM_ERR_IO;
     }
@@ -109,7 +100,7 @@ static bzm_status_t bonanza_validate_power(void *context, float expected_vout)
     esp_err_t snap_err = TPS546_snapshot_status(&snapshot);
     if (snap_err != ESP_OK) {
         ESP_LOGE(TAG, "TPS546 status/telemetry read failed");
-        return bonanza_esp_to_bzm(snap_err);
+        return bzm_esp_err_to_status(snap_err);
     }
     if ((snapshot.status_word &
          (TPS546_STATUS_VOUT | TPS546_STATUS_IOUT |

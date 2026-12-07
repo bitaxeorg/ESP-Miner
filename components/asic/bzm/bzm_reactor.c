@@ -234,7 +234,6 @@ bzm_assign_status_t bzm_reactor_assign(bzm_reactor_t *reactor,
         .timestamp_count = work.timestamp_count,
         .difficulty_power = work.lead_zeros > 32 ? work.lead_zeros - 32 : 0,
         .base_ntime = work.start_ntime,
-        .base_version = template->version,
         .nonce_offset = reactor->config.nonce_offset,
     };
     memcpy(assignment->versions, work.versions,

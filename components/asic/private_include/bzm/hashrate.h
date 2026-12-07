@@ -8,7 +8,6 @@
 
 typedef struct {
     float history[BZM_HASHRATE_WINDOW];
-    double sum;
     uint64_t counter;
     uint64_t time_us;
     float rate;

@@ -550,7 +550,7 @@ static void test_result_idle_does_not_wait_for_uart_under_lock(void)
 
 static void test_epoch_invalid_job_and_fail_closed_guards(void)
 {
-    /* #1: Stale work_epoch detected under REACTOR_LOCK drops pre-clear work without faulting. */
+    /* Stale work_epoch detected under REACTOR_LOCK drops pre-clear work without faulting. */
     start_driver();
     unsigned stale_epoch = atomic_load(&BZM_STATE->work_epoch);
     CHECK(bzm_driver_clear_work(&device));
@@ -559,7 +559,7 @@ static void test_epoch_invalid_job_and_fail_closed_guards(void)
     CHECK(driver_send_work_for_epoch(&device, &job, true, stale_epoch) == DRIVER_WORK_DROPPED);
     CHECK(fixture.writes == writes_before && !bzm_driver_has_io_fault());
 
-    /* #7: Invalid job template (ntime overflow) is dropped without retrying or latching io_failed. */
+    /* Invalid job template (ntime overflow) is dropped without retrying or latching io_failed. */
     start_driver();
     asic_job_t bad_job = {.version = 0x20000000, .ntime = UINT32_MAX - 10U, .nbits = 0x1d00ffff};
     unsigned sleeps_before = fixture.sleeps;
@@ -568,7 +568,7 @@ static void test_epoch_invalid_job_and_fail_closed_guards(void)
     CHECK(fixture.writes == writes_before && fixture.sleeps == sleeps_before);
     CHECK(!bzm_driver_has_io_fault() && fixture.faults == 0);
 
-    /* #6: Unreadable safety status during prerequisite frequency stop must fail closed. */
+    /* Unreadable safety status during prerequisite frequency stop must fail closed. */
     start_driver();
     device.target_frequency_mhz = 825.0f;
     allow_dispatch = false;
@@ -587,8 +587,8 @@ static void test_epoch_invalid_job_and_fail_closed_guards(void)
     CHECK(fixture.serial_prepares == prepares_before);
     allow_dispatch = true;
 
-    /* High #2 / Medium #7 / Medium #8: shutdown_waiters cancels operations,
-     * implausible temperature bit-flips are ignored, and closed dispatch exits immediately. */
+    /* shutdown_waiters cancels operations, implausible temperature bit-flips
+     * are ignored, and closed dispatch exits immediately. */
     start_driver();
     temperature_poll(52.0f, true);
     CHECK(bzm_driver_read_temperature(&device) == 52.0f);

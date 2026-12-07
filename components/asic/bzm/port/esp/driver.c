@@ -3,7 +3,6 @@
 #include "bzm/runtime.h"
 #include "bzm/esp.h"
 #include "bzm/result.h"
-#include "bzm/serial_buffers.h"
 #include "bzm/serial.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -170,19 +169,5 @@ bool BZM_get_hashrate_measurement(GlobalState *state, uint8_t asic_nr,
 }
 
 int BZM_set_max_baud(void) { return bzm_driver_set_max_baud(); }
-bool BZM_has_io_fault(void) { return bzm_driver_has_io_fault(); }
-bool BZM_work_replacement_snapshot(uint32_t *generation, uint32_t *completed, bool *pending)
-{ return bzm_driver_work_replacement_snapshot(generation, completed, pending); }
-bool BZM_get_telemetry_snapshot(bzm_telemetry_store_t *snapshot)
-{ return bzm_driver_get_telemetry_snapshot(snapshot); }
-bzm_bringup_outcome_t BZM_step_frequency_domains(
-    const float target_mhz[BZM_BRINGUP_ASIC_COUNT][BZM_BRINGUP_PLL_COUNT],
-    bool allow_initial_jump, bzm_bringup_report_t *report, float *actual_mhz)
-{ return bzm_driver_step_frequency_domains(target_mhz, allow_initial_jump, report, actual_mhz); }
 bool BZM_get_state(bzm_bringup_state_t *state) { return bzm_driver_get_state(state); }
 bool BZM_hold_reset(void) { return bzm_driver_hold_reset(); }
-void BZM_set_dispatch_authorizer(bzm_dispatch_authorizer_t authorize, void *context)
-{ bzm_driver_set_dispatch_authorizer(authorize, context); }
-void BZM_set_operation_authorizer(bzm_dispatch_authorizer_t authorize, void *context)
-{ bzm_driver_set_operation_authorizer(authorize, context); }
-size_t BZM_poll(uint16_t timeout_ms) { return bzm_driver_poll(timeout_ms); }

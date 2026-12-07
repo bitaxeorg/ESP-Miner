@@ -10,7 +10,6 @@ static void append(bzm_hashrate_t *measurement, float rate)
     for (unsigned i = 0; i < measurement->count; ++i) {
         sum += measurement->history[i];
     }
-    measurement->sum = sum;
     measurement->rate = sum / measurement->count;
 }
 

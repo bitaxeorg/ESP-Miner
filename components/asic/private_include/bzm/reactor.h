@@ -45,7 +45,6 @@ typedef struct {
     bzm_engine_state_t state;
     uint32_t epoch;
     uint32_t base_ntime;
-    uint32_t base_version;
     uint32_t nonce_offset;
     uint32_t versions[BZM_VERSION_VARIANTS];
     uint16_t logical_engine_id;

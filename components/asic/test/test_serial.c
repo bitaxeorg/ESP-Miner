@@ -29,7 +29,6 @@ static esp_err_t serial_test_uart_threshold(uart_port_t port, int threshold);
 #define SERIAL_set_baud serial_test_baud
 #define SERIAL_send serial_test_send
 #define SERIAL_rx serial_test_rx
-#define SERIAL_rx_ticks serial_test_rx_ticks
 #define SERIAL_debug_rx serial_test_debug_rx
 #define SERIAL_clear_buffer serial_test_clear
 #define TAG serial_test_shared_tag

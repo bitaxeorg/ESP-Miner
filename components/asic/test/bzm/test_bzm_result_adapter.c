@@ -2,7 +2,7 @@
 #include "unity.h"
 #include "bzm/result.h"
 
-TEST_CASE("BZM result resolves rolling into an owned PR1972 snapshot", "[asic][bzm][result]")
+TEST_CASE("BZM result resolves rolling into an owned task snapshot", "[asic][bzm][result]")
 {
     bzm_result_t share = {
         .job_valid = true, .job = {.version = 0x20000000, .ntime = 1234,

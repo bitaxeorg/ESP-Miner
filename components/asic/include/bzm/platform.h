@@ -36,7 +36,6 @@ void bzm_free(void *allocation);
 bzm_status_t bzm_platform_sha256(const uint8_t *data, size_t size, uint8_t digest[32]);
 void bzm_log(char level, const char *tag, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
-void bzm_log_hex(const char *tag, const void *data, size_t size);
 bzm_status_t bzm_serial_init(void);
 bool bzm_serial_is_initialized(void);
 bzm_status_t bzm_serial_set_baud(int baud);

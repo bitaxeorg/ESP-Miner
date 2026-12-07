@@ -23,7 +23,7 @@ extern "C" {
 
 typedef int16_t (*bzm_serial_reader_t)(void *context, uint8_t *data, uint16_t size, uint16_t timeout_ms);
 
-// Caller-supplied I/O and optional parser locks; see README.md for the callback contract.
+// Caller-supplied I/O and optional parser locks; lock and unlock must be paired.
 typedef struct {
     bzm_serial_reader_t read;
     int (*write)(void *context, const uint8_t *data, size_t size);
@@ -45,7 +45,6 @@ typedef struct
 {
     uint32_t emitted_frames;
     uint32_t discarded_bytes;
-    uint32_t invalid_noop_frames;
     size_t buffered_bytes;
 } bzm_serial_parser_stats_t;
 
@@ -68,7 +67,6 @@ typedef struct
     bool noop_pending;
     bool noop_ready;
     uint8_t noop_asic_id;
-    uint32_t invalid_noop_frames;
 } bzm_serial_io_state_t;
 
 typedef struct

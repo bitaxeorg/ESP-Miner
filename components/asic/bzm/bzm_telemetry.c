@@ -93,12 +93,9 @@ void bzm_telemetry_store_init(bzm_telemetry_store_t * store)
 
 bool bzm_telemetry_store_apply_frame(bzm_telemetry_store_t * store, const bzm_frame_t * frame)
 {
-    if (store == NULL || frame == NULL || frame->type != BZM_FRAME_TELEMETRY || !valid_asic_id(frame->asic_id)) {
-        return false;
-    }
-
     size_t index = 0;
-    if (!bzm_topology_asic_index(frame->asic_id, &index)) {
+    if (store == NULL || frame == NULL || frame->type != BZM_FRAME_TELEMETRY ||
+        !bzm_topology_asic_index(frame->asic_id, &index)) {
         return false;
     }
     return bzm_telemetry_decode(frame->asic_id, frame->payload, frame->payload_length, frame->timestamp_us, &store->samples[index]);
@@ -132,7 +129,7 @@ bool bzm_telemetry_sample_has_immediate_trip(const bzm_telemetry_sample_t * samp
     return sample != NULL && sample->received && sample->trip;
 }
 
-static bool bounds_are_valid(const bzm_telemetry_bounds_t * bounds)
+bool bzm_telemetry_bounds_are_valid(const bzm_telemetry_bounds_t * bounds)
 {
     return bounds != NULL && isfinite(bounds->temperature_min_c) && isfinite(bounds->temperature_max_c) &&
            bounds->temperature_min_c <= bounds->temperature_max_c && isfinite(bounds->ch0_min_mv) && isfinite(bounds->ch0_max_mv) &&
@@ -143,7 +140,7 @@ static bool bounds_are_valid(const bzm_telemetry_bounds_t * bounds)
 
 static bool sample_is_within_non_ch2_bounds(const bzm_telemetry_sample_t * sample, const bzm_telemetry_bounds_t * bounds)
 {
-    if (sample == NULL || !bounds_are_valid(bounds) || !isfinite(sample->ch2_mv))
+    if (sample == NULL || !bzm_telemetry_bounds_are_valid(bounds) || !isfinite(sample->ch2_mv))
         return false;
 
     return bzm_telemetry_value_in_bounds(sample->temperature_c, bounds->temperature_min_c, bounds->temperature_max_c) &&
@@ -186,6 +183,118 @@ bool bzm_telemetry_sample_is_safe(const bzm_telemetry_sample_t * sample, uint64_
            bzm_telemetry_sample_is_within_bounds(sample, bounds) && (!require_clock_locks || sample->pll_locked);
 }
 
+typedef enum
+{
+    CONFIRM_SAMPLE_OK = 0,
+    CONFIRM_SAMPLE_ANOMALY,
+    CONFIRM_SAMPLE_IMMEDIATE_TRIP,
+} confirm_sample_status_t;
+
+typedef confirm_sample_status_t (*confirm_sample_fn_t)(const bzm_telemetry_sample_t * sample, const void * context);
+
+static bzm_ch2_confirmation_result_t observe_confirmation(
+    uint8_t * counts, uint64_t * last_timestamp_us, const bzm_telemetry_store_t * store, bool check_freshness,
+    uint64_t now_us, uint64_t max_age_us, bool require_finite_ch2, uint8_t required_consecutive_samples,
+    confirm_sample_fn_t classify, const void * context, uint8_t * culprit_asic_id,
+    uint8_t * observed_consecutive_samples)
+{
+    if (culprit_asic_id != NULL)
+        *culprit_asic_id = 0;
+    if (observed_consecutive_samples != NULL)
+        *observed_consecutive_samples = 0;
+    if (counts == NULL || last_timestamp_us == NULL || store == NULL || required_consecutive_samples == 0 ||
+        required_consecutive_samples > BZM_CH2_CONFIRM_MAX_SAMPLES ||
+        (check_freshness && (now_us == 0 || max_age_us == 0))) {
+        return BZM_CH2_CONFIRMATION_INVALID;
+    }
+
+    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
+        const bzm_telemetry_sample_t * sample = &store->samples[index];
+        if (!sample->received || sample->asic_id != bzm_asic_wire_ids[index] || sample->timestamp_us == 0 ||
+            sample->timestamp_us < last_timestamp_us[index] ||
+            (require_finite_ch2 && !isfinite(sample->ch2_mv)) ||
+            (check_freshness && !bzm_telemetry_sample_is_fresh(sample, now_us, max_age_us))) {
+            return BZM_CH2_CONFIRMATION_INVALID;
+        }
+    }
+
+    bool any_new_sample = false;
+    bool continuous = false;
+    uint8_t highest_count = 0;
+    size_t highest_index = 0;
+    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
+        const bzm_telemetry_sample_t * sample = &store->samples[index];
+        if (sample->timestamp_us != last_timestamp_us[index]) {
+            any_new_sample = true;
+            last_timestamp_us[index] = sample->timestamp_us;
+            switch (classify(sample, context)) {
+            case CONFIRM_SAMPLE_IMMEDIATE_TRIP:
+                counts[index] = required_consecutive_samples;
+                break;
+            case CONFIRM_SAMPLE_OK:
+                counts[index] = 0;
+                break;
+            case CONFIRM_SAMPLE_ANOMALY:
+                if (counts[index] < UINT8_MAX) {
+                    ++counts[index];
+                }
+                break;
+            }
+        }
+        uint8_t count = counts[index];
+        if (count > highest_count) {
+            highest_count = count;
+            highest_index = index;
+        }
+        if (count >= required_consecutive_samples) {
+            continuous = true;
+        }
+    }
+
+    if (highest_count != 0) {
+        if (culprit_asic_id != NULL)
+            *culprit_asic_id = bzm_asic_wire_ids[highest_index];
+        if (observed_consecutive_samples != NULL)
+            *observed_consecutive_samples = highest_count;
+    }
+    if (continuous)
+        return BZM_CH2_CONFIRMATION_CONTINUOUS;
+    if (!any_new_sample)
+        return BZM_CH2_CONFIRMATION_NO_NEW_SAMPLE;
+    return highest_count == 0 ? BZM_CH2_CONFIRMATION_GOOD : BZM_CH2_CONFIRMATION_PENDING;
+}
+
+static confirm_sample_status_t classify_ch2_sample(const bzm_telemetry_sample_t * sample, const void * context)
+{
+    const bzm_telemetry_bounds_t * bounds = context;
+    return fabsf(sample->ch2_mv) <= bounds->ch2_abs_max_mv ? CONFIRM_SAMPLE_OK : CONFIRM_SAMPLE_ANOMALY;
+}
+
+typedef struct
+{
+    uint64_t now_us;
+    uint64_t max_age_us;
+    const bzm_telemetry_bounds_t * bounds;
+    bool require_clock_locks;
+} telemetry_confirm_context_t;
+
+static confirm_sample_status_t classify_telemetry_sample(const bzm_telemetry_sample_t * sample, const void * context)
+{
+    const telemetry_confirm_context_t * ctx = context;
+    if (bzm_telemetry_sample_has_immediate_trip(sample)) {
+        return CONFIRM_SAMPLE_IMMEDIATE_TRIP;
+    }
+    return bzm_telemetry_sample_is_safe(sample, ctx->now_us, ctx->max_age_us, ctx->bounds, ctx->require_clock_locks)
+               ? CONFIRM_SAMPLE_OK
+               : CONFIRM_SAMPLE_ANOMALY;
+}
+
+static confirm_sample_status_t classify_pll_lock_sample(const bzm_telemetry_sample_t * sample, const void * context)
+{
+    (void) context;
+    return sample->pll_locked ? CONFIRM_SAMPLE_OK : CONFIRM_SAMPLE_ANOMALY;
+}
+
 void bzm_ch2_confirmation_init(bzm_ch2_confirmation_t * confirmation)
 {
     if (confirmation != NULL)
@@ -198,57 +307,17 @@ bzm_ch2_confirmation_result_t bzm_ch2_confirmation_observe(bzm_ch2_confirmation_
                                                            uint8_t required_consecutive_samples, uint8_t * culprit_asic_id,
                                                            uint8_t * observed_consecutive_samples)
 {
-    if (culprit_asic_id != NULL)
-        *culprit_asic_id = 0;
-    if (observed_consecutive_samples != NULL)
-        *observed_consecutive_samples = 0;
-    if (confirmation == NULL || store == NULL || !bounds_are_valid(bounds) || required_consecutive_samples == 0 ||
-        required_consecutive_samples > BZM_CH2_CONFIRM_MAX_SAMPLES)
-        return BZM_CH2_CONFIRMATION_INVALID;
-
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        const bzm_telemetry_sample_t * sample = &store->samples[index];
-        if (!sample->received || sample->asic_id != bzm_asic_wire_ids[index] || sample->timestamp_us == 0 ||
-            !isfinite(sample->ch2_mv) || sample->timestamp_us < confirmation->last_timestamp_us[index]) {
-            return BZM_CH2_CONFIRMATION_INVALID;
-        }
-    }
-
-    bool any_new_sample = false;
-    bool continuous = false;
-    uint8_t highest_count = 0;
-    size_t highest_index = 0;
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        const bzm_telemetry_sample_t * sample = &store->samples[index];
-        if (sample->timestamp_us != confirmation->last_timestamp_us[index]) {
-            any_new_sample = true;
-            confirmation->last_timestamp_us[index] = sample->timestamp_us;
-            if (fabsf(sample->ch2_mv) <= bounds->ch2_abs_max_mv) {
-                confirmation->consecutive_excursions[index] = 0;
-            } else if (confirmation->consecutive_excursions[index] < UINT8_MAX) {
-                ++confirmation->consecutive_excursions[index];
-            }
-        }
-        uint8_t count = confirmation->consecutive_excursions[index];
-        if (count > highest_count) {
-            highest_count = count;
-            highest_index = index;
-        }
-        if (count >= required_consecutive_samples) {
-            continuous = true;
-        }
-    }
-    if (highest_count != 0) {
+    if (!bzm_telemetry_bounds_are_valid(bounds)) {
         if (culprit_asic_id != NULL)
-            *culprit_asic_id = bzm_asic_wire_ids[highest_index];
+            *culprit_asic_id = 0;
         if (observed_consecutive_samples != NULL)
-            *observed_consecutive_samples = highest_count;
+            *observed_consecutive_samples = 0;
+        return BZM_CH2_CONFIRMATION_INVALID;
     }
-    if (continuous)
-        return BZM_CH2_CONFIRMATION_CONTINUOUS;
-    if (!any_new_sample)
-        return BZM_CH2_CONFIRMATION_NO_NEW_SAMPLE;
-    return highest_count == 0 ? BZM_CH2_CONFIRMATION_GOOD : BZM_CH2_CONFIRMATION_PENDING;
+    return observe_confirmation(confirmation != NULL ? confirmation->consecutive_excursions : NULL,
+                                confirmation != NULL ? confirmation->last_timestamp_us : NULL, store, false, 0, 0, true,
+                                required_consecutive_samples, classify_ch2_sample, bounds, culprit_asic_id,
+                                observed_consecutive_samples);
 }
 
 void bzm_telemetry_confirmation_init(bzm_telemetry_confirmation_t * confirmation)
@@ -262,62 +331,23 @@ bzm_ch2_confirmation_result_t bzm_telemetry_confirmation_observe(
     uint64_t max_age_us, const bzm_telemetry_bounds_t * bounds, bool require_clock_locks,
     uint8_t required_consecutive_samples, uint8_t * culprit_asic_id, uint8_t * observed_consecutive_samples)
 {
-    if (culprit_asic_id != NULL)
-        *culprit_asic_id = 0;
-    if (observed_consecutive_samples != NULL)
-        *observed_consecutive_samples = 0;
-    if (confirmation == NULL || store == NULL || now_us == 0 || max_age_us == 0 || !bounds_are_valid(bounds) ||
-        required_consecutive_samples == 0 || required_consecutive_samples > BZM_CH2_CONFIRM_MAX_SAMPLES)
-        return BZM_CH2_CONFIRMATION_INVALID;
-
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        const bzm_telemetry_sample_t * sample = &store->samples[index];
-        if (!sample->received || sample->asic_id != bzm_asic_wire_ids[index] || sample->timestamp_us == 0 ||
-            sample->timestamp_us < confirmation->last_timestamp_us[index] ||
-            !bzm_telemetry_sample_is_fresh(sample, now_us, max_age_us))
-            return BZM_CH2_CONFIRMATION_INVALID;
-    }
-
-    bool any_new_sample = false;
-    bool continuous = false;
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        const bzm_telemetry_sample_t * sample = &store->samples[index];
-        if (sample->timestamp_us == confirmation->last_timestamp_us[index])
-            continue;
-
-        any_new_sample = true;
-        confirmation->last_timestamp_us[index] = sample->timestamp_us;
-        if (bzm_telemetry_sample_has_immediate_trip(sample)) {
-            confirmation->consecutive_anomalies[index] = required_consecutive_samples;
-        } else if (bzm_telemetry_sample_is_safe(sample, now_us, max_age_us, bounds, require_clock_locks)) {
-            confirmation->consecutive_anomalies[index] = 0;
-        } else if (confirmation->consecutive_anomalies[index] < UINT8_MAX) {
-            ++confirmation->consecutive_anomalies[index];
-        }
-    }
-
-    uint8_t highest_count = 0;
-    size_t highest_index = 0;
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        uint8_t count = confirmation->consecutive_anomalies[index];
-        if (count > highest_count) {
-            highest_count = count;
-            highest_index = index;
-        }
-        if (count >= required_consecutive_samples)
-            continuous = true;
-    }
-    if (highest_count != 0) {
+    if (!bzm_telemetry_bounds_are_valid(bounds)) {
         if (culprit_asic_id != NULL)
-            *culprit_asic_id = bzm_asic_wire_ids[highest_index];
+            *culprit_asic_id = 0;
         if (observed_consecutive_samples != NULL)
-            *observed_consecutive_samples = highest_count;
+            *observed_consecutive_samples = 0;
+        return BZM_CH2_CONFIRMATION_INVALID;
     }
-    if (continuous)
-        return BZM_CH2_CONFIRMATION_CONTINUOUS;
-    if (!any_new_sample)
-        return BZM_CH2_CONFIRMATION_NO_NEW_SAMPLE;
-    return highest_count == 0 ? BZM_CH2_CONFIRMATION_GOOD : BZM_CH2_CONFIRMATION_PENDING;
+    const telemetry_confirm_context_t context = {
+        .now_us = now_us,
+        .max_age_us = max_age_us,
+        .bounds = bounds,
+        .require_clock_locks = require_clock_locks,
+    };
+    return observe_confirmation(confirmation != NULL ? confirmation->consecutive_anomalies : NULL,
+                                confirmation != NULL ? confirmation->last_timestamp_us : NULL, store, true, now_us,
+                                max_age_us, false, required_consecutive_samples, classify_telemetry_sample, &context,
+                                culprit_asic_id, observed_consecutive_samples);
 }
 
 void bzm_pll_lock_confirmation_init(bzm_pll_lock_confirmation_t * confirmation)
@@ -331,55 +361,8 @@ bzm_ch2_confirmation_result_t bzm_pll_lock_confirmation_observe(
     uint64_t max_age_us, uint8_t required_consecutive_samples, uint8_t * culprit_asic_id,
     uint8_t * observed_consecutive_samples)
 {
-    if (culprit_asic_id != NULL)
-        *culprit_asic_id = 0;
-    if (observed_consecutive_samples != NULL)
-        *observed_consecutive_samples = 0;
-    if (confirmation == NULL || store == NULL || now_us == 0 || max_age_us == 0 || required_consecutive_samples == 0 ||
-        required_consecutive_samples > BZM_CH2_CONFIRM_MAX_SAMPLES)
-        return BZM_CH2_CONFIRMATION_INVALID;
-
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        const bzm_telemetry_sample_t * sample = &store->samples[index];
-        if (!sample->received || sample->asic_id != bzm_asic_wire_ids[index] || sample->timestamp_us == 0 ||
-            sample->timestamp_us < confirmation->last_timestamp_us[index] ||
-            !bzm_telemetry_sample_is_fresh(sample, now_us, max_age_us))
-            return BZM_CH2_CONFIRMATION_INVALID;
-    }
-
-    bool any_new_sample = false;
-    bool continuous = false;
-    uint8_t highest_count = 0;
-    size_t highest_index = 0;
-    for (size_t index = 0; index < BZM_MAX_ASIC_COUNT; ++index) {
-        const bzm_telemetry_sample_t * sample = &store->samples[index];
-        if (sample->timestamp_us != confirmation->last_timestamp_us[index]) {
-            any_new_sample = true;
-            confirmation->last_timestamp_us[index] = sample->timestamp_us;
-            if (sample->pll_locked) {
-                confirmation->consecutive_unlocks[index] = 0;
-            } else if (confirmation->consecutive_unlocks[index] < UINT8_MAX) {
-                ++confirmation->consecutive_unlocks[index];
-            }
-        }
-        uint8_t count = confirmation->consecutive_unlocks[index];
-        if (count > highest_count) {
-            highest_count = count;
-            highest_index = index;
-        }
-        if (count >= required_consecutive_samples)
-            continuous = true;
-    }
-
-    if (highest_count != 0) {
-        if (culprit_asic_id != NULL)
-            *culprit_asic_id = bzm_asic_wire_ids[highest_index];
-        if (observed_consecutive_samples != NULL)
-            *observed_consecutive_samples = highest_count;
-    }
-    if (continuous)
-        return BZM_CH2_CONFIRMATION_CONTINUOUS;
-    if (!any_new_sample)
-        return BZM_CH2_CONFIRMATION_NO_NEW_SAMPLE;
-    return highest_count == 0 ? BZM_CH2_CONFIRMATION_GOOD : BZM_CH2_CONFIRMATION_PENDING;
+    return observe_confirmation(confirmation != NULL ? confirmation->consecutive_unlocks : NULL,
+                                confirmation != NULL ? confirmation->last_timestamp_us : NULL, store, true, now_us,
+                                max_age_us, false, required_consecutive_samples, classify_pll_lock_sample, NULL,
+                                culprit_asic_id, observed_consecutive_samples);
 }

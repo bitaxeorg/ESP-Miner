@@ -15,19 +15,6 @@
 #include <inttypes.h>
 #include <stdio.h>
 
-static bzm_status_t esp_err_to_bzm(esp_err_t err)
-{
-    switch (err) {
-    case ESP_OK: return BZM_OK;
-    case ESP_ERR_INVALID_ARG: return BZM_ERR_INVALID_ARG;
-    case ESP_ERR_INVALID_STATE: return BZM_ERR_INVALID_STATE;
-    case ESP_ERR_NOT_SUPPORTED: return BZM_ERR_NOT_SUPPORTED;
-    case ESP_ERR_NO_MEM: return BZM_ERR_NO_MEM;
-    case ESP_ERR_TIMEOUT: return BZM_ERR_TIMEOUT;
-    default: return BZM_ERR_IO;
-    }
-}
-
 static int64_t now_us(void *ctx) { (void)ctx; return esp_timer_get_time(); }
 static void sleep_us(void *ctx, uint32_t us)
 {
@@ -68,34 +55,34 @@ static void log_message(void *ctx, char level, const char *tag, const char *form
     esp_log_write(severity, effective_tag, "%c (%" PRIu32 ") %s: %s\n",
                   level, esp_log_timestamp(), effective_tag, line);
 }
-static bzm_status_t serial_init(void *ctx) { (void)ctx; return esp_err_to_bzm(BZM_SERIAL_init()); }
+static bzm_status_t serial_init(void *ctx) { (void)ctx; return bzm_esp_err_to_status(BZM_SERIAL_init()); }
 static bool serial_ready(void *ctx) { (void)ctx; return SERIAL_is_initialized(); }
-static bzm_status_t serial_baud(void *ctx, int baud) { (void)ctx; return esp_err_to_bzm(BZM_SERIAL_set_baud(baud)); }
-static bzm_status_t serial_wait(void *ctx, uint32_t ms) { (void)ctx; return esp_err_to_bzm(BZM_SERIAL_wait_tx_done(ms)); }
+static bzm_status_t serial_baud(void *ctx, int baud) { (void)ctx; return bzm_esp_err_to_status(BZM_SERIAL_set_baud(baud)); }
+static bzm_status_t serial_wait(void *ctx, uint32_t ms) { (void)ctx; return bzm_esp_err_to_status(BZM_SERIAL_wait_tx_done(ms)); }
 static int serial_write(void *ctx, const uint8_t *data, size_t size)
 { (void)ctx; return SERIAL_send((uint8_t *)data, (int)size, false); }
 static int16_t serial_read(void *ctx, uint8_t *data, uint16_t size, uint16_t ms)
 { (void)ctx; return BZM_SERIAL_rx(data, size, ms); }
-static bzm_status_t serial_clear(void *ctx) { (void)ctx; return esp_err_to_bzm(uart_flush_input(UART_NUM_1)); }
+static bzm_status_t serial_clear(void *ctx) { (void)ctx; return bzm_esp_err_to_status(uart_flush_input(UART_NUM_1)); }
 
-static bzm_status_t control_init(void *ctx, const char * board_version) { (void)ctx; return esp_err_to_bzm(BZM_control_init(board_version, NULL)); }
+static bzm_status_t control_init(void *ctx, const char * board_version) { (void)ctx; return bzm_esp_err_to_status(BZM_control_init(board_version, NULL)); }
 
-static bzm_status_t control_get_safety_status(void *ctx, bzm_control_status_t * status) { (void)ctx; return esp_err_to_bzm(BZM_control_get_safety_status(status)); }
+static bzm_status_t control_get_safety_status(void *ctx, bzm_control_status_t * status) { (void)ctx; return bzm_esp_err_to_status(BZM_control_get_safety_status(status)); }
 
-static bzm_status_t control_clear_safety_fault(void *ctx, bzm_control_status_t * status) { (void)ctx; return esp_err_to_bzm(BZM_control_clear_safety_fault(status)); }
+static bzm_status_t control_clear_safety_fault(void *ctx, bzm_control_status_t * status) { (void)ctx; return bzm_esp_err_to_status(BZM_control_clear_safety_fault(status)); }
 
-static bzm_status_t control_safe_off(void *ctx, bzm_control_status_t * status) { (void)ctx; return esp_err_to_bzm(BZM_control_safe_off(status)); }
+static bzm_status_t control_safe_off(void *ctx, bzm_control_status_t * status) { (void)ctx; return bzm_esp_err_to_status(BZM_control_safe_off(status)); }
 
-static bzm_status_t control_set_5v_enabled(void *ctx, bool enabled) { (void)ctx; return esp_err_to_bzm(BZM_control_set_5v_enabled(enabled)); }
+static bzm_status_t control_set_5v_enabled(void *ctx, bool enabled) { (void)ctx; return bzm_esp_err_to_status(BZM_control_set_5v_enabled(enabled)); }
 
-static bzm_status_t control_set_asic_reset(void *ctx, bool high) { (void)ctx; return esp_err_to_bzm(BZM_control_set_asic_reset(high)); }
+static bzm_status_t control_set_asic_reset(void *ctx, bool high) { (void)ctx; return bzm_esp_err_to_status(BZM_control_set_asic_reset(high)); }
 
-static bzm_status_t control_set_fan_percent(void *ctx, float percent) { (void)ctx; return esp_err_to_bzm(BZM_control_set_fan_percent(percent)); }
+static bzm_status_t control_set_fan_percent(void *ctx, float percent) { (void)ctx; return bzm_esp_err_to_status(BZM_control_set_fan_percent(percent)); }
 
-static bzm_status_t control_get_fan_rpm(void *ctx, uint16_t * rpm) { (void)ctx; return esp_err_to_bzm(BZM_control_get_fan_rpm(rpm)); }
+static bzm_status_t control_get_fan_rpm(void *ctx, uint16_t * rpm) { (void)ctx; return bzm_esp_err_to_status(BZM_control_get_fan_rpm(rpm)); }
 
-static bzm_status_t control_set_core_enabled(void *ctx, bool enabled) { (void)ctx; return esp_err_to_bzm(BZM_control_set_core_enabled(enabled)); }
-static bzm_status_t control_reset_bridge(void *ctx) { (void)ctx; return esp_err_to_bzm(BZM_control_reset_bridge()); }
+static bzm_status_t control_set_core_enabled(void *ctx, bool enabled) { (void)ctx; return bzm_esp_err_to_status(BZM_control_set_core_enabled(enabled)); }
+static bzm_status_t control_reset_bridge(void *ctx) { (void)ctx; return bzm_esp_err_to_status(BZM_control_reset_bridge()); }
 
 bool bzm_platform_esp_init(void)
 {

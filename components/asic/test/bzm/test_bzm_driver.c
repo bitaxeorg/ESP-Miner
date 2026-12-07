@@ -44,8 +44,6 @@
 #define bzm_port_serial_prepare_session test_driver_serial_prepare
 #define bzm_port_serial_wait_tx_done test_driver_wait_tx
 #define bzm_bringup_start test_driver_chip_start
-void *test_driver_calloc(size_t count, size_t size, bool large);
-#define bzm_calloc test_driver_calloc
 #include "components/asic/bzm/bzm_driver.c"
 #include "job_pipeline_test_harness.h"
 #include "miner_job.h"
@@ -67,7 +65,6 @@ static unsigned telemetry_polls, clock_steps;
 static bool fail_clock, fresh_on_copy;
 static bool telemetry_missing;
 static TaskHandle_t shutdown_result_task;
-void *test_driver_calloc(size_t count, size_t size, bool large) { (void)count; (void)size; (void)large; return NULL; }
 
 bzm_serial_poll_result_t test_driver_serial_poll(bzm_serial_transport_t *transport, uint16_t timeout_ms)
 {

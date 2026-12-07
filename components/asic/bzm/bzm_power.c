@@ -3,8 +3,6 @@
 #include <math.h>
 #include <stddef.h>
 
-#include "bzm/frequency.h"
-
 bool bzm_power_runtime_voltage_is_allowed(float volts)
 {
     return isfinite(volts) &&

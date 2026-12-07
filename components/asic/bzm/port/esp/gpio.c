@@ -157,7 +157,7 @@ esp_err_t bzm_gpio_init(const BzmPins *pin_config)
     gpio_set_level(pins.fan_pwm, 0);
     gpio_config_t config = {.pin_bit_mask = outputs, .mode = GPIO_MODE_INPUT_OUTPUT};
     ESP_RETURN_ON_ERROR(gpio_config(&config), TAG, "safe output configuration failed");
-    config = (gpio_config_t){.pin_bit_mask = (1ULL << pins.asic_trip) | (1ULL << pins.fan_tach) |
+    config = (gpio_config_t){.pin_bit_mask = (1ULL << pins.fan_tach) |
                                            (1ULL << pins.core_power_good), .mode = GPIO_MODE_INPUT};
     ESP_RETURN_ON_ERROR(gpio_config(&config), TAG, "input configuration failed");
     /* The level shifter is high impedance while its ASIC-side rail is off. */

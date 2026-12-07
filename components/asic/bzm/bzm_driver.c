@@ -1,13 +1,13 @@
 #include "bzm/platform.h"
 #include "bzm/telemetry_decode.h"
 #include "bzm/runtime.h"
-#include "bzm/board.h"
 
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
 
+#include "bzm/bytes.h"
 #include "bzm/controls.h"
 #include "bzm/frequency.h"
 #include <stdio.h>
@@ -108,8 +108,6 @@ static inline bool driver_shutdown_pending(void)
 #define WORK_REPLACEMENT_GENERATION (BZM_STATE->work_replacement_generation)
 #define REFILL_REMAINING (BZM_STATE->refill_remaining)
 #define RESULT_DEDUP (BZM_STATE->result_dedup)
-
-static void driver_sleep(void *context, uint32_t delay_ms);
 
 bool bzm_driver_state_init(bzm_device_t *state)
 {
@@ -562,6 +560,44 @@ bool bzm_driver_get_telemetry_snapshot(bzm_telemetry_store_t * snapshot)
     return copied;
 }
 
+static bool driver_write_u32_checked(bool (*check)(void), void *context,
+                                     uint8_t asic_id, uint16_t engine_id,
+                                     uint8_t offset, uint32_t value)
+{
+    if (!check()) return false;
+    uint8_t bytes[4];
+    bzm_store_le32(bytes, value);
+    return bzm_serial_write_register_to(
+        context, asic_id, engine_id, offset, bytes, sizeof(bytes));
+}
+
+static bool driver_read_u32_checked(bool (*check)(void), void *context,
+                                    uint8_t asic_id, uint16_t engine_id,
+                                    uint8_t offset, uint32_t *value)
+{
+    if (!check() || value == NULL) return false;
+    uint8_t bytes[4];
+    if (!bzm_serial_read_register(
+            context, asic_id, engine_id, offset, bytes, sizeof(bytes))) {
+        return false;
+    }
+    *value = bzm_load_le32(bytes);
+    return true;
+}
+
+static void driver_delay_checked(bool (*check)(void), uint32_t delay_ms)
+{
+    while (delay_ms != 0) {
+        if (!check()) return;
+        const uint32_t chunk =
+            delay_ms > BZM_CANCEL_CHECK_INTERVAL_MS
+                ? BZM_CANCEL_CHECK_INTERVAL_MS
+                : delay_ms;
+        bzm_sleep_ms(chunk);
+        delay_ms -= chunk;
+    }
+}
+
 static bool driver_live_mining_check(void)
 {
     if (!DRIVER_IO_OK || bzm_driver_has_io_fault() || driver_shutdown_pending() ||
@@ -577,44 +613,22 @@ static bool driver_live_write_u32(void *context, uint8_t asic_id,
                                   uint16_t engine_id, uint8_t offset,
                                   uint32_t value)
 {
-    if (!driver_live_mining_check()) return false;
-    uint8_t bytes[4] = {
-        value & 0xff,
-        (value >> 8) & 0xff,
-        (value >> 16) & 0xff,
-        (value >> 24) & 0xff,
-    };
-    return bzm_serial_write_register_to(
-        context, asic_id, engine_id, offset, bytes, sizeof(bytes));
+    return driver_write_u32_checked(
+        driver_live_mining_check, context, asic_id, engine_id, offset, value);
 }
 
 static bool driver_live_read_u32(void *context, uint8_t asic_id,
                                  uint16_t engine_id, uint8_t offset,
                                  uint32_t *value)
 {
-    if (!driver_live_mining_check() || value == NULL) return false;
-    uint8_t bytes[4];
-    if (!bzm_serial_read_register(
-            context, asic_id, engine_id, offset, bytes, sizeof(bytes))) {
-        return false;
-    }
-    *value = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
-             ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
-    return true;
+    return driver_read_u32_checked(
+        driver_live_mining_check, context, asic_id, engine_id, offset, value);
 }
 
 static void driver_live_delay_ms(void *context, uint32_t delay_ms)
 {
     (void)context;
-    while (delay_ms != 0) {
-        if (!driver_live_mining_check()) return;
-        const uint32_t chunk =
-            delay_ms > BZM_CANCEL_CHECK_INTERVAL_MS
-                ? BZM_CANCEL_CHECK_INTERVAL_MS
-                : delay_ms;
-        driver_sleep(NULL, chunk);
-        delay_ms -= chunk;
-    }
+    driver_delay_checked(driver_live_mining_check, delay_ms);
 }
 
 static bool driver_operation_check(void)
@@ -652,42 +666,20 @@ static bzm_bringup_probe_result_t driver_probe_noop(void * context, uint8_t asic
 
 static bool driver_write_u32(void * context, uint8_t asic_id, uint16_t engine_id, uint8_t offset, uint32_t value)
 {
-    if (!driver_operation_check()) {
-        return false;
-    }
-    bzm_serial_transport_t * transport = context;
-    uint8_t bytes[4] = {
-        value & 0xff,
-        (value >> 8) & 0xff,
-        (value >> 16) & 0xff,
-        (value >> 24) & 0xff,
-    };
-    return bzm_serial_write_register_to(transport, asic_id, engine_id, offset, bytes, sizeof(bytes));
+    return driver_write_u32_checked(
+        driver_operation_check, context, asic_id, engine_id, offset, value);
 }
 
 static bool driver_read_u32(void * context, uint8_t asic_id, uint16_t engine_id, uint8_t offset, uint32_t * value)
 {
-    if (!driver_operation_check()) {
-        return false;
-    }
-    bzm_serial_transport_t * transport = context;
-    uint8_t bytes[4];
-    if (value == NULL || !bzm_serial_read_register(transport, asic_id, engine_id, offset, bytes, sizeof(bytes))) {
-        return false;
-    }
-    *value = (uint32_t) bytes[0] | ((uint32_t) bytes[1] << 8) | ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
-    return true;
+    return driver_read_u32_checked(
+        driver_operation_check, context, asic_id, engine_id, offset, value);
 }
 
 static void driver_delay_ms(void * context, uint32_t delay_ms)
 {
     (void) context;
-    while (delay_ms != 0) {
-        if (!driver_operation_check()) return;
-        uint32_t chunk = delay_ms > BZM_CANCEL_CHECK_INTERVAL_MS ? BZM_CANCEL_CHECK_INTERVAL_MS : delay_ms;
-        driver_sleep(NULL, chunk);
-        delay_ms -= chunk;
-    }
+    driver_delay_checked(driver_operation_check, delay_ms);
     (void)driver_operation_check();
 }
 
@@ -734,30 +726,6 @@ static bool driver_ramp_begin_engine(void * context, uint8_t asic_id, uint16_t e
     (void) asic_id;
     (void) engine_id;
     return driver_operation_check();
-}
-
-static bool driver_ramp_write_control_u32(void * context, uint8_t asic_id, uint8_t offset, uint32_t value)
-{
-    uint8_t bytes[4] = {
-        value & 0xff,
-        (value >> 8) & 0xff,
-        (value >> 16) & 0xff,
-        (value >> 24) & 0xff,
-    };
-    return driver_operation_check() &&
-           bzm_serial_write_register_to(context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, offset, bytes, sizeof(bytes));
-}
-
-static bool driver_ramp_read_control_u32(void * context, uint8_t asic_id, uint8_t offset, uint32_t * value)
-{
-    uint8_t bytes[4];
-    if (value == NULL || !driver_operation_check() ||
-        !bzm_serial_read_register(context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, offset, bytes, sizeof(bytes))) {
-        return false;
-    }
-    *value = (uint32_t) bytes[0] | ((uint32_t) bytes[1] << 8) | ((uint32_t) bytes[2] << 16) |
-             ((uint32_t) bytes[3] << 24);
-    return true;
 }
 
 static bool driver_ramp_wait_tdm_idle(bzm_serial_transport_t * transport)
@@ -860,7 +828,8 @@ static bool driver_ramp_set_tdm(void * context, bool enabled)
     /* One broadcast reaches every ASIC inside the same TDM idle window. Four
      * sequential unacknowledged writes can otherwise leave the chain in a
      * mixed transport mode if the later write overlaps the next slot burst. */
-    if (!driver_ramp_write_control_u32(transport, BZM_ALL_ASICS, BZM_LOCAL_REG_UART_TDM_CONTROL, control)) {
+    if (!driver_write_u32(transport, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID,
+                          BZM_LOCAL_REG_UART_TDM_CONTROL, control)) {
         return false;
     }
     if (bzm_port_serial_wait_tx_done(100) != BZM_OK) {
@@ -872,7 +841,8 @@ static bool driver_ramp_set_tdm(void * context, bool enabled)
             uint32_t actual = 0;
             bool read_ok = false;
             for (uint8_t attempt = 0; attempt < 3 && !read_ok; ++attempt) {
-                read_ok = driver_ramp_read_control_u32(transport, asic_id, BZM_LOCAL_REG_UART_TDM_CONTROL, &actual);
+                read_ok = driver_read_u32(transport, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID,
+                                          BZM_LOCAL_REG_UART_TDM_CONTROL, &actual);
                 if (!read_ok && attempt < 2) {
                     bzm_sleep_ms(1);
                 }
@@ -919,12 +889,6 @@ static bool driver_ramp_read_register(void * context, uint8_t asic_id, uint16_t 
                                     data, data_len);
 }
 
-static void driver_ramp_delay_ms(void * context, uint32_t delay_ms)
-{
-    (void) context;
-    bzm_sleep_ms(delay_ms);
-}
-
 static bool driver_ramp_telemetry_sample(void *context, uint8_t asic_id, bzm_telemetry_sample_t *sample)
 {
     (void)context;
@@ -949,7 +913,7 @@ static const bzm_balanced_ramp_ops_t DRIVER_BALANCED_RAMP_OPS = {
     .begin_engine = driver_ramp_begin_engine,
     .write_register = driver_ramp_write_register,
     .read_register = driver_ramp_read_register,
-    .delay_ms = driver_ramp_delay_ms,
+    .delay_ms = driver_sleep,
     .telemetry_sample = driver_ramp_telemetry_sample,
 };
 
@@ -987,13 +951,18 @@ static const bzm_bringup_ops_t DRIVER_LIVE_FREQUENCY_OPS = {
     .now_us = driver_now_us,
 };
 
+static bool driver_mining_allowed_locked(void)
+{
+    return DRIVER_TRANSPORT_READY && !bzm_driver_has_io_fault() &&
+           DRIVER_BRINGUP.running && bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE);
+}
+
 static bool driver_mining_write_work(void * context, const bzm_work_t * work)
 {
     /* Called once per engine from the reactor while REACTOR_LOCK is held.
      * Re-checking the external interlock callback here stops a long
      * multi-engine dispatch as soon as authorization is withdrawn. */
-    if (!DRIVER_TRANSPORT_READY || bzm_driver_has_io_fault() ||
-        !DRIVER_BRINGUP.running || !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE)) {
+    if (!driver_mining_allowed_locked()) {
         return false;
     }
     return bzm_serial_write_work(context, work);
@@ -1002,9 +971,7 @@ static bool driver_mining_write_work(void * context, const bzm_work_t * work)
 static bool driver_mining_dispatch_checkpoint(void * context)
 {
     bzm_serial_transport_t * transport = context;
-    if (transport == NULL || !DRIVER_TRANSPORT_READY || bzm_driver_has_io_fault() ||
-        !DRIVER_BRINGUP.running ||
-        !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE)) {
+    if (transport == NULL || !driver_mining_allowed_locked()) {
         return false;
     }
     /* Queue assignments while generating the next job. A completed refill or
@@ -1022,8 +989,7 @@ static bool driver_mining_dispatch_checkpoint(void * context)
 static bool driver_mining_flush_allowed(void * context)
 {
     (void) context;
-    return DRIVER_TRANSPORT_READY && !bzm_driver_has_io_fault() &&
-           DRIVER_BRINGUP.running && bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE);
+    return driver_mining_allowed_locked();
 }
 
 static bool driver_mining_flush(void * context)
@@ -1340,6 +1306,17 @@ static void device_fault(bzm_device_t *state, const char *reason)
     if (state->report_fault) state->report_fault(state->context, reason);
 }
 
+/* Always call outside REACTOR_LOCK so platform rail control cannot contend with
+ * driver lock holders. */
+static void driver_safe_off_and_verify(const char *context)
+{
+    bzm_control_status_t status;
+    if (bzm_control_safe_off(&status) != BZM_OK || !status.valid || status.core_enabled ||
+        status.five_volt_enabled || !status.asic_reset_asserted || !status.fan_full) {
+        BZM_LOGE(TAG, "Unable to verify safe shutdown after %s", context);
+    }
+}
+
 static void check_mining_temperature(bzm_device_t *state)
 {
     if (!state->initialized) return;
@@ -1361,11 +1338,7 @@ static void check_mining_temperature(bzm_device_t *state)
     pthread_mutex_unlock(&REACTOR_LOCK);
 
     if (missing_asic != 0) {
-        bzm_control_status_t status;
-        if (bzm_control_safe_off(&status) != BZM_OK || !status.valid || status.core_enabled ||
-            status.five_volt_enabled || !status.asic_reset_asserted || !status.fan_full) {
-            BZM_LOGE(TAG, "Unable to verify safe shutdown after temperature telemetry loss");
-        }
+        driver_safe_off_and_verify("temperature telemetry loss");
         char reason[64];
         snprintf(reason, sizeof(reason), "BZM ASIC 0x%02x temperature telemetry lost", missing_asic);
         BZM_LOGE(TAG, "%s", reason);
@@ -1387,12 +1360,7 @@ void bzm_driver_service(bzm_device_t *state)
         }
         pthread_mutex_unlock(&REACTOR_LOCK);
         if (need_safe_off) {
-            bzm_control_status_t off_status;
-            if (bzm_control_safe_off(&off_status) != BZM_OK || !off_status.valid ||
-                off_status.core_enabled || off_status.five_volt_enabled ||
-                !off_status.asic_reset_asserted || !off_status.fan_full) {
-                BZM_LOGE(TAG, "Unable to verify safe shutdown after transport fault");
-            }
+            driver_safe_off_and_verify("transport fault");
         }
         device_fault(state, "BZM transport failed");
     } else if (bzm_control_get_safety_status(&status) == BZM_OK &&
@@ -1487,8 +1455,7 @@ void bzm_driver_set_frequency(bzm_device_t *state)
             if (clean_stop) return;
             BZM_LOGE(TAG, "Frequency change failed: %s", bzm_bringup_reason_name(report.reason));
             bzm_driver_hold_reset();
-            bzm_control_status_t status;
-            bzm_control_safe_off(&status);
+            driver_safe_off_and_verify("frequency change failure");
             device_fault(state, "BZM frequency change failed");
             return;
         }

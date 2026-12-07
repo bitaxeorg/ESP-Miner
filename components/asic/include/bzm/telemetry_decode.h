@@ -22,6 +22,7 @@ bool bzm_telemetry_decode(uint8_t asic_id, const uint8_t * payload, size_t paylo
                           bzm_telemetry_sample_t * sample);
 void bzm_telemetry_store_init(bzm_telemetry_store_t * store);
 bool bzm_telemetry_store_apply_frame(bzm_telemetry_store_t * store, const bzm_frame_t * frame);
+bool bzm_telemetry_bounds_are_valid(const bzm_telemetry_bounds_t * bounds);
 bool bzm_telemetry_value_in_bounds(float value, float minimum, float maximum);
 bool bzm_telemetry_sample_is_fresh(const bzm_telemetry_sample_t * sample, uint64_t now_us, uint64_t max_age_us);
 bool bzm_telemetry_sample_has_immediate_trip(const bzm_telemetry_sample_t * sample);

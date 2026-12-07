@@ -27,27 +27,8 @@ bool BZM_sample_hashrate(GlobalState *state, float *interval_hashrate, float *cu
 bool BZM_get_hashrate_measurement(GlobalState *state, uint8_t asic_nr,
                                   uint64_t *time_us, float *hashrate);
 
-/* Transport status used by the driver UART service. */
-bool BZM_has_io_fault(void);
-bool BZM_work_replacement_snapshot(uint32_t *generation, uint32_t *completed, bool *pending);
-
-/* Thread-safe copies of the singleton transport's telemetry. */
-bool BZM_get_telemetry_snapshot(bzm_telemetry_store_t * snapshot);
-bzm_bringup_outcome_t BZM_step_frequency_domains(
-    const float
-        target_mhz[BZM_BRINGUP_ASIC_COUNT][BZM_BRINGUP_PLL_COUNT],
-    bool allow_initial_jump, bzm_bringup_report_t *report,
-    float *actual_mhz);
 bool BZM_get_state(bzm_bringup_state_t * state);
 bool BZM_hold_reset(void);
-/* The callback is evaluated before dispatch and before every engine write.
- * It must be non-blocking and must not call back into this driver. NULL is
- * fail-closed. */
-void BZM_set_dispatch_authorizer(bzm_dispatch_authorizer_t authorize, void * context);
-/* Evaluated before each startup control/UART operation. */
-void BZM_set_operation_authorizer(bzm_dispatch_authorizer_t authorize, void * context);
-/* Pump the singleton parser; returns emitted frames. */
-size_t BZM_poll(uint16_t timeout_ms);
 /* Atomically publish the first hardware fault message across BZM tasks. */
 void BZM_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
                                 const char **asic_status, const char *reason);

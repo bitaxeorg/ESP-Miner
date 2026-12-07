@@ -19,8 +19,6 @@ typedef struct {
     power_call_t calls[24];
     size_t call_count;
     size_t fail_call;
-    uint32_t delays[2];
-    size_t delay_count;
     float requested_vout;
     float validated_vout;
 } simulated_power_t;
@@ -59,8 +57,8 @@ static bzm_status_t simulated_validate(void *context, float expected_vout)
 static void simulated_delay(void *context, uint32_t delay_ms)
 {
     simulated_power_t *power = context;
+    TEST_ASSERT_EQUAL_UINT32(100, delay_ms);
     power->calls[power->call_count++] = CALL_DELAY;
-    power->delays[power->delay_count++] = delay_ms;
 }
 
 static const bzm_power_ops_t SIMULATED_POWER_OPS = {

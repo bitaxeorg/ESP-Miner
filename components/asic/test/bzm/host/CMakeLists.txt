@@ -44,7 +44,7 @@ add_test(NAME bzm_topology_cost COMMAND bzm_test_topology_cost)
 
 set(BZM_HEADER_CHECK_SOURCES)
 foreach(header balanced_ramp board bringup chain controls dispatch_gate
-               frame_parser frequency platform posix power protocol registers
+               frame_parser frequency platform power protocol registers
                runtime runtime_result status telemetry telemetry_decode topology
                transport work_registers)
     set(check_source "${CMAKE_CURRENT_BINARY_DIR}/header-checks/${header}.c")
