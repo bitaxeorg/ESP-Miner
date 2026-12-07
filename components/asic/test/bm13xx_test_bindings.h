@@ -60,5 +60,7 @@ void bm13xx_spy_delay(TickType_t ticks);
 #define BM1373_read_registers bm1373_test_read_registers
 #define BM1373_set_difficulty bm1373_test_set_difficulty
 #define BM1373_set_hash_counting_number bm1373_test_set_hash_counting_number
+#define BM1373_get_die_temperature bm1373_test_get_die_temperature
+#define BM1373_get_hottest_die_temperature bm1373_test_get_hottest_die_temperature
 
 #endif

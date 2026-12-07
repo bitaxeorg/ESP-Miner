@@ -89,6 +89,7 @@ typedef struct DeviceConfig {
     bool emc_direct_pwm : 1;
     bool emc_internal_temp : 1;
     bool TMP1075 : 1;
+    bool asic_die_temp : 1; // ASIC temperature comes from the chips' own die sensors, not an external diode reader
     uint8_t emc_ideality_factor;
     uint8_t emc_beta_compensation;
     bool temp_flip;
