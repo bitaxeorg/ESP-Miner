@@ -39,7 +39,6 @@
             "styles": [
               "src/tailwind.css",
               "src/styles.scss",
-              "node_modules/ngx-toastr/toastr.css",
               "node_modules/gridstack/dist/gridstack.min.css"
             ],
             "scripts": [],

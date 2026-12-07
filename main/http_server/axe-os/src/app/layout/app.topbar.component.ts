@@ -1,6 +1,6 @@
 import { Component, ElementRef, Input, ViewChild, OnInit, OnDestroy, ChangeDetectorRef } from '@angular/core';
 import { Observable, Subject, takeUntil } from 'rxjs';
-import { ToastrService, ActiveToast } from 'ngx-toastr';
+import { ToastRef, ToastService } from '../services/toast.service';
 import { SystemApiService } from 'src/app/services/system.service';
 import { LiveDataService } from 'src/app/services/live-data.service';
 import { LayoutService } from './service/app.layout.service';
@@ -21,7 +21,7 @@ import { FormsModule } from '@angular/forms';
 })
 export class AppTopBarComponent implements OnInit, OnDestroy {
   private destroy$ = new Subject<void>();
-  private otaToastRef: ActiveToast<any> | null = null;
+  private otaToastRef: ToastRef | null = null;
   private wasOtaUpdating = false;
 
   public info$: Observable<ISystemInfo>;
@@ -37,7 +37,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     public layoutService: LayoutService,
     private systemService: SystemApiService,
     private liveDataService: LiveDataService,
-    private toastr: ToastrService,
+    private toastr: ToastService,
     private sensitiveData: SensitiveData,
     public dashboardEdit: DashboardEditService,
     private cdr: ChangeDetectorRef,
@@ -98,22 +98,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     if (!this.otaToastRef) {
       return;
     }
-    const inst = this.otaToastRef.toastRef?.componentInstance;
-    if (inst) {
-      inst.title = title;
-      inst.message = message;
-      if (inst.toastPackage) {
-        inst.toastPackage.title = title;
-        inst.toastPackage.message = message;
-      }
-      if (typeof inst.width?.set === 'function') {
-        inst.width.set(percent);
-      }
-    }
-    if (this.otaToastRef.portal?.changeDetectorRef) {
-      this.otaToastRef.portal.changeDetectorRef.markForCheck();
-      this.otaToastRef.portal.changeDetectorRef.detectChanges();
-    }
+    this.toastr.update(this.otaToastRef.toastId, { title, message, progress: percent });
     this.cdr.detectChanges();
   }
 
