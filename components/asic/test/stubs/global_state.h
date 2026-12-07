@@ -32,6 +32,7 @@ typedef struct GlobalState {
                 uint16_t default_frequency_mhz;
             } asic;
         } family;
+        bool asic_die_temp;
     } DEVICE_CONFIG;
     asic_job_store_t job_store;
     struct {

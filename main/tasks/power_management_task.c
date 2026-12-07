@@ -1,4 +1,5 @@
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "global_state.h"
@@ -27,6 +28,8 @@
 #define TPS546_MAX_TEMP 145.0
 
 #define ASIC_REDUCTION 100.0
+
+#define DIE_TEMPERATURE_TIMEOUT_US 10000000ULL
 
 static const char * TAG = "power_management";
 
@@ -140,6 +143,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
     uint16_t last_known_asic_voltage = 0;
     float last_known_asic_frequency = 0.0;
     bool is_paused = false;
+    uint64_t die_temperature_missing_since_us = 0;
 
     while (1) {
         if (GLOBAL_STATE->SELF_TEST_MODULE.is_finished) {
@@ -154,6 +158,20 @@ void POWER_MANAGEMENT_task(void * pvParameters)
 
         power_management->chip_temp_avg = Thermal_get_chip_temp(GLOBAL_STATE);
         power_management->chip_temp2_avg = Thermal_get_chip_temp2(GLOBAL_STATE);
+
+        // The die sensors are the only ASIC temperature on these boards, so do not keep hashing without them.
+        if (Thermal_uses_die_temperatures(&GLOBAL_STATE->DEVICE_CONFIG) &&
+            GLOBAL_STATE->ASIC_initalized && power_management->chip_temp_avg <= 0) {
+            uint64_t now_us = esp_timer_get_time();
+            if (!die_temperature_missing_since_us) die_temperature_missing_since_us = now_us;
+            if (now_us - die_temperature_missing_since_us >= DIE_TEMPERATURE_TIMEOUT_US) {
+                sys_module->hardware_fault = true;
+                snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg),
+                         "ASIC die temperature unavailable");
+            }
+        } else {
+            die_temperature_missing_since_us = 0;
+        }
 
         power_management->vr_temp = Power_get_vreg_temp(GLOBAL_STATE);
         // User pause, hardware fault, or all pools unreachable

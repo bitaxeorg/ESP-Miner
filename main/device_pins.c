@@ -5,6 +5,14 @@
 
 static const char * TAG = "device_pins";
 
+// Naja Duo rev 1202: the PWM pin switches a MOSFET that pulls the 5V fan PWM line low, and a pull-down
+// keeps it off in reset so the fans default to full speed. The tach line is pulled up to 3V3.
+const FanPins NAJA_DUO_1202_FAN_PINS = {
+    .pwm = GPIO_NUM_14,
+    .tach = GPIO_NUM_12,
+    .pwm_inverted = true,
+};
+
 const BapPins DEFAULT_BAP_PINS = {
     .tx = GPIO_NUM_39,
     .rx = GPIO_NUM_40,
@@ -52,6 +60,11 @@ static esp_err_t device_pins_validate(const DevicePins * pins)
 {
     uint64_t allocated_pins_mask = 0;
     esp_err_t status = ESP_OK;
+
+    if (pins->fan) {
+        if (check_pin(pins->fan->pwm, "Fan PWM", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->fan->tach, "Fan tach", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+    }
 
     if (pins->bap) {
         if (check_pin(pins->bap->tx, "BAP TX", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;

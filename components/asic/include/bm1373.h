@@ -21,5 +21,10 @@ task_result * BM1373_process_work(GlobalState * GLOBAL_STATE);
 void BM1373_read_registers(void);
 bool BM1373_set_hash_counting_number(uint32_t hcn);
 void BM1373_set_difficulty(uint8_t difficulty_power);
+// The die temperature sensor is only polled on boards with DeviceConfig.asic_die_temp set.
+// Die temperature in degrees C from the chip's own sensor, or NAN when there is no reading newer than 5 s.
+float BM1373_get_die_temperature(uint8_t asic_nr, uint64_t now_us);
+// Hottest die temperature of the chain, or NAN unless every one of chip_count chips has a current reading.
+float BM1373_get_hottest_die_temperature(uint8_t chip_count, uint64_t now_us);
 
 #endif /* BM1373_H_ */

@@ -89,6 +89,7 @@ typedef struct DeviceConfig {
     bool emc_direct_pwm : 1;
     bool emc_internal_temp : 1;
     bool TMP1075 : 1;
+    bool asic_die_temp : 1; // ASIC temperature comes from the chips' own die sensors, not an external diode reader
     uint8_t emc_ideality_factor;
     uint8_t emc_beta_compensation;
     bool temp_flip;
@@ -183,6 +184,7 @@ static const DeviceConfig default_configs[] = {
     { .board_model = "702",  .family = FAMILY_SUPRA_HEX,   .pins = BITAXE_ORIGINAL_PINS, .EMC2302 = true, .TMP1075 = true,                                            .temp_offset = 10,  .TPS546 = true,                                                           .power_consumption_target = 90, },
     { .board_model = "801",  .family = FAMILY_GAMMA_TURBO, .pins = BITAXE_ORIGINAL_PINS, .EMC2103 = true,                                          .temp_flip = true, .temp_offset = 0,   .TPS546 = true, .power_consumption_target = 36, .power_consumption_margin = 10, .self_test_fan_target_rpm = 500, },
     { .board_model = "1201", .family = FAMILY_NAJA_DUO,    .pins = BITAXE_COLOR_PINS,    .asic_enable = true, .asic_enable_active_high = true, .EMC2103 = true, .emc_ideality_factor = 0x17, .emc_beta_compensation = 0x10, .temp_offset = 0, .TPS546 = true, .power_consumption_target = 50, .power_consumption_margin = 10, .self_test_fan_target_rpm = 500, },
+    { .board_model = "1202", .family = FAMILY_NAJA_DUO,    .pins = BITAXE_NAJA_DUO_1202_PINS, .asic_enable = true, .asic_enable_active_high = true, .asic_die_temp = true, .TPS546 = true, .power_consumption_target = 50, .power_consumption_margin = 10, .self_test_fan_target_rpm = 500, },
     { .board_model = "1300", .family = FAMILY_GAMMA_HEX,   .pins = BITAXE_COLOR_PINS,    .asic_enable = true, .asic_enable_active_high = true, .EMC2103 = true, .emc_direct_pwm = true, .temp_flip = true, .display_flip = true, .temp_offset = 0, .TPS546 = true, .power_consumption_target = 140, .power_consumption_margin = 21, .self_test_fan_target_rpm = 500, },
 };
 
