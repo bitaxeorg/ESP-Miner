@@ -9,6 +9,7 @@
 #include "TPS546.h"
 #include "nvs_config.h"
 #include "adc.h"
+#include "asic.h"
 #include "driver/gpio.h"
 #include "global_state.h"
 #include "device_config.h"
@@ -48,7 +49,7 @@ static void log_tps546_config(const FamilyConfig *family, const TPS546_CONFIG *c
              config->TPS546_INIT_COMPENSATION_CONFIG[4]);
 }
 
-static TPS546_CONFIG get_tps546_config(const FamilyConfig * family)
+TPS546_CONFIG VCORE_get_tps546_config(const FamilyConfig * family)
 {
     TPS546_CONFIG config = family->tps546_config ? *family->tps546_config : TPS546_CONFIG_DEFAULT;
 
@@ -130,14 +131,22 @@ static void configure_asic_power_enable(GlobalState * GLOBAL_STATE)
     }
 }
 
+bool VCORE_uses_adc(const DeviceConfig *config)
+{
+    if (config == NULL) {
+        return false;
+    }
+    return config->vcore_driver == NULL ||
+           (!config->TPS546 && config->vcore_driver->get_voltage_mv == NULL);
+}
+
 esp_err_t VCORE_init(GlobalState * GLOBAL_STATE)
 {
     vcore_initialized = false;
     ESP_RETURN_ON_FALSE(GLOBAL_STATE->DEVICE_CONFIG.family.voltage_domains != 0, ESP_FAIL, TAG, "voltage_domains not defined");
 
     if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver) {
-        esp_err_t err = GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->init(
-            GLOBAL_STATE, get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family));
+        esp_err_t err = GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->init(GLOBAL_STATE);
         vcore_initialized = err == ESP_OK;
         return err;
     }
@@ -150,7 +159,7 @@ esp_err_t VCORE_init(GlobalState * GLOBAL_STATE)
         ESP_RETURN_ON_ERROR(INA260_init(), TAG, "INA260 init failed!");
     }
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
-        TPS546_CONFIG tps_config = get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family);
+        TPS546_CONFIG tps_config = VCORE_get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family);
         ESP_RETURN_ON_ERROR(TPS546_init(tps_config), TAG, "TPS546 init failed!");
     }
 
@@ -167,6 +176,11 @@ esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
 {
     if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver) {
         return GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->set_voltage(GLOBAL_STATE, core_voltage);
+    }
+
+    uint16_t startup_mv = GLOBAL_STATE->DEVICE_CONFIG.family.asic.startup_voltage_mv;
+    if (core_voltage > 0.0f && startup_mv > 0 && !ASIC_is_running(GLOBAL_STATE)) {
+        core_voltage = startup_mv / 1000.0f;
     }
 
     ESP_LOGI(TAG, "Set ASIC voltage = %.3fV", core_voltage);
@@ -197,6 +211,10 @@ esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
 
 int16_t VCORE_get_voltage_mv(GlobalState * GLOBAL_STATE)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver &&
+        GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->get_voltage_mv) {
+        return GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->get_voltage_mv(GLOBAL_STATE);
+    }
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
         return TPS546_get_vout() / GLOBAL_STATE->DEVICE_CONFIG.family.voltage_domains * 1000;
     }
@@ -207,8 +225,12 @@ int16_t VCORE_get_voltage_mv(GlobalState * GLOBAL_STATE)
 // anything below VOUT_MIN as out of range, so callers must not command below this.
 int16_t VCORE_get_voltage_min_mv(GlobalState * GLOBAL_STATE)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver &&
+        GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->get_voltage_min_mv) {
+        return GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->get_voltage_min_mv(GLOBAL_STATE);
+    }
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
-        TPS546_CONFIG config = get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family);
+        TPS546_CONFIG config = VCORE_get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family);
         uint16_t domains = GLOBAL_STATE->DEVICE_CONFIG.family.voltage_domains;
         if (domains == 0) domains = 1;
         // Round up so core_mv * domains never lands just below VOUT_MIN.
@@ -219,6 +241,10 @@ int16_t VCORE_get_voltage_min_mv(GlobalState * GLOBAL_STATE)
 
 esp_err_t VCORE_check_fault(GlobalState * GLOBAL_STATE)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver &&
+        GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->check_fault) {
+        return GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->check_fault(GLOBAL_STATE);
+    }
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
         ESP_RETURN_ON_ERROR(TPS546_check_status(GLOBAL_STATE), TAG, "TPS546 check status failed!");
     }
@@ -227,6 +253,10 @@ esp_err_t VCORE_check_fault(GlobalState * GLOBAL_STATE)
 
 const char * VCORE_get_fault_string(GlobalState * GLOBAL_STATE)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.vcore_driver &&
+        GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->get_fault_string) {
+        return GLOBAL_STATE->DEVICE_CONFIG.vcore_driver->get_fault_string(GLOBAL_STATE);
+    }
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
         return TPS546_get_error_message();
     }

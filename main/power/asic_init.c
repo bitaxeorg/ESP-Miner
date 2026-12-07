@@ -5,7 +5,6 @@
 #include "freertos/task.h"
 #include "asic.h"
 #include "asic_common.h"
-#include "bzm/driver.h"
 #include "serial.h"
 #include "asic_reset.h"
 #include "nvs_config.h"
@@ -38,12 +37,15 @@ static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_
 {
     bool stop_requested = false;
     // Prepare the startup rail before ASIC_init, then reapply the saved voltage and frequency.
-    float voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE) / 1000.0f;
+    uint16_t saved_mv = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+    uint16_t startup_mv = GLOBAL_STATE->DEVICE_CONFIG.family.asic.startup_voltage_mv;
+    float startup_voltage = (startup_mv > 0 ? startup_mv : saved_mv) / 1000.0f;
+    float runtime_voltage = saved_mv / 1000.0f;
     if (startup_aborted(GLOBAL_STATE)) {
         stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
-    if (VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+    if (VCORE_set_voltage(GLOBAL_STATE, startup_voltage) != ESP_OK) {
         stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
@@ -53,7 +55,7 @@ static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_
         stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
-    if (VCORE_set_voltage(GLOBAL_STATE, voltage) != ESP_OK) {
+    if (VCORE_set_voltage(GLOBAL_STATE, runtime_voltage) != ESP_OK) {
         stop_requested = startup_stop_requested(GLOBAL_STATE);
         goto fail;
     }
@@ -84,10 +86,10 @@ fail:
         char msg[sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg)];
         snprintf(msg, sizeof(msg), "%s initialization failed",
                  GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
-        BZM_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
-                                   GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
-                                   sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
-                                   &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
+        ASIC_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
+                                    GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
+                                    sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
+                                    &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
     }
     return 0;
 }

@@ -1,14 +1,15 @@
 #include "bonanza_vcore.h"
+#include "bonanza_control.h"
 #include "vcore.h"
 #include <math.h>
 #include <pthread.h>
-#include "bzm/driver.h"
+#include "asic.h"
+#include "asic_common.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "bzm/control.h"
 #include "bzm/power.h"
 #include "global_state.h"
 
@@ -35,11 +36,14 @@ const TPS546_CONFIG TPS546_CONFIG_BONANZA_1004 = {
 
 static const char *TAG = "bonanza_vcore";
 static float minimum_input_voltage;
-esp_err_t BONANZA_VCORE_init(GlobalState *GLOBAL_STATE, TPS546_CONFIG config)
+esp_err_t BONANZA_VCORE_init(GlobalState *GLOBAL_STATE)
 {
-    ESP_RETURN_ON_ERROR(BZM_control_init(GLOBAL_STATE->DEVICE_CONFIG.board_model, GLOBAL_STATE->DEVICE_CONFIG.pins.bzm),
+    ESP_RETURN_ON_ERROR(BONANZA_control_init(GLOBAL_STATE->DEVICE_CONFIG.board_model,
+                                             GLOBAL_STATE->DEVICE_CONFIG.pins.bonanza,
+                                             GLOBAL_STATE->DEVICE_CONFIG.pins.release_uart0_pins),
                         TAG, "board control initialization failed");
-    ESP_RETURN_ON_ERROR(BZM_control_set_5v_enabled(false), TAG, "5 V safe-state failed");
+    ESP_RETURN_ON_ERROR(BONANZA_control_set_5v_enabled(false), TAG, "5 V safe-state failed");
+    TPS546_CONFIG config = VCORE_get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family);
     minimum_input_voltage = config.TPS546_INIT_VIN_OFF;
     return TPS546_init(config);
 }
@@ -59,13 +63,13 @@ static esp_err_t bonanza_bzm_to_esp(bzm_status_t status)
 static bzm_status_t bonanza_set_5v_enabled(void *context, bool enabled)
 {
     (void)context;
-    return bzm_esp_err_to_status(BZM_control_set_5v_enabled(enabled));
+    return bzm_esp_err_to_status(BONANZA_control_set_5v_enabled(enabled));
 }
 
 static bzm_status_t bonanza_set_regulator_enabled(void *context, bool enabled)
 {
     (void)context;
-    return bzm_esp_err_to_status(BZM_control_set_core_enabled(enabled));
+    return bzm_esp_err_to_status(BONANZA_control_set_core_enabled(enabled));
 }
 
 static bzm_status_t bonanza_set_vout(void *context, float volts)
@@ -91,7 +95,7 @@ static bzm_status_t bonanza_validate_power(void *context, float expected_vout)
                  expected_vout, BZM_TPS546_MIN_VOUT_V, BZM_TPS546_MAX_VOUT_V);
         return BZM_ERR_IO;
     }
-    if (gpio_get_level(state->DEVICE_CONFIG.pins.bzm->core_power_good) == 0) {
+    if (gpio_get_level(state->DEVICE_CONFIG.pins.bonanza->core_power_good) == 0) {
         ESP_LOGE(TAG, "TPS546 PGOOD remained low");
         return BZM_ERR_IO;
     }
@@ -148,7 +152,7 @@ static esp_err_t wait_pgood_low(const GlobalState *state)
     const unsigned max_wait_ms = 200;
     const unsigned step_ms = 10;
     for (unsigned waited = 0; waited <= max_wait_ms; waited += step_ms) {
-        if (gpio_get_level(state->DEVICE_CONFIG.pins.bzm->core_power_good) == 0) {
+        if (gpio_get_level(state->DEVICE_CONFIG.pins.bonanza->core_power_good) == 0) {
             return ESP_OK;
         }
         if (waited < max_wait_ms) {
@@ -163,13 +167,13 @@ static esp_err_t wait_pgood_low(const GlobalState *state)
 static esp_err_t prepare_startup_power(GlobalState *state)
 {
     bzm_control_status_t status;
-    esp_err_t err = BZM_control_get_safety_status(&status);
+    esp_err_t err = BONANZA_control_get_safety_status(&status);
     if (err != ESP_OK) return err;
     if (!status.valid || status.fault != BZM_CONTROL_FAULT_NONE ||
         __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE))
         return ESP_ERR_INVALID_STATE;
     if (status.core_enabled && status.five_volt_enabled) {
-        if (gpio_get_level(state->DEVICE_CONFIG.pins.bzm->core_power_good) == 0) {
+        if (gpio_get_level(state->DEVICE_CONFIG.pins.bonanza->core_power_good) == 0) {
             ESP_LOGE(TAG, "TPS546 PGOOD is low while rails are enabled");
             return ESP_FAIL;
         }
@@ -178,19 +182,19 @@ static esp_err_t prepare_startup_power(GlobalState *state)
 
     // An active chain with a missing rail must go through shutdown before startup.
     if (state->ASIC_initalized) return ESP_ERR_INVALID_STATE;
-    err = BZM_control_safe_off(&status);
+    err = BONANZA_control_safe_off(&status);
     if (err == ESP_OK && (!status.valid || status.fault != BZM_CONTROL_FAULT_NONE))
         return ESP_ERR_INVALID_STATE;
     /* Command OPERATION_OFF before re-enabling EN/UVLO so an earlier runtime
      * voltage (up to 3.2 V) cannot be briefly applied before 2.8 V is set. */
     if (err == ESP_OK && state->DEVICE_CONFIG.TPS546) err = TPS546_set_vout(0.0f);
     if (err == ESP_OK) err = wait_pgood_low(state);
-    if (err == ESP_OK) err = BZM_control_clear_safety_fault(&status);
+    if (err == ESP_OK) err = BONANZA_control_clear_safety_fault(&status);
     /* Clear historical latched PMBus warnings (such as OT_WARN after overheat
      * recovery) before enabling and validating the startup rail. */
     if (err == ESP_OK && state->DEVICE_CONFIG.TPS546) err = TPS546_clear_faults();
     if (err == ESP_OK) err = bonanza_bzm_to_esp(bzm_power_set_rail_enabled(&BONANZA_POWER_OPS, state, true));
-    if (err == ESP_OK) err = BZM_control_set_5v_enabled(true);
+    if (err == ESP_OK) err = BONANZA_control_set_5v_enabled(true);
     return err;
 }
 
@@ -205,7 +209,7 @@ static esp_err_t apply_runtime_voltage(GlobalState *state, float volts)
 
 static esp_err_t shutdown_power(GlobalState *state)
 {
-    bool reset = BZM_hold_reset();
+    bool reset = ASIC_hold_reset(state);
     esp_err_t err = bonanza_bzm_to_esp(bzm_power_set_rail_enabled(&BONANZA_POWER_OPS, state, false));
     return err == ESP_OK && !reset ? ESP_FAIL : err;
 }
@@ -215,22 +219,21 @@ esp_err_t BONANZA_VCORE_set_voltage(GlobalState *state, float volts)
     if (volts != 0.0f && !bzm_power_runtime_voltage_is_allowed(volts)) return ESP_ERR_INVALID_ARG;
     pthread_mutex_lock(&voltage_lock);
     esp_err_t err = ESP_OK;
-    bzm_bringup_state_t asic;
     if (volts == 0.0f) {
         err = shutdown_power(state);
     } else {
         err = prepare_startup_power(state);
         // The caller reapplies its request after ASIC initialization at 800 MHz.
-        if (err == ESP_OK && BZM_get_state(&asic) && asic.running) {
+        if (err == ESP_OK && ASIC_is_running(state)) {
             err = apply_runtime_voltage(state, volts);
         }
         if (err != ESP_OK) {
             (void)shutdown_power(state);
-            BZM_publish_hardware_fault(&state->SYSTEM_MODULE.hardware_fault,
-                                       state->SYSTEM_MODULE.hardware_fault_msg,
-                                       sizeof(state->SYSTEM_MODULE.hardware_fault_msg),
-                                       &state->SYSTEM_MODULE.asic_status,
-                                       "BZM rail configuration failed");
+            ASIC_publish_hardware_fault(&state->SYSTEM_MODULE.hardware_fault,
+                                        state->SYSTEM_MODULE.hardware_fault_msg,
+                                        sizeof(state->SYSTEM_MODULE.hardware_fault_msg),
+                                        &state->SYSTEM_MODULE.asic_status,
+                                        "BZM rail configuration failed");
         }
     }
     pthread_mutex_unlock(&voltage_lock);

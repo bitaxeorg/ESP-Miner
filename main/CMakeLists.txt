@@ -1,6 +1,9 @@
 idf_component_register(
 SRCS
     "power/bonanza_vcore.c"
+    "power/bonanza_control.c"
+    "power/bonanza_gpio.c"
+    "power/bonanza_bridge_reset.c"
 
     "adc.c"
     "i2c_bitaxe.c"
@@ -95,6 +98,7 @@ PRIV_REQUIRES
     "esp_app_format"
     "bootloader_support"
     "esp_driver_gpio"
+    "esp_driver_ledc"
     "esp_event"
     "esp_http_server"
     "esp_lcd"

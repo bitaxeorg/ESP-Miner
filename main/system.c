@@ -774,3 +774,15 @@ void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE)
     module->secondary_pool_index = 1;
     module->use_fallback_stratum = nvs_config_get_bool(NVS_CONFIG_USE_FALLBACK_STRATUM);
 }
+
+void SYSTEM_report_hardware_fault(GlobalState * GLOBAL_STATE, const char * reason)
+{
+    if (GLOBAL_STATE == NULL) {
+        return;
+    }
+    ASIC_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
+                                GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
+                                sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
+                                &GLOBAL_STATE->SYSTEM_MODULE.asic_status,
+                                reason);
+}

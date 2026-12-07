@@ -17,6 +17,7 @@
 #include "stratum_task.h"
 #include "i2c_bitaxe.h"
 #include "adc.h"
+#include "vcore.h"
 #include "nvs_config.h"
 #include "self_test.h"
 #include "asic.h"
@@ -177,8 +178,8 @@ void app_main(void)
         return;
     }
 
-    // Init ADC (skip on boards whose custom Vcore driver repurposes the ADC pin)
-    if (GLOBAL_STATE.DEVICE_CONFIG.vcore_driver == NULL) {
+    // Init ADC (skip on boards whose Vcore readback does not use ADC)
+    if (VCORE_uses_adc(&GLOBAL_STATE.DEVICE_CONFIG)) {
         ADC_init();
     }
 

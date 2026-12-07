@@ -6,9 +6,6 @@ SRCS
     "bzm/port/esp/driver.c"
     "bzm/port/esp/platform.c"
     "bzm/port/esp/result.c"
-    "bzm/port/esp/control.c"
-    "bzm/port/esp/bridge_reset.c"
-    "bzm/port/esp/gpio.c"
     "bzm/port/esp/serial.c"
 
     "bm1373.c"
@@ -44,7 +41,6 @@ REQUIRES
 
 PRIV_REQUIRES
     "esp_driver_gpio"
-    "esp_driver_ledc"
     "esp_psram"
     "esp_timer"
 )

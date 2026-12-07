@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <math.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include "asic_common.h"
 #include "asic_internal.h"
@@ -271,6 +272,26 @@ float calculate_expected_hashrate_ghs(float frequency_mhz, size_t asic_count, si
         hashes_per_clock = 1.0f;
     }
     return frequency_mhz * small_cores * asic_count * hashes_per_clock / 1000.0f;
+}
+
+void ASIC_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
+                                 const char **asic_status, const char *reason)
+{
+    static pthread_mutex_t fault_lock = PTHREAD_MUTEX_INITIALIZER;
+    if (hardware_fault == NULL || fault_msg == NULL || fault_msg_size == 0) {
+        return;
+    }
+    pthread_mutex_lock(&fault_lock);
+    if (!__atomic_load_n(hardware_fault, __ATOMIC_ACQUIRE)) {
+        snprintf(fault_msg, fault_msg_size, "%s", reason != NULL ? reason : "ASIC hardware fault");
+        if (asic_status != NULL) {
+            *asic_status = fault_msg;
+        }
+        __atomic_store_n(hardware_fault, true, __ATOMIC_RELEASE);
+    } else if (asic_status != NULL && *asic_status == NULL) {
+        *asic_status = fault_msg;
+    }
+    pthread_mutex_unlock(&fault_lock);
 }
 
 uint8_t calculate_effective_asic_difficulty(double expected_ghs)

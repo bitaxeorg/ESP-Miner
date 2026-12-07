@@ -19,6 +19,9 @@ static const char * TAG = "thermal";
 
 esp_err_t Thermal_init(DeviceConfig * DEVICE_CONFIG)
 {
+    if (DEVICE_CONFIG->fan_driver && DEVICE_CONFIG->fan_driver->init) {
+        ESP_RETURN_ON_ERROR(DEVICE_CONFIG->fan_driver->init(DEVICE_CONFIG), TAG, "Failed to initialise board fan driver");
+    }
     if (DEVICE_CONFIG->EMC2101) {
         ESP_RETURN_ON_ERROR(EMC2101_init(DEVICE_CONFIG->temp_offset), TAG, "Failed to initialise EMC2101");
         // TODO: Improve this check.

@@ -42,6 +42,7 @@ typedef struct AsicConfig {
     uint16_t min_frequency_mhz;
     const uint16_t* frequency_options;
     uint16_t default_voltage_mv;
+    uint16_t startup_voltage_mv; // Optional fixed rail voltage (mV) required until ASIC_init completes.
     const uint16_t* voltage_options;
     uint16_t hashrate_target;
     uint16_t core_count;
@@ -134,7 +135,7 @@ static const uint16_t BM1373_VOLTAGE_OPTIONS[] = {1000, 1060, 1100, 1150, 1200, 
 
 static const uint16_t BZM_FREQUENCY_OPTIONS[] = {800, 1000, 1150, 1200, 1350, 1400, 1425, 1500, 0};
 static const uint16_t BZM_VOLTAGE_OPTIONS[] = {2800, 2900, 3000, 3100, 3200, 0};
-static const AsicConfig ASIC_BZM = { .id = BZM, .driver_managed_startup = true, .native_temperature = true, .name = "BZM", .chip_id = 0xB0A0, .default_frequency_mhz = 800, .min_frequency_mhz = 800, .frequency_options = BZM_FREQUENCY_OPTIONS, .default_voltage_mv = 2800, .voltage_options = BZM_VOLTAGE_OPTIONS, .core_count = 236, .small_core_count = 236, .hashes_per_clock = 4.0f / 3.0f, .self_test_unsupported = true, .hash_domains = 1, .hashrate_test_percentage_target = 0.85, .packet_midstates = 4, .min_difficulty_power = 4, .init_retry_attempts = 1 };
+static const AsicConfig ASIC_BZM = { .id = BZM, .driver_managed_startup = true, .native_temperature = true, .name = "BZM", .chip_id = 0xB0A0, .default_frequency_mhz = 800, .min_frequency_mhz = 800, .frequency_options = BZM_FREQUENCY_OPTIONS, .default_voltage_mv = 2800, .startup_voltage_mv = 2800, .voltage_options = BZM_VOLTAGE_OPTIONS, .core_count = 236, .small_core_count = 236, .hashes_per_clock = 4.0f / 3.0f, .self_test_unsupported = true, .hash_domains = 1, .hashrate_test_percentage_target = 0.85, .packet_midstates = 4, .min_difficulty_power = 4, .init_retry_attempts = 1 };
 static const AsicConfig ASIC_BM1397 =     { .id = BM1397, .name = "BM1397",        .chip_id = 1397, .default_frequency_mhz = 425, .frequency_options = BM1397_FREQUENCY_OPTIONS,   .default_voltage_mv = 1400, .voltage_options = BM1397_VOLTAGE_OPTIONS, .core_count = 168, .small_core_count =  672, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 1,                                                 .packet_midstates = 4,                           .hashrate_test_percentage_target = 0.85};
 static const AsicConfig ASIC_BM1366 =     { .id = BM1366, .name = "BM1366",        .chip_id = 1366, .default_frequency_mhz = 485, .frequency_options = BM1366_FREQUENCY_OPTIONS,   .default_voltage_mv = 1200, .voltage_options = BM1366_VOLTAGE_OPTIONS, .core_count = 112, .small_core_count =  894, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 4, .hw_version_mask = BIP320_VERSION_ROLLING_MASK, .packet_midstates = 1,                           .hashrate_test_percentage_target = 0.85};
 static const AsicConfig ASIC_BM1368 =     { .id = BM1368, .name = "BM1368",        .chip_id = 1368, .default_frequency_mhz = 490, .frequency_options = BM1368_FREQUENCY_OPTIONS,   .default_voltage_mv = 1166, .voltage_options = BM1368_VOLTAGE_OPTIONS, .core_count =  80, .small_core_count = 1276, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 4, .hw_version_mask = BIP320_VERSION_ROLLING_MASK, .packet_midstates = 1,                           .hashrate_test_percentage_target = 0.80};
@@ -182,7 +183,7 @@ static const FamilyConfig default_families[] = {
 };
 
 static const DeviceConfig default_configs[] = {
-    { .board_model = "1004", .family = FAMILY_BONANZA, .fan_driver = &BONANZA_FAN_DRIVER, .vcore_driver = &BONANZA_VCORE_DRIVER, .pins = { .bap = NULL, .i2c = &DEFAULT_I2C_PINS, .i80 = NULL, .bzm = &BONANZA_1004_CONTROL_PINS, .asic_uart = &BONANZA_1004_UART_PINS }, .TPS546 = true },
+    { .board_model = "1004", .family = FAMILY_BONANZA, .fan_driver = &BONANZA_FAN_DRIVER, .vcore_driver = &BONANZA_VCORE_DRIVER, .pins = { .bap = NULL, .i2c = &DEFAULT_I2C_PINS, .i80 = NULL, .bonanza = &BONANZA_1004_CONTROL_PINS, .asic_uart = &BONANZA_1004_UART_PINS, .release_uart0_pins = true }, .TPS546 = true },
     { .board_model = "2.2",  .family = FAMILY_MAX,         .pins = BITAXE_ORIGINAL_PINS, .EMC2101 = true,                                                                                 .DS4432U = true, .INA260 = true, .plug_sense = true, .asic_enable = true, .power_consumption_target = 12, },
     { .board_model = "102",  .family = FAMILY_MAX,         .pins = BITAXE_ORIGINAL_PINS, .EMC2101 = true,                                                                                 .DS4432U = true, .INA260 = true, .plug_sense = true, .asic_enable = true, .power_consumption_target = 12, },
     { .board_model = "0.11", .family = FAMILY_ULTRA,       .pins = BITAXE_ORIGINAL_PINS, .EMC2101 = true, .emc_internal_temp = true,                                  .temp_offset = 5,   .DS4432U = true, .INA260 = true, .plug_sense = true, .asic_enable = true, .power_consumption_target = 12, },

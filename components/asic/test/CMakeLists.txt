@@ -17,7 +17,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_NONE
 # dependencies. These targets must not inherit this test component's private
 # headers or hardware stubs.
 set(BZM_HEADER_CHECK_SOURCES)
-foreach(header board control chain driver frequency power telemetry)
+foreach(header controls power status)
     set(check_source "${CMAKE_CURRENT_BINARY_DIR}/header-checks/${header}.c")
     configure_file("bzm/public_headers/check.c.in" "${check_source}" @ONLY)
     list(APPEND BZM_HEADER_CHECK_SOURCES "${check_source}")

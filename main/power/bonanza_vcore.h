@@ -3,7 +3,7 @@
 #include "TPS546.h"
 typedef struct GlobalState GlobalState;
 extern const TPS546_CONFIG TPS546_CONFIG_BONANZA_1004;
-esp_err_t BONANZA_VCORE_init(GlobalState *state, TPS546_CONFIG config);
+esp_err_t BONANZA_VCORE_init(GlobalState *state);
 /* Positive calls prepare 2.8 V before ASIC initialization; reapply afterward. Zero shuts down. */
 esp_err_t BONANZA_VCORE_set_voltage(GlobalState *state, float volts);
 #endif

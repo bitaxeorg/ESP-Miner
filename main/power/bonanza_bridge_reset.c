@@ -1,12 +1,12 @@
 // Reset-only port of rhapd-bitaxe-bonanza's RP2040 multidrop SWD transport.
-#include "bzm/bridge_reset.h"
+#include "bonanza_bridge_reset.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define TAG "bzm_bridge_reset"
+#define TAG "bonanza_bridge_reset"
 #define CORE0 0x01002927u
 #define CORE1 0x11002927u
 #define DHCSR 0xe000edf0u
@@ -185,7 +185,7 @@ static esp_err_t reset_attached_bridge(const bridge_swd_t *swd)
     return value & (1u << 17) ? ESP_ERR_INVALID_STATE : ESP_OK;
 }
 
-esp_err_t bzm_bridge_reset(gpio_num_t clock, gpio_num_t data)
+esp_err_t bonanza_bridge_reset(gpio_num_t clock, gpio_num_t data)
 {
     if (!GPIO_IS_VALID_OUTPUT_GPIO(clock) || !GPIO_IS_VALID_OUTPUT_GPIO(data) || clock == data)
         return ESP_ERR_INVALID_ARG;

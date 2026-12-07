@@ -38,15 +38,12 @@ endforeach()
 
 # Count topology function entries so a grid scan is detectable without a timing threshold.
 add_executable(bzm_test_topology_cost test_topology_cost.c "${ASIC_DIR}/bzm/bzm_topology.c")
-target_include_directories(bzm_test_topology_cost PRIVATE "${ASIC_DIR}/include")
+target_include_directories(bzm_test_topology_cost PRIVATE "${ASIC_DIR}/include" "${ASIC_DIR}/private_include")
 target_compile_options(bzm_test_topology_cost PRIVATE -Wall -Wextra -Werror -Wpedantic -O0 -finstrument-functions)
 add_test(NAME bzm_topology_cost COMMAND bzm_test_topology_cost)
 
 set(BZM_HEADER_CHECK_SOURCES)
-foreach(header balanced_ramp board bringup chain controls dispatch_gate
-               frame_parser frequency platform power protocol registers
-               runtime runtime_result status telemetry telemetry_decode topology
-               transport work_registers)
+foreach(header controls power status)
     set(check_source "${CMAKE_CURRENT_BINARY_DIR}/header-checks/${header}.c")
     configure_file("../public_headers/check.c.in" "${check_source}" @ONLY)
     list(APPEND BZM_HEADER_CHECK_SOURCES "${check_source}")

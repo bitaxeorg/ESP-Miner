@@ -6,7 +6,7 @@
 #include "esp_err.h"
 #include "soc/gpio_num.h"
 
-typedef struct BzmPins BzmPins;
+typedef struct BonanzaPins BonanzaPins;
 
 typedef struct {
     gpio_num_t tx;
@@ -38,15 +38,16 @@ typedef struct {
     const BapPins * bap;
     const I2cPins * i2c;
     const I80Pins * i80;
-    const BzmPins * bzm;
-    const UartPins * asic_uart; // Optional; currently consumed by the Bonanza UART adapter.
+    const BonanzaPins * bonanza;
+    const UartPins * asic_uart; // Optional board-configured ASIC UART TX/RX map.
+    bool release_uart0_pins;    // Release UART0 console GPIO43/44 before board init.
 } DevicePins;
 
 extern const BapPins DEFAULT_BAP_PINS;
 extern const I2cPins DEFAULT_I2C_PINS;
 extern const I2cPins BITAXE_COLOR_I2C_PINS;
 extern const I80Pins ST7789_I80_PINS;
-extern const BzmPins BONANZA_1004_CONTROL_PINS;
+extern const BonanzaPins BONANZA_1004_CONTROL_PINS;
 extern const UartPins BONANZA_1004_UART_PINS;
 
 #define BITAXE_ORIGINAL_DEVICE_PINS { .bap = &DEFAULT_BAP_PINS, .i2c = &DEFAULT_I2C_PINS, .i80 = NULL }

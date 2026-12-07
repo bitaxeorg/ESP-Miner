@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "asic_common.h"
+#include "asic_internal.h"
 #include "bzm/board.h"
 
 typedef struct GlobalState GlobalState;
@@ -29,8 +30,7 @@ bool BZM_get_hashrate_measurement(GlobalState *state, uint8_t asic_nr,
 
 bool BZM_get_state(bzm_bringup_state_t * state);
 bool BZM_hold_reset(void);
-/* Atomically publish the first hardware fault message across BZM tasks. */
-void BZM_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
-                                const char **asic_status, const char *reason);
+
+extern const AsicDriverOps BZM_DRIVER_OPS;
 
 #endif // BZM_DRIVER_H

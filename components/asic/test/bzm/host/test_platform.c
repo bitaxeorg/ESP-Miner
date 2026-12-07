@@ -49,11 +49,8 @@ static int16_t read_bytes(void *ctx, uint8_t *bytes, uint16_t size, uint16_t ms)
 }
 static bzm_status_t hash_failure(void *ctx, const uint8_t *data, size_t size, uint8_t digest[32])
 { CHECK(ctx == &fixture); (void)data; (void)size; memset(digest, 0, 32); return BZM_ERR_IO; }
-static bzm_status_t control_init(void *ctx, const char *board) { (void)ctx; (void)board; return BZM_OK; }
 static bzm_status_t status(void *ctx, bzm_control_status_t *out) { (void)ctx; *out = fixture.safety; return BZM_OK; }
 static bzm_status_t set_bool(void *ctx, bool value) { (void)ctx; (void)value; return BZM_OK; }
-static bzm_status_t set_fan(void *ctx, float value) { (void)ctx; (void)value; return BZM_OK; }
-static bzm_status_t rpm(void *ctx, uint16_t *out) { (void)ctx; *out = 3000; return BZM_OK; }
 static bzm_status_t reset_bridge(void *ctx)
 {
     CHECK(ctx == &fixture);
@@ -64,9 +61,7 @@ static bzm_status_t reset_bridge(void *ctx)
 static void test_bridge_reset_interlocks(void)
 {
     bzm_control_ops_t controls = {
-        .init = control_init, .get_safety_status = status, .clear_safety_fault = status, .safe_off = status,
-        .set_5v_enabled = set_bool, .set_asic_reset = set_bool, .set_fan_percent = set_fan,
-        .get_fan_rpm = rpm, .set_core_enabled = set_bool,
+        .get_safety_status = status, .safe_off = status, .set_asic_reset = set_bool,
     };
     CHECK(bzm_control_bind(&controls, &fixture));
     CHECK(bzm_control_reset_bridge() == BZM_ERR_NOT_SUPPORTED);
@@ -99,7 +94,7 @@ int main(void)
     CHECK(bzm_port_serial_init() != BZM_OK);
     bzm_control_status_t status = {.valid = true};
     CHECK(bzm_control_get_safety_status(&status) != BZM_OK && !status.valid);
-    CHECK(bzm_control_set_core_enabled(true) != BZM_OK);
+    CHECK(bzm_control_set_asic_reset(true) != BZM_OK);
     bzm_platform_ops_t ops;
     bzm_platform_posix_defaults(&ops);
     CHECK(ops.now_us(NULL) > 0);

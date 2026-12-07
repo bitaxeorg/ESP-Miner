@@ -15,6 +15,8 @@ static uint16_t adc_test_get_vcore(void)
 }
 
 #define ADC_get_vcore adc_test_get_vcore
+#define VCORE_get_tps546_config adc_test_get_tps546_config
+#define VCORE_uses_adc adc_test_uses_adc
 #define VCORE_init adc_test_vcore_init
 #define VCORE_is_initialized adc_test_vcore_is_initialized
 #define VCORE_set_voltage adc_test_vcore_set_voltage
@@ -43,10 +45,12 @@ static uint16_t adc_test_get_vcore(void)
 #include "main/power/vcore.c"
 #undef TAG
 
-static esp_err_t adc_test_board_init(GlobalState *state, TPS546_CONFIG config)
-{ (void)state; (void)config; ++regulator_inits; return ESP_OK; }
+static esp_err_t adc_test_board_init(GlobalState *state)
+{ (void)state; ++regulator_inits; return ESP_OK; }
 static esp_err_t adc_test_board_voltage(GlobalState *state, float volts)
 { (void)state; regulator_voltage = volts; return ESP_OK; }
+static int16_t adc_test_board_read_mv(GlobalState *state)
+{ (void)state; return (int16_t)(regulator_voltage * 1000.0f); }
 esp_err_t adc_test_ds4432_init(void) { ++regulator_inits; return ESP_OK; }
 esp_err_t adc_test_ds4432_voltage(float volts) { ++regulator_writes; regulator_voltage = volts; return ESP_OK; }
 esp_err_t adc_test_ina260_init(void) { return ESP_OK; }
@@ -100,8 +104,9 @@ TEST_CASE("ADC boards read Vcore from ADC", "[asic][power][adc]")
 
 static esp_err_t board_result;
 static unsigned board_inits, board_voltage_writes;
-static esp_err_t board_init(GlobalState *state, TPS546_CONFIG config)
+static esp_err_t board_init(GlobalState *state)
 {
+    TPS546_CONFIG config = adc_test_get_tps546_config(&state->DEVICE_CONFIG.family);
     TEST_ASSERT_EQUAL_FLOAT(state->DEVICE_CONFIG.family.tps546_config->TPS546_INIT_VOUT_COMMAND,
                             config.TPS546_INIT_VOUT_COMMAND);
     ++board_inits;
@@ -160,4 +165,37 @@ TEST_CASE("Boards without a Vcore override retain regulator selection and voltag
     TEST_ASSERT_EQUAL(ESP_OK, adc_test_vcore_set_voltage(&state, 0));
     TEST_ASSERT_EQUAL_FLOAT(0, regulator_voltage);
     TEST_ASSERT_EQUAL_UINT32(3, regulator_writes);
+}
+
+TEST_CASE("VCORE_uses_adc preserves Bitmain ADC init and guards custom non-TPS546 drivers", "[asic][power][adc]")
+{
+    fixture();
+    const VcoreDriver driver_without_read = {.init = adc_test_board_init, .set_voltage = adc_test_board_voltage};
+    const VcoreDriver driver_with_read = {
+        .init = adc_test_board_init,
+        .set_voltage = adc_test_board_voltage,
+        .get_voltage_mv = adc_test_board_read_mv,
+    };
+    TEST_ASSERT_FALSE(adc_test_uses_adc(NULL));
+
+    /* All Bitmain boards (vcore_driver == NULL) keep ADC_init enabled. */
+    DeviceConfig bitmain_adc = {.family = FAMILY_ULTRA, .DS4432U = true};
+    DeviceConfig bitmain_tps = {.family = FAMILY_GAMMA, .TPS546 = true};
+    TEST_ASSERT_TRUE(adc_test_uses_adc(&bitmain_adc));
+    TEST_ASSERT_TRUE(adc_test_uses_adc(&bitmain_tps));
+
+    /* Bonanza (custom vcore_driver + TPS546) skips ADC_init so GPIO2 stays free for asic_trip. */
+    DeviceConfig bonanza = {.family = FAMILY_BONANZA, .vcore_driver = &driver_without_read, .TPS546 = true};
+    TEST_ASSERT_FALSE(adc_test_uses_adc(&bonanza));
+
+    /* Custom non-TPS546 VcoreDriver uses ADC unless it supplies get_voltage_mv. */
+    DeviceConfig custom_adc_fallback = {.family = FAMILY_ULTRA, .vcore_driver = &driver_without_read};
+    DeviceConfig custom_self_telemetry = {.family = FAMILY_ULTRA, .vcore_driver = &driver_with_read};
+    TEST_ASSERT_TRUE(adc_test_uses_adc(&custom_adc_fallback));
+    TEST_ASSERT_FALSE(adc_test_uses_adc(&custom_self_telemetry));
+
+    GlobalState state = {.DEVICE_CONFIG = custom_self_telemetry};
+    regulator_voltage = 1.125f;
+    TEST_ASSERT_EQUAL_INT(1125, adc_test_vcore_get_voltage(&state));
+    TEST_ASSERT_EQUAL_UINT32(0, adc_reads);
 }

@@ -64,8 +64,8 @@ static void reset_test_delay(uint32_t us) { TEST_ASSERT_EQUAL_UINT32(2, us); }
 #define gpio_set_direction reset_test_direction
 #define gpio_config reset_test_config
 #define esp_rom_delay_us reset_test_delay
-#define bzm_bridge_reset reset_test_bridge
-#include "components/asic/bzm/port/esp/bridge_reset.c"
+#define bonanza_bridge_reset reset_test_bridge
+#include "main/power/bonanza_bridge_reset.c"
 
 static void append_bits(uint32_t value, unsigned count)
 {

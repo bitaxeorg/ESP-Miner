@@ -34,5 +34,6 @@ double SYSTEM_noinit_get_total_hashes();
 double SYSTEM_noinit_get_total_log2_work();
 void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i, bool *reconnect_required);
 void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE);
+void SYSTEM_report_hardware_fault(GlobalState * GLOBAL_STATE, const char * reason);
 
 #endif /* SYSTEM_H_ */

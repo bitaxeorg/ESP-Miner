@@ -182,7 +182,7 @@ void hashrate_monitor_task(void *pvParameters)
 
         float interval_hashrate = 0.0f;
         if (is_asic_initialized) {
-            if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BZM) {
+            if (ASIC_has_driver_hashrate(GLOBAL_STATE)) {
                 float current_hashrate = 0.0f;
                 bool interval_valid = ASIC_sample_hashrate(GLOBAL_STATE, &interval_hashrate, &current_hashrate);
                 SYSTEM_MODULE->current_hashrate = current_hashrate;

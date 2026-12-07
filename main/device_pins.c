@@ -1,5 +1,5 @@
 #include "device_pins.h"
-#include "bzm/control.h"
+#include "bonanza_control.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
@@ -7,7 +7,7 @@
 static const char * TAG = "device_pins";
 
 /* bitaxeBonanza tag 1004x-PCBA-order, commit a0c96ae0. */
-const BzmPins BONANZA_1004_CONTROL_PINS = {
+const BonanzaPins BONANZA_1004_CONTROL_PINS = {
     .asic_reset = GPIO_NUM_1, .asic_trip = GPIO_NUM_2,
     .fan_pwm = GPIO_NUM_8, .fan_tach = GPIO_NUM_9,
     .core_enable = GPIO_NUM_10, .core_power_good = GPIO_NUM_11,
@@ -100,16 +100,19 @@ static esp_err_t device_pins_validate(const DevicePins * pins)
         if (check_pin(pins->i80->bk_light, "LCD BK_LIGHT", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
     }
 
-    if (pins->bzm) {
-        if (check_pin(pins->bzm->asic_reset, "ASIC reset", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->asic_trip, "ASIC trip", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->fan_pwm, "Fan PWM", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->fan_tach, "Fan tach", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->core_enable, "Core enable", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->core_power_good, "Core PGOOD", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->enable_5v, "5 V enable", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->bridge_swclk, "Bridge SWCLK", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
-        if (check_pin(pins->bzm->bridge_swdio, "Bridge SWDIO", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+    if (pins->bonanza) {
+        if (check_pin(pins->bonanza->asic_reset, "ASIC reset", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->asic_trip, "ASIC trip", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->fan_pwm, "Fan PWM", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->fan_tach, "Fan tach", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->core_enable, "Core enable", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->core_power_good, "Core PGOOD", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->enable_5v, "5 V enable", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->bridge_swclk, "Bridge SWCLK", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->bonanza->bridge_swdio, "Bridge SWDIO", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+    }
+
+    if (pins->release_uart0_pins) {
         if (check_pin(GPIO_NUM_43, "UART0 TX (released)", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
         if (check_pin(GPIO_NUM_44, "UART0 RX (released)", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
     }

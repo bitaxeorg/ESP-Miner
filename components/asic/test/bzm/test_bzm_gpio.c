@@ -1,12 +1,12 @@
 #include <string.h>
 #include "unity.h"
 #include "device_pins.h"
-#include "bzm/control.h"
+#include "bonanza_control.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_timer.h"
 
-static BzmPins expected_pins;
+static BonanzaPins expected_pins;
 static uint64_t configured_mask;
 static unsigned hardware_calls;
 static int levels[49];
@@ -123,18 +123,18 @@ static esp_err_t gpio_test_direction(gpio_num_t pin, gpio_mode_t mode)
 #define esp_timer_create gpio_test_create_timer
 #define esp_timer_start_periodic gpio_test_start_timer
 #define esp_timer_delete gpio_test_delete_timer
-#define bzm_gpio_init gpio_test_init
-#define bzm_gpio_get_safety_status gpio_test_status
-#define bzm_gpio_safe_off gpio_test_safe_off
-#define bzm_gpio_clear_safety_fault gpio_test_clear
-#define bzm_gpio_set_5v_enabled gpio_test_5v
-#define bzm_gpio_set_asic_reset gpio_test_reset
-#define bzm_gpio_set_core_enabled gpio_test_core
-#define bzm_gpio_set_fan_percent gpio_test_fan
-#define bzm_gpio_get_fan_rpm gpio_test_rpm
-#include "components/asic/bzm/port/esp/gpio.c"
+#define bonanza_gpio_init gpio_test_init
+#define bonanza_gpio_get_safety_status gpio_test_status
+#define bonanza_gpio_safe_off gpio_test_safe_off
+#define bonanza_gpio_clear_safety_fault gpio_test_clear
+#define bonanza_gpio_set_5v_enabled gpio_test_5v
+#define bonanza_gpio_set_asic_reset gpio_test_reset
+#define bonanza_gpio_set_core_enabled gpio_test_core
+#define bonanza_gpio_set_fan_percent gpio_test_fan
+#define bonanza_gpio_get_fan_rpm gpio_test_rpm
+#include "main/power/bonanza_gpio.c"
 
-static void gpio_fixture_with_pins(const BzmPins *config)
+static void gpio_fixture_with_pins(const BonanzaPins *config)
 {
     memset(levels, 0, sizeof(levels));
     memset(pin_modes, 0, sizeof(pin_modes));
@@ -418,7 +418,7 @@ TEST_CASE("Bonanza 1004 outputs persist without host traffic until explicit safe
 
 TEST_CASE("Bonanza GPIO uses configured pins for outputs fan status and trip protection", "[asic][bonanza][gpio]")
 {
-    const BzmPins remapped = {
+    const BonanzaPins remapped = {
         .asic_reset = GPIO_NUM_12, .asic_trip = GPIO_NUM_13, .fan_pwm = GPIO_NUM_14, .fan_tach = GPIO_NUM_15,
         .core_enable = GPIO_NUM_16, .core_power_good = GPIO_NUM_19, .enable_5v = GPIO_NUM_20,
     };
@@ -459,7 +459,7 @@ TEST_CASE("Bonanza GPIO rejects missing invalid or duplicate pins before setup",
     for (unsigned invalid = 0; invalid < 5; ++invalid) {
         ready = pwm_ready = pins_bound = false;
         hardware_calls = 0;
-        BzmPins bad = BONANZA_1004_CONTROL_PINS;
+        BonanzaPins bad = BONANZA_1004_CONTROL_PINS;
         if (invalid == 1) bad.asic_trip = GPIO_NUM_NC;
         if (invalid == 2) bad.core_power_good = GPIO_NUM_MAX;
         if (invalid == 3) bad.fan_tach = bad.asic_reset;
@@ -473,7 +473,7 @@ TEST_CASE("Bonanza GPIO rejects missing invalid or duplicate pins before setup",
 
 TEST_CASE("Bonanza GPIO retains its map and rejects retargeting after initialization", "[asic][bonanza][gpio]")
 {
-    BzmPins config = BONANZA_1004_CONTROL_PINS;
+    BonanzaPins config = BONANZA_1004_CONTROL_PINS;
     gpio_fixture_with_pins(&config);
     unsigned calls = hardware_calls;
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_init(&config));

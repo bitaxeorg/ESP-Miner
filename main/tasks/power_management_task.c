@@ -12,7 +12,6 @@
 #include "asic_init.h"
 #include "asic_reset.h"
 #include "create_jobs_task.h"
-#include "driver/uart.h"
 
 #define POLL_RATE 100
 #define MAX_TEMP 90.0
@@ -53,8 +52,8 @@ static void mining_stop(GlobalState * GLOBAL_STATE)
     // Give tasks time to complete any in-progress UART operation
     vTaskDelay(500 / portTICK_PERIOD_MS);
 
-    // Flush any stale data from the UART buffers
-    uart_flush(UART_NUM_1);
+    // Flush any stale data from the ASIC transport buffers
+    ASIC_clear_transport(GLOBAL_STATE);
     vTaskDelay(100 / portTICK_PERIOD_MS);
 
     ESP_LOGI(TAG, "Mining stopped");
@@ -66,15 +65,16 @@ static uint8_t mining_start(GlobalState * GLOBAL_STATE)
 
     POWER_MANAGEMENT_init_frequency(GLOBAL_STATE);
 
-    // Restore voltage from NVS
-    uint16_t voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+    // Restore voltage from NVS (or prepare the fixed startup rail if required before ASIC_init)
+    uint16_t startup_mv = GLOBAL_STATE->DEVICE_CONFIG.family.asic.startup_voltage_mv;
+    uint16_t voltage = startup_mv > 0 ? startup_mv : nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
     VCORE_set_voltage(GLOBAL_STATE, (double) voltage / 1000.0);
 
     // Wait for voltage to stabilize before touching the ASIC
     vTaskDelay(500 / portTICK_PERIOD_MS);
 
-    // Clear any accumulated UART garbage before init
-    uart_flush(UART_NUM_1);
+    // Clear any accumulated transport garbage before init
+    ASIC_clear_transport(GLOBAL_STATE);
     vTaskDelay(100 / portTICK_PERIOD_MS);
 
     // Stabilization delay of 2000ms prevents race conditions where tasks are

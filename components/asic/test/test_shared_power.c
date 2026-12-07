@@ -1,17 +1,16 @@
 #include "bzm/bzm_test_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "driver/uart.h"
 #include "unity.h"
 #include <string.h>
 
 void shared_init_frequency(GlobalState *state);
 static void shared_delay(TickType_t ticks);
 static void shared_delete(TaskHandle_t task);
-static esp_err_t shared_flush(uart_port_t port);
+static void shared_clear_transport(GlobalState *state);
 #define vTaskDelay shared_delay
 #define vTaskDelete shared_delete
-#define uart_flush shared_flush
+#define ASIC_clear_transport shared_clear_transport
 #define nvs_config_get_u16 shared_get_u16
 #define nvs_config_set_u16 shared_set_u16
 #define nvs_config_get_float shared_get_float
@@ -51,10 +50,10 @@ static esp_err_t shared_flush(uart_port_t port);
 #undef TAG
 
 static GlobalState state;
-static float saved_frequency, applied_frequency, applied_voltage, chip_temp;
+static float saved_frequency, applied_frequency, applied_voltage, pre_init_voltage, chip_temp;
 static uint16_t saved_voltage;
 static float board_input_mv;
-static unsigned chip_inits, clock_writes, serial_calls, resets, cooling_delays, polls;
+static unsigned chip_inits, clock_writes, serial_calls, transport_clears, resets, cooling_delays, polls;
 static uint8_t applied_difficulty;
 static bool overheat, edit_settings, fail_init, pause_during_init, resume_during_shutdown, resume_on_poll;
 static esp_err_t shutdown_error;
@@ -91,6 +90,7 @@ void shared_difficulty(GlobalState *s, uint8_t power) { (void)s; applied_difficu
 uint8_t shared_asic_init(GlobalState *s)
 {
     ++chip_inits;
+    pre_init_voltage = applied_voltage;
     if (pause_during_init) s->SYSTEM_MODULE.mining_paused = true;
     return fail_init ? 0 : s->DEVICE_CONFIG.family.asic_count;
 }
@@ -101,7 +101,7 @@ esp_err_t shared_serial_init(void) { ++serial_calls; return ESP_OK; }
 bool shared_serial_ready(void) { return false; }
 esp_err_t shared_serial_baud(int baud) { (void)baud; ++serial_calls; return ESP_OK; }
 void shared_serial_clear(void) { ++serial_calls; }
-static esp_err_t shared_flush(uart_port_t port) { (void)port; return ESP_OK; }
+static void shared_clear_transport(GlobalState *s) { (void)s; ++transport_clears; }
 static void shared_delete(TaskHandle_t task) { (void)task; }
 static void shared_delay(TickType_t ticks)
 {
@@ -122,11 +122,11 @@ static void fixture(AsicConfig asic)
     state.ASIC_initalized = true;
     saved_frequency = asic.default_frequency_mhz;
     saved_voltage = asic.default_voltage_mv;
-    applied_frequency = applied_voltage = 0;
+    applied_frequency = applied_voltage = pre_init_voltage = 0;
     applied_difficulty = UINT8_MAX;
     chip_temp = 40;
     board_input_mv = 12000;
-    chip_inits = clock_writes = serial_calls = resets = cooling_delays = polls = 0;
+    chip_inits = clock_writes = serial_calls = transport_clears = resets = cooling_delays = polls = 0;
     overheat = edit_settings = fail_init = pause_during_init = resume_during_shutdown = resume_on_poll = false;
     shutdown_error = ESP_OK;
 }
@@ -145,11 +145,13 @@ TEST_CASE("Shared power stops BZM at 800 MHz and restores saved settings on resu
     TEST_ASSERT_EQUAL_UINT32(0, resets);
     TEST_ASSERT_FALSE(state.ASIC_initalized);
     TEST_ASSERT_EQUAL_UINT8(4, mining_start(&state));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 2.8f, pre_init_voltage);
     TEST_ASSERT_EQUAL_FLOAT(1100, applied_frequency);
     TEST_ASSERT_EQUAL_UINT8(8, applied_difficulty);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 2.95f, applied_voltage);
     TEST_ASSERT_TRUE(state.ASIC_initalized);
     TEST_ASSERT_EQUAL_UINT32(0, serial_calls);
+    TEST_ASSERT_EQUAL_UINT32(2, transport_clears);
 }
 
 TEST_CASE("Shared power falls back to ASIC reset when board shutdown fails", "[asic][power][shared]")
@@ -249,8 +251,12 @@ TEST_CASE("Startup sequencing follows the ASIC capability independently of its I
 {
     AsicConfig asic = ASIC_BM1370;
     asic.driver_managed_startup = true;
+    asic.startup_voltage_mv = 1050;
     fixture(asic);
+    saved_voltage = 1250;
     TEST_ASSERT_EQUAL_UINT8(4, shared_initialize(&state, ASIC_INIT_COLD_BOOT, 0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.05f, pre_init_voltage);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.25f, applied_voltage);
     TEST_ASSERT_EQUAL_UINT32(0, serial_calls);
     TEST_ASSERT_EQUAL_UINT32(0, resets);
     TEST_ASSERT_EQUAL_UINT32(1, clock_writes);

@@ -8,6 +8,7 @@ typedef struct GlobalState GlobalState;
 typedef struct DeviceConfig DeviceConfig;
 
 typedef struct FanDriver {
+    esp_err_t (*init)(const DeviceConfig *config);
     esp_err_t (*set_percent)(float percent);
     uint16_t (*get_rpm)(void);
 } FanDriver;

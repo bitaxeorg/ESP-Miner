@@ -1,4 +1,4 @@
-#include "bzm/gpio.h"
+#include "bonanza_gpio.h"
 #include <math.h>
 #include <pthread.h>
 #include "driver/gpio.h"
@@ -18,7 +18,7 @@ static const char *TAG = "bonanza_gpio";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static pthread_mutex_t fan_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool ready, pwm_ready, pins_bound, fan_stop_pending;
-static BzmPins pins;
+static BonanzaPins pins;
 static bzm_control_fault_t fault;
 static int64_t tach_window_start_us, tach_sample_us;
 static uint32_t tach_edges;
@@ -128,7 +128,7 @@ static void monitor(void *arg)
     try_flush_fan_stop();
 }
 
-esp_err_t bzm_gpio_init(const BzmPins *pin_config)
+esp_err_t bonanza_gpio_init(const BonanzaPins *pin_config)
 {
     if (pin_config == NULL) return ESP_ERR_INVALID_ARG;
     const gpio_num_t required[] = {pin_config->asic_reset, pin_config->asic_trip, pin_config->fan_pwm,
@@ -271,9 +271,9 @@ static esp_err_t safety_command(enum command command, bzm_control_status_t *stat
     return err;
 }
 
-esp_err_t bzm_gpio_get_safety_status(bzm_control_status_t *s) { return safety_command(STATUS, s); }
-esp_err_t bzm_gpio_safe_off(bzm_control_status_t *s) { return safety_command(SAFE_OFF, s); }
-esp_err_t bzm_gpio_clear_safety_fault(bzm_control_status_t *s) { return safety_command(CLEAR, s); }
+esp_err_t bonanza_gpio_get_safety_status(bzm_control_status_t *s) { return safety_command(STATUS, s); }
+esp_err_t bonanza_gpio_safe_off(bzm_control_status_t *s) { return safety_command(SAFE_OFF, s); }
+esp_err_t bonanza_gpio_clear_safety_fault(bzm_control_status_t *s) { return safety_command(CLEAR, s); }
 
 static esp_err_t set_output(gpio_num_t pin, bool enabled)
 {
@@ -359,13 +359,13 @@ static esp_err_t apply_fan_percent(uint8_t requested)
     return err;
 }
 
-esp_err_t bzm_gpio_set_5v_enabled(bool enabled)
+esp_err_t bonanza_gpio_set_5v_enabled(bool enabled)
 {
     esp_err_t err = set_output(pins.enable_5v, enabled);
     flush_fan_stop();
     return err;
 }
-esp_err_t bzm_gpio_set_asic_reset(bool high)
+esp_err_t bonanza_gpio_set_asic_reset(bool high)
 {
     if (!ready) return ESP_ERR_INVALID_STATE;
     pthread_mutex_lock(&fan_lock);
@@ -383,14 +383,14 @@ esp_err_t bzm_gpio_set_asic_reset(bool high)
     pthread_mutex_unlock(&fan_lock);
     return err;
 }
-esp_err_t bzm_gpio_set_core_enabled(bool enabled)
+esp_err_t bonanza_gpio_set_core_enabled(bool enabled)
 {
     esp_err_t err = set_output(pins.core_enable, enabled);
     flush_fan_stop();
     return err;
 }
 
-esp_err_t bzm_gpio_set_fan_percent(float percent)
+esp_err_t bonanza_gpio_set_fan_percent(float percent)
 {
     if (!isfinite(percent) || percent < 0 || percent > 1) return ESP_ERR_INVALID_ARG;
     if (!ready) return ESP_ERR_INVALID_STATE;
@@ -402,7 +402,7 @@ esp_err_t bzm_gpio_set_fan_percent(float percent)
     return err;
 }
 
-esp_err_t bzm_gpio_get_fan_rpm(uint16_t *rpm)
+esp_err_t bonanza_gpio_get_fan_rpm(uint16_t *rpm)
 {
     if (rpm == NULL) return ESP_ERR_INVALID_ARG;
     *rpm = 0;

@@ -27,6 +27,7 @@ float ASIC_get_min_frequency(GlobalState * GLOBAL_STATE);
 void ASIC_set_frequency(GlobalState * GLOBAL_STATE);
 float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t version_mask);
 void ASIC_read_registers(GlobalState * GLOBAL_STATE);
+bool ASIC_has_driver_hashrate(const GlobalState *state);
 bool ASIC_sample_hashrate(GlobalState *state, float *interval_hashrate, float *current_hashrate);
 float ASIC_get_temperature(GlobalState *state);
 esp_err_t ASIC_get_asic_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
@@ -36,5 +37,8 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
 void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power);
 void ASIC_clear_work(GlobalState * GLOBAL_STATE);
 void ASIC_init_job_slots(GlobalState * GLOBAL_STATE);
+void ASIC_clear_transport(GlobalState * GLOBAL_STATE);
+bool ASIC_is_running(GlobalState * GLOBAL_STATE);
+bool ASIC_hold_reset(GlobalState * GLOBAL_STATE);
 
 #endif // ASIC_H

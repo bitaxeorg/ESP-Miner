@@ -17,7 +17,7 @@
 #define BZM_get_hashrate_measurement adapter_test_hashrate_measurement
 #define BZM_get_state adapter_test_get_state
 #define BZM_hold_reset adapter_test_hold_reset
-#define BZM_publish_hardware_fault adapter_test_publish_fault
+#define BZM_DRIVER_OPS adapter_test_driver_ops
 
 #define bzm_platform_esp_init adapter_mock_platform_init
 #define BZM_SERIAL_set_pins adapter_mock_uart_pins

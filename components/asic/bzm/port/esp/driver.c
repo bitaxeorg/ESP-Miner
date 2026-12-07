@@ -1,18 +1,15 @@
 #include "bzm/driver.h"
-#include "bzm/control.h"
+#include "bzm/controls.h"
 #include "bzm/runtime.h"
 #include "bzm/esp.h"
 #include "bzm/result.h"
 #include "bzm/serial.h"
+#include "serial.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "global_state.h"
 #include "create_jobs_task.h"
-#include <pthread.h>
-#include <stdio.h>
-
-static pthread_mutex_t fault_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static bool can_submit(void *context)
 {
@@ -20,28 +17,15 @@ static bool can_submit(void *context)
     return state->ASIC_initalized && !state->SYSTEM_MODULE.mining_paused &&
            !state->SYSTEM_MODULE.hardware_fault && !state->SYSTEM_MODULE.pools_unavailable;
 }
-void BZM_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
-                                const char **asic_status, const char *reason)
-{
-    if (hardware_fault == NULL || fault_msg == NULL || fault_msg_size == 0) return;
-    pthread_mutex_lock(&fault_lock);
-    if (!__atomic_load_n(hardware_fault, __ATOMIC_ACQUIRE)) {
-        snprintf(fault_msg, fault_msg_size, "%s", reason != NULL ? reason : "BZM hardware fault");
-        if (asic_status != NULL) *asic_status = fault_msg;
-        __atomic_store_n(hardware_fault, true, __ATOMIC_RELEASE);
-    } else if (asic_status != NULL && *asic_status == NULL) {
-        *asic_status = fault_msg;
-    }
-    pthread_mutex_unlock(&fault_lock);
-}
 static void report_fault(void *context, const char *reason)
 {
     GlobalState *state = context;
     if (state == NULL) return;
-    BZM_publish_hardware_fault(&state->SYSTEM_MODULE.hardware_fault,
-                               state->SYSTEM_MODULE.hardware_fault_msg,
-                               sizeof(state->SYSTEM_MODULE.hardware_fault_msg),
-                               &state->SYSTEM_MODULE.asic_status, reason);
+    ASIC_publish_hardware_fault(&state->SYSTEM_MODULE.hardware_fault,
+                                state->SYSTEM_MODULE.hardware_fault_msg,
+                                sizeof(state->SYSTEM_MODULE.hardware_fault_msg),
+                                &state->SYSTEM_MODULE.asic_status,
+                                reason != NULL ? reason : "BZM hardware fault");
 }
 static void frequency_changed(void *context, float actual_mhz)
 {
@@ -125,7 +109,7 @@ void BZM_set_difficulty(GlobalState *state, uint8_t difficulty_power)
         bzm_control_status_t safety = {0};
         bool clean_stop = !bzm_driver_has_io_fault() &&
             (!bzm_driver_get_state(&asic) || !asic.running) &&
-            BZM_control_get_safety_status(&safety) == ESP_OK &&
+            bzm_control_get_safety_status(&safety) == BZM_OK &&
             safety.valid && safety.fault == BZM_CONTROL_FAULT_NONE;
         if (!clean_stop) {
             report_fault(state, "BZM difficulty update failed");
@@ -179,3 +163,47 @@ bool BZM_get_hashrate_measurement(GlobalState *state, uint8_t asic_nr,
 int BZM_set_max_baud(void) { return bzm_driver_set_max_baud(); }
 bool BZM_get_state(bzm_bringup_state_t *state) { return bzm_driver_get_state(state); }
 bool BZM_hold_reset(void) { return bzm_driver_hold_reset(); }
+
+static int bzm_ops_set_max_baud(GlobalState *state) { (void)state; return BZM_set_max_baud(); }
+static float bzm_ops_job_frequency_ms(GlobalState *state, uint32_t version_mask)
+{
+    (void)version_mask;
+    return (float)BZM_job_frequency_ms(state);
+}
+static bool bzm_ops_get_domain_measurement(GlobalState *state, uint8_t asic_nr, uint8_t domain_nr,
+                                           uint64_t *time_us, float *hashrate)
+{
+    (void)domain_nr;
+    return BZM_get_hashrate_measurement(state, asic_nr, time_us, hashrate);
+}
+static void bzm_ops_clear_work(GlobalState *state) { (void)BZM_clear_work(state); }
+static void bzm_ops_clear_transport(GlobalState *state)
+{
+    (void)state;
+    if (SERIAL_is_initialized()) SERIAL_clear_buffer();
+}
+static bool bzm_ops_is_running(GlobalState *state)
+{
+    (void)state;
+    bzm_bringup_state_t asic;
+    return BZM_get_state(&asic) && asic.running;
+}
+static bool bzm_ops_hold_reset(GlobalState *state) { (void)state; return BZM_hold_reset(); }
+
+const AsicDriverOps BZM_DRIVER_OPS = {
+    .init = BZM_init,
+    .process_work = BZM_process_work,
+    .set_max_baud = bzm_ops_set_max_baud,
+    .send_work = BZM_submit_job,
+    .set_frequency = BZM_set_frequency,
+    .get_job_frequency_ms = bzm_ops_job_frequency_ms,
+    .sample_hashrate = BZM_sample_hashrate,
+    .get_asic_measurement = BZM_get_hashrate_measurement,
+    .get_domain_measurement = bzm_ops_get_domain_measurement,
+    .read_temperature = BZM_read_temperature,
+    .set_difficulty = BZM_set_difficulty,
+    .clear_work = bzm_ops_clear_work,
+    .clear_transport = bzm_ops_clear_transport,
+    .is_running = bzm_ops_is_running,
+    .hold_reset = bzm_ops_hold_reset,
+};

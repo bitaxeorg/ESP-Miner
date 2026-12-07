@@ -10,14 +10,15 @@ static int vcore_gpio_level(gpio_num_t pin);
 #define gpio_get_level vcore_gpio_level
 #define BONANZA_VCORE_init test_vcore_init
 #define BONANZA_VCORE_set_voltage test_vcore_set_voltage
-#define BZM_control_init vcore_control_init
-#define BZM_control_set_5v_enabled vcore_set_5v
-#define BZM_control_set_core_enabled vcore_set_core
-#define BZM_control_safe_off vcore_safe_off
-#define BZM_control_get_safety_status vcore_safety_status
-#define BZM_control_clear_safety_fault vcore_clear_fault
-#define BZM_hold_reset vcore_hold_reset
-#define BZM_get_state vcore_asic_state
+#define BONANZA_control_init vcore_control_init
+#define BONANZA_control_set_5v_enabled vcore_set_5v
+#define BONANZA_control_set_core_enabled vcore_set_core
+#define BONANZA_control_safe_off vcore_safe_off
+#define BONANZA_control_get_safety_status vcore_safety_status
+#define BONANZA_control_clear_safety_fault vcore_clear_fault
+#define ASIC_hold_reset vcore_hold_reset
+#define ASIC_is_running vcore_asic_running
+#define VCORE_get_tps546_config vcore_tps_config
 #define TPS546_init vcore_tps_init
 #define TPS546_set_vout vcore_tps_set
 #define TPS546_clear_faults vcore_tps_clear_faults
@@ -39,7 +40,7 @@ static unsigned rail_starts, voltage_writes, fault_clears, tps_fault_clears;
 static char operations[64];
 static unsigned operation_count;
 static GlobalState state;
-static BzmPins configured_pins;
+static BonanzaPins configured_pins;
 
 static void record_operation(char operation)
 {
@@ -48,10 +49,11 @@ static void record_operation(char operation)
     operations[operation_count] = '\0';
 }
 
-esp_err_t vcore_control_init(const char *version, const BzmPins *pins)
+esp_err_t vcore_control_init(const char *version, const BonanzaPins *pins, bool release_uart0_pins)
 {
     TEST_ASSERT_EQUAL_STRING("1004", version);
-    TEST_ASSERT_EQUAL_PTR(state.DEVICE_CONFIG.pins.bzm, pins);
+    TEST_ASSERT_EQUAL_PTR(state.DEVICE_CONFIG.pins.bonanza, pins);
+    TEST_ASSERT_EQUAL(state.DEVICE_CONFIG.pins.release_uart0_pins, release_uart0_pins);
     return pins != NULL ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 esp_err_t vcore_set_5v(bool enabled)
@@ -92,14 +94,19 @@ esp_err_t vcore_clear_fault(bzm_control_status_t *status)
     ++fault_clears;
     return fail_fault_clear ? ESP_ERR_TIMEOUT : ESP_OK;
 }
-bool vcore_hold_reset(void)
+bool vcore_hold_reset(GlobalState *s)
 {
+    (void)s;
     record_operation('R');
     if (fail_reset) return false;
     asic_running = false;
     return true;
 }
-bool vcore_asic_state(bzm_bringup_state_t *asic) { *asic = (bzm_bringup_state_t){.running = asic_running}; return true; }
+bool vcore_asic_running(GlobalState *s) { (void)s; return asic_running; }
+TPS546_CONFIG vcore_tps_config(const FamilyConfig *family)
+{
+    return family && family->tps546_config ? *family->tps546_config : TPS546_CONFIG_BONANZA_1004;
+}
 static int vcore_gpio_level(gpio_num_t pin)
 {
     TEST_ASSERT_EQUAL_INT(configured_pins.core_power_good, pin);
@@ -142,7 +149,8 @@ static void fixture(void)
     state.DEVICE_CONFIG.board_model = "1004";
     state.DEVICE_CONFIG.board_version = "1004x";
     configured_pins = BONANZA_1004_CONTROL_PINS;
-    state.DEVICE_CONFIG.pins.bzm = &configured_pins;
+    state.DEVICE_CONFIG.pins.bonanza = &configured_pins;
+    state.DEVICE_CONFIG.pins.release_uart0_pins = true;
     state.DEVICE_CONFIG.TPS546 = true;
     core_enabled = five_volt_enabled = asic_running = fail_pgood = false;
     trip_latched = false;
@@ -156,7 +164,7 @@ static void fixture(void)
     pgood_sticky_polls = 0;
     rail_voltage = 0;
     rail_starts = voltage_writes = fault_clears = tps_fault_clears = operation_count = 0;
-    TEST_ASSERT_EQUAL(ESP_OK, test_vcore_init(&state, TPS546_CONFIG_BONANZA_1004));
+    TEST_ASSERT_EQUAL(ESP_OK, test_vcore_init(&state));
     operation_count = 0;
     operations[0] = '\0';
 }
@@ -307,8 +315,8 @@ TEST_CASE("Bonanza power validation uses the configured PGOOD pin", "[asic][bona
 TEST_CASE("Bonanza power initialization rejects absent control pins before enabling rails", "[asic][bonanza][vcore]")
 {
     fixture();
-    state.DEVICE_CONFIG.pins.bzm = NULL;
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, test_vcore_init(&state, TPS546_CONFIG_BONANZA_1004));
+    state.DEVICE_CONFIG.pins.bonanza = NULL;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, test_vcore_init(&state));
     TEST_ASSERT_EQUAL_UINT32(0, operation_count);
     TEST_ASSERT_EQUAL_UINT32(0, rail_starts);
     TEST_ASSERT_EQUAL_UINT32(0, voltage_writes);
