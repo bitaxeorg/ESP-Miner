@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { HttpClient, provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 import { of } from 'rxjs';
 
 import { FormControl } from '@angular/forms';
@@ -41,8 +40,7 @@ describe('SwarmComponent', () => {
         TooltipTextIconComponent
       ],
       providers: [
-        provideHttpClient(),
-        provideToastr()
+        provideHttpClient()
       ]
     });
 

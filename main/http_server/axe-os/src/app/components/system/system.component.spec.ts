@@ -2,7 +2,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { SystemComponent } from './system.component';
 import { provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 
 describe('SystemComponent', () => {
   let component: SystemComponent;
@@ -11,7 +10,7 @@ describe('SystemComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [SystemComponent],
-      providers: [provideHttpClient(), provideToastr()]
+      providers: [provideHttpClient()]
     })
       .compileComponents();
 

@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Observable, Subject, combineLatest, shareReplay, first, takeUntil, map } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
-import { ToastrService } from 'ngx-toastr';
+import { ToastService } from '../../services/toast.service';
 import { SystemApiService } from 'src/app/services/system.service';
 import { LiveDataService } from 'src/app/services/live-data.service';
 import { LoadingService } from 'src/app/services/loading.service';
@@ -43,7 +43,7 @@ export class SystemComponent implements OnInit, OnDestroy {
     private systemService: SystemApiService,
     private liveDataService: LiveDataService,
     private loadingService: LoadingService,
-    private toastr: ToastrService,
+    private toastr: ToastService,
   ) {
     this.isConnected$ = this.liveDataService.connected$;
     

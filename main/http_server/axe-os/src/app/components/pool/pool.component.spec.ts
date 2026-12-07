@@ -3,7 +3,6 @@ import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { PoolComponent } from './pool.component';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 import { provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
 import { SystemApiService } from 'src/app/services/system.service';
@@ -84,7 +83,6 @@ describe('PoolComponent', () => {
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         provideHttpClient(),
-        provideToastr(),
         provideRouter([]),
         { provide: LiveDataService, useValue: liveDataMock },
         { provide: SystemApiService, useValue: systemServiceSpy }

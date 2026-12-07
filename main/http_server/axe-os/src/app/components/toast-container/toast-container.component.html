@@ -1,0 +1,55 @@
+<div
+  class="fixed bottom-4 right-4 z-[9999] flex flex-col gap-2.5 w-80 max-w-[calc(100vw-2rem)] pointer-events-none"
+  role="region"
+  aria-label="Notifications"
+  aria-live="polite"
+>
+  @for (toast of toastService.toasts(); track toast.toastId) {
+    <div
+      class="toast-enter pointer-events-auto relative overflow-hidden rounded-lg shadow-lg text-white px-4 py-3 flex items-start gap-3 transition-opacity duration-200"
+      [class.cursor-pointer]="toast.tapToDismiss"
+      [class.bg-green-700]="toast.type === 'success'"
+      [class.bg-red-700]="toast.type === 'error'"
+      [class.bg-amber-600]="toast.type === 'warning'"
+      [class.bg-sky-700]="toast.type === 'info'"
+      (click)="onToastClick(toast)"
+      (mouseenter)="toastService.pauseTimer(toast.toastId)"
+      (mouseleave)="toastService.resumeTimer(toast)"
+      role="alert"
+    >
+      <i
+        class="pi text-lg mt-0.5 shrink-0"
+        [class.pi-check-circle]="toast.type === 'success'"
+        [class.pi-times-circle]="toast.type === 'error'"
+        [class.pi-exclamation-triangle]="toast.type === 'warning'"
+        [class.pi-info-circle]="toast.type === 'info'"
+      ></i>
+      <div class="flex-1 min-w-0">
+        @if (toast.title) {
+          <div class="font-semibold text-sm leading-snug break-words">{{ toast.title }}</div>
+        }
+        @if (toast.message) {
+          <div class="text-sm leading-snug break-words opacity-95">{{ toast.message }}</div>
+        }
+      </div>
+      @if (toast.closeButton) {
+        <button
+          type="button"
+          class="text-white/80 hover:text-white leading-none p-0.5 shrink-0 cursor-pointer"
+          aria-label="Close notification"
+          (click)="onCloseClick($event, toast.toastId)"
+        >
+          <i class="pi pi-times text-xs"></i>
+        </button>
+      }
+      @if (toast.progressBar) {
+        <div class="absolute bottom-0 left-0 right-0 h-1 bg-black/25">
+          <div
+            class="h-full bg-white/80 transition-[width] duration-200"
+            [style.width.%]="toast.progress"
+          ></div>
+        </div>
+      }
+    </div>
+  }
+</div>

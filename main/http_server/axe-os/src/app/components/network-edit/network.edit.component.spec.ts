@@ -2,7 +2,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { NetworkEditComponent } from './network.edit.component';
 import { provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 import { DialogService } from 'src/app/services/dialog.service';
 
 describe('NetworkEditComponent', () => {
@@ -12,7 +11,7 @@ describe('NetworkEditComponent', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       imports: [NetworkEditComponent],
-      providers: [provideHttpClient(), provideToastr(), DialogService]
+      providers: [provideHttpClient(), DialogService]
     });
     fixture = TestBed.createComponent(NetworkEditComponent);
     component = fixture.componentInstance;

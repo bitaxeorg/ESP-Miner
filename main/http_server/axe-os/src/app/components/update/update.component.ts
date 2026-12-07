@@ -2,7 +2,7 @@ import { Component, ViewChild, ElementRef } from '@angular/core';
 import { Observable, map, switchMap, catchError, of } from 'rxjs';
 import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
-import { ToastrService } from 'ngx-toastr';
+import { ToastService } from '../../services/toast.service';
 import { GithubUpdateService } from 'src/app/services/github-update.service';
 import { SystemApiService } from 'src/app/services/system.service';
 import { LiveDataService } from 'src/app/services/live-data.service';
@@ -61,7 +61,7 @@ export class UpdateComponent {
   constructor(
     private systemService: SystemApiService,
     private liveDataService: LiveDataService,
-    private toastrService: ToastrService,
+    private toastrService: ToastService,
     private githubUpdateService: GithubUpdateService,
     private localStorageService: LocalStorageService,
   ) {
