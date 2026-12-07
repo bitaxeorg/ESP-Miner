@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { Component, Input, OnInit, OnDestroy, OnChanges, SimpleChanges } from '@angular/core';
 import { FormBuilder, FormGroup, FormControl, Validators, ReactiveFormsModule } from '@angular/forms';
-import { ToastrService } from 'ngx-toastr';
+import { ToastService } from '../../services/toast.service';
 import { forkJoin, startWith, Subject, takeUntil, pairwise, BehaviorSubject, Observable, first } from 'rxjs';
 import { LoadingService } from 'src/app/services/loading.service';
 import { LiveDataService } from 'src/app/services/live-data.service';
@@ -63,7 +63,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
     private fb: FormBuilder,
     private systemService: SystemApiService,
     private liveDataService: LiveDataService,
-    private toastr: ToastrService,
+    private toastr: ToastService,
     private loadingService: LoadingService,
     private route: ActivatedRoute,
   ) {
