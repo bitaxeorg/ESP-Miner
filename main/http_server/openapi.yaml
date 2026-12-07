@@ -107,6 +107,17 @@ components:
           description: Pool NVS slot index (0 to 7)
           minimum: 0
           maximum: 7
+    Theme:
+      type: object
+      properties:
+        colorScheme:
+          type: string
+          description: Web interface color scheme
+          example: dark
+        primaryColor:
+          type: string
+          description: Web interface primary color as a hex string
+          example: "#F80421"
     SharesRejectedReason:
       type: object
       required:
@@ -300,6 +311,9 @@ components:
         - nominalVoltage
         - overheat_mode
         - overclockEnabled
+        - isFirmwareUpdate
+        - firmwareUpdatePercent
+        - firmwareUpdateStatus
         - primaryPoolIndex
         - secondaryPoolIndex
         - useFallbackStratum
@@ -393,10 +407,10 @@ components:
           description: Hardware board version
         coreVoltage:
           type: number
-          description: Configured ASIC core voltage
+          description: Configured ASIC core voltage in millivolts
         coreVoltageActual:
           type: number
-          description: Actual measured ASIC core voltage
+          description: Actual measured ASIC core voltage in millivolts
         current:
           type: number
           description: Current draw in milliamps
@@ -545,19 +559,29 @@ components:
           description: Fan speed when auto fan speed is disabled
         maxPower:
           type: integer
-          description: Maxmium power draw of the board in watts
+          description: Maximum power draw of the board in watts
         minFanSpeed:
           type: integer
           description: Minimum fan speed percentage when using auto fan control
         nominalVoltage:
           type: integer
-          description: Nominal board voltage
+          description: Nominal board voltage in volts
         overheat_mode:
           type: number
           description: Overheat protection mode
         overclockEnabled:
           type: integer
           description: Set custom voltage/frequency in AxeOS
+        isFirmwareUpdate:
+          type: integer
+          description: Whether a firmware update is currently in progress (0=no, 1=yes)
+          enum: [0, 1]
+        firmwareUpdatePercent:
+          type: integer
+          description: Firmware update progress percentage (0-100)
+        firmwareUpdateStatus:
+          type: string
+          description: Firmware update status message
         useCustomWWW:
           type: integer
           description: Whether to serve files from the SPIFFS www partition instead of the embedded Web UI (0=embedded, 1=custom/SPIFFS)
@@ -699,7 +723,7 @@ components:
           description: AxeOS version
         voltage:
           type: number
-          description: Input voltage
+          description: Input voltage in millivolts
         vrTemp:
           type: number
           description: Voltage regulator temperature
@@ -1071,8 +1095,8 @@ components:
             - 450
         rotation:
           type: integer
-          description: Whether to rotate the screen orientation (0, 90, 180, 270 degrees)
-          enum: [0, 1]
+          description: Screen rotation setting in degrees (0, 90, 180, 270)
+          enum: [0, 90, 180, 270]
           examples:
             - 0
         overheat_mode:
@@ -1468,6 +1492,69 @@ paths:
         '500':
           description: Internal server error
 
+  /api/system/pools/{index}:
+    parameters:
+      - name: index
+        in: path
+        required: true
+        description: Pool NVS slot index (0 to 7)
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 7
+    put:
+      summary: Update a pool slot
+      description: >-
+        Writes the pool configuration for a single slot. `stratumURL`,
+        `stratumPort` and `stratumUser` are required; omitted optional fields
+        are reset to their defaults, so send the full pool object. Send
+        `*****` as `stratumPassword` to keep the stored password. The `id`
+        property is ignored here because the slot comes from the path. The
+        stratum connection is restarted when the stored configuration changes.
+      operationId: updateSystemPool
+      tags:
+        - system
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pool'
+      responses:
+        '200':
+          description: Pool updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          description: Invalid pool index, request length, JSON or pool configuration
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '500':
+          description: Internal server error
+    delete:
+      summary: Clear a pool slot
+      description: >-
+        Clears the pool configuration stored in a slot. Slots 0 and 1 cannot
+        be cleared.
+      operationId: deleteSystemPool
+      tags:
+        - system
+      responses:
+        '200':
+          description: Pool cleared successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          description: Invalid pool index, or slot 0 or 1 was requested
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '500':
+          description: Internal server error
+
   /api/system/OTA:
     post:
       summary: Update system firmware
@@ -1527,3 +1614,54 @@ paths:
           description: OTA is locked; briefly press the BOOT button to unlock for 120 seconds
         '500':
           description: Internal server error
+
+  /api/theme:
+    get:
+      summary: Get web interface theme
+      description: Returns the color scheme and primary color stored for the web interface
+      operationId: getTheme
+      tags:
+        - system
+      responses:
+        '200':
+          description: Current theme
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Theme'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '500':
+          description: Internal server error
+    post:
+      summary: Update web interface theme
+      description: >-
+        Stores the color scheme and/or primary color. Properties that are
+        missing or not strings are left unchanged. The values are stored as
+        sent, without further validation.
+      operationId: updateTheme
+      tags:
+        - system
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Theme'
+      responses:
+        '200':
+          description: Theme stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '400':
+          description: Invalid JSON
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '500':
+          description: Failed to read the request
