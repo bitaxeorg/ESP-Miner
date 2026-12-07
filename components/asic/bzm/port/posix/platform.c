@@ -23,9 +23,11 @@ static void log_message(void *ctx, char level, const char *tag, const char *form
 {
     (void)ctx;
     if (level == 'D' || level == 'V') return;
-    fprintf(stderr, "%c %s: ", level, tag);
+    flockfile(stderr);
+    fprintf(stderr, "%c %s: ", level, tag != NULL ? tag : "");
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
+    funlockfile(stderr);
 }
 
 static bzm_status_t sha256(void *ctx, const uint8_t *data, size_t size, uint8_t digest[32])

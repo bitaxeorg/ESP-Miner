@@ -730,6 +730,21 @@ TEST_CASE("BZM reactor resolves microstate version and timestamp rolling",
     raw.time = 17;
     TEST_ASSERT_FALSE(bzm_reactor_map_result(reactor, &raw, &event));
 
+    /* BIP-310 version_bits must reflect final_version & version_mask even on software-rolled rows. */
+    template.version = 0x20008004;
+    bzm_work_t rolled_work;
+    TEST_ASSERT_EQUAL(BZM_ASSIGN_OK, bzm_reactor_assign(reactor, &template, &rolled_work));
+    bzm_raw_result_t rolled_raw = {
+        .asic_id = 0x1e, .engine_id = rolled_work.engine_id,
+        .status = 8, .nonce = 0x12345678,
+        .sequence_id = (uint8_t)((rolled_work.logical_sequence << 2) | 1),
+        .time = 13, .timestamp_us = 556,
+    };
+    bzm_result_t rolled_event;
+    TEST_ASSERT_TRUE(bzm_reactor_map_result(reactor, &rolled_raw, &rolled_event));
+    TEST_ASSERT_EQUAL_HEX32(rolled_event.final_version & template.version_mask,
+                            rolled_event.version_bits);
+
     free(transport);
     free(reactor);
     delete_store(store);

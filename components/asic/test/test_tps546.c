@@ -77,6 +77,25 @@ static TickType_t tps_ticks(void) { return ticks; }
 #define i2c_master_receive tps_receive
 #define vTaskDelay tps_delay
 #define xTaskGetTickCount tps_ticks
+#define TPS546_init tps_test_init
+#define TPS546_read_mfr_info tps_test_read_mfr_info
+#define TPS546_write_entire_config tps_test_write_entire_config
+#define TPS546_get_frequency tps_test_get_frequency
+#define TPS546_set_frequency tps_test_set_frequency
+#define TPS546_get_temperature tps_test_get_temperature
+#define TPS546_get_vin tps_test_get_vin
+#define TPS546_get_iout tps_test_get_iout
+#define TPS546_get_vout tps_test_get_vout
+#define TPS546_set_vout tps_test_set_vout
+#define TPS546_show_voltage_settings tps_test_show_voltage_settings
+#define TPS546_print_status tps_test_print_status
+#define TPS546_check_phase_currents tps_test_check_phase_currents
+#define TPS546_get_phase_count tps_test_get_phase_count
+#define TPS546_check_status tps_test_check_status
+#define TPS546_clear_faults tps_test_clear_faults
+#define TPS546_get_error_message tps_test_get_error_message
+#define TPS546_log_snapshot tps_test_log_snapshot
+#define TPS546_snapshot_status tps_test_snapshot_status
 #include "main/power/TPS546.c"
 #include "main/power/bonanza_vcore.h"
 

@@ -862,4 +862,13 @@ TEST_CASE("BZM telemetry confirmation rejects stale unchanged ASICs without part
                       bzm_ch2_confirmation_observe(&ch2, &store, &bounds, 3, &culprit, &observed));
     TEST_ASSERT_EQUAL_HEX8(0x14, culprit);
     TEST_ASSERT_EQUAL_UINT8(2, observed);
+
+    /* Asynchronous per-ASIC updates must advance independently and preserve CONTINUOUS. */
+    store.samples[1].timestamp_us = 300;
+    TEST_ASSERT_EQUAL(BZM_CH2_CONFIRMATION_CONTINUOUS,
+                      bzm_ch2_confirmation_observe(&ch2, &store, &bounds, 3, &culprit, &observed));
+    TEST_ASSERT_EQUAL_HEX8(0x14, culprit);
+    TEST_ASSERT_EQUAL_UINT8(3, observed);
+    TEST_ASSERT_EQUAL(BZM_CH2_CONFIRMATION_CONTINUOUS,
+                      bzm_ch2_confirmation_observe(&ch2, &store, &bounds, 3, &culprit, &observed));
 }

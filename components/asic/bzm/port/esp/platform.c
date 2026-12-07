@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "utils.h"
+#include <inttypes.h>
 #include <stdio.h>
 
 static bzm_status_t esp_err_to_bzm(esp_err_t err)
@@ -57,15 +58,15 @@ static bzm_status_t sha256(void *ctx, const uint8_t *data, size_t size, uint8_t 
 static void log_message(void *ctx, char level, const char *tag, const char *format, va_list args)
 {
     (void)ctx;
+    const char *effective_tag = tag != NULL ? tag : "bzm";
     esp_log_level_t severity = level == 'E' ? ESP_LOG_ERROR : level == 'W' ? ESP_LOG_WARN :
                                level == 'I' ? ESP_LOG_INFO : level == 'D' ? ESP_LOG_DEBUG : ESP_LOG_VERBOSE;
+    if (severity > esp_log_level_get(effective_tag)) return;
     char line[256];
-    int n = vsnprintf(line, sizeof(line) - 1, format, args);
+    int n = vsnprintf(line, sizeof(line), format, args);
     if (n < 0) return;
-    size_t len = (size_t)n < sizeof(line) - 1 ? (size_t)n : sizeof(line) - 2;
-    line[len] = '\n';
-    line[len + 1] = '\0';
-    esp_log_write(severity, tag, "%s", line);
+    esp_log_write(severity, effective_tag, "%c (%" PRIu32 ") %s: %s\n",
+                  level, esp_log_timestamp(), effective_tag, line);
 }
 static bzm_status_t serial_init(void *ctx) { (void)ctx; return esp_err_to_bzm(BZM_SERIAL_init()); }
 static bool serial_ready(void *ctx) { (void)ctx; return SERIAL_is_initialized(); }

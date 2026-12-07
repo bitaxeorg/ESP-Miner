@@ -48,5 +48,8 @@ void BZM_set_dispatch_authorizer(bzm_dispatch_authorizer_t authorize, void * con
 void BZM_set_operation_authorizer(bzm_dispatch_authorizer_t authorize, void * context);
 /* Pump the singleton parser; returns emitted frames. */
 size_t BZM_poll(uint16_t timeout_ms);
+/* Atomically publish the first hardware fault message across BZM tasks. */
+void BZM_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
+                                const char **asic_status, const char *reason);
 
 #endif // BZM_DRIVER_H

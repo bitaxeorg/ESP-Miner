@@ -42,6 +42,11 @@ static int transport_write(void *context, const uint8_t *data, size_t size)
     (void)context;
     return bzm_port_serial_send((uint8_t *)data, (int)size, false);
 }
+static bool transport_wait_tx(void *context, uint32_t timeout_ms)
+{
+    (void)context;
+    return bzm_port_serial_wait_tx_done(timeout_ms) == BZM_OK;
+}
 static void transport_clear_rx(void *context)
 {
     (void)context;
@@ -65,6 +70,7 @@ static void transport_unlock_io(void *context)
 const bzm_serial_ops_t bzm_platform_serial_ops = {
     .read = transport_read,
     .write = transport_write,
+    .wait_tx = transport_wait_tx,
     .clear_rx = transport_clear_rx,
     .now_us = transport_now_us,
     .lock = transport_lock_io,

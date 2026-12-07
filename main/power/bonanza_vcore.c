@@ -38,7 +38,7 @@ static const char *TAG = "bonanza_vcore";
 static float minimum_input_voltage;
 esp_err_t BONANZA_VCORE_init(GlobalState *GLOBAL_STATE, TPS546_CONFIG config)
 {
-    ESP_RETURN_ON_ERROR(BZM_control_init(GLOBAL_STATE->DEVICE_CONFIG.board_version, GLOBAL_STATE->DEVICE_CONFIG.pins.bzm),
+    ESP_RETURN_ON_ERROR(BZM_control_init(GLOBAL_STATE->DEVICE_CONFIG.board_model, GLOBAL_STATE->DEVICE_CONFIG.pins.bzm),
                         TAG, "board control initialization failed");
     ESP_RETURN_ON_ERROR(BZM_control_set_5v_enabled(false), TAG, "5 V safe-state failed");
     minimum_input_voltage = config.TPS546_INIT_VIN_OFF;
@@ -174,9 +174,16 @@ static esp_err_t prepare_startup_power(GlobalState *state)
     bzm_control_status_t status;
     esp_err_t err = BZM_control_get_safety_status(&status);
     if (err != ESP_OK) return err;
-    if (!status.valid || status.fault != BZM_CONTROL_FAULT_NONE || state->SYSTEM_MODULE.hardware_fault)
+    if (!status.valid || status.fault != BZM_CONTROL_FAULT_NONE ||
+        __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE))
         return ESP_ERR_INVALID_STATE;
-    if (status.core_enabled && status.five_volt_enabled) return ESP_OK;
+    if (status.core_enabled && status.five_volt_enabled) {
+        if (gpio_get_level(state->DEVICE_CONFIG.pins.bzm->core_power_good) == 0) {
+            ESP_LOGE(TAG, "TPS546 PGOOD is low while rails are enabled");
+            return ESP_FAIL;
+        }
+        return ESP_OK;
+    }
 
     // An active chain with a missing rail must go through shutdown before startup.
     if (state->ASIC_initalized) return ESP_ERR_INVALID_STATE;
@@ -228,12 +235,11 @@ esp_err_t BONANZA_VCORE_set_voltage(GlobalState *state, float volts)
         }
         if (err != ESP_OK) {
             (void)shutdown_power(state);
-            if (!__atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
-                snprintf(state->SYSTEM_MODULE.hardware_fault_msg,
-                         sizeof(state->SYSTEM_MODULE.hardware_fault_msg), "BZM rail configuration failed");
-                state->SYSTEM_MODULE.asic_status = state->SYSTEM_MODULE.hardware_fault_msg;
-                __atomic_store_n(&state->SYSTEM_MODULE.hardware_fault, true, __ATOMIC_RELEASE);
-            }
+            BZM_publish_hardware_fault(&state->SYSTEM_MODULE.hardware_fault,
+                                       state->SYSTEM_MODULE.hardware_fault_msg,
+                                       sizeof(state->SYSTEM_MODULE.hardware_fault_msg),
+                                       &state->SYSTEM_MODULE.asic_status,
+                                       "BZM rail configuration failed");
         }
     }
     pthread_mutex_unlock(&voltage_lock);

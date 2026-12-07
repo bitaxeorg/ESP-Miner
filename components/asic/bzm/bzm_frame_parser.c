@@ -109,6 +109,13 @@ static size_t parse_buffer(bzm_frame_parser_t * parser, uint64_t timestamp_us)
         if (parser->buffered_length < frame_length)
             break;
 
+        if ((bzm_frame_type_t) parser->buffer[1] == BZM_FRAME_NOOP &&
+            memcmp(parser->buffer + BZM_TDM_HEADER_SIZE, "2ZB", BZM_TDM_NOOP_PAYLOAD_SIZE) != 0) {
+            discard_prefix(parser, 1);
+            parser->discarded_bytes++;
+            continue;
+        }
+
         bzm_frame_t frame = {
             .type = (bzm_frame_type_t) parser->buffer[1],
             .asic_id = parser->buffer[0],
@@ -131,6 +138,10 @@ static size_t parse_buffer(bzm_frame_parser_t * parser, uint64_t timestamp_us)
             parser->handler(parser->handler_context, &frame);
         }
     }
+    if (parser->buffered_length == 1 && !valid_wire_asic_id(parser->buffer[0])) {
+        discard_prefix(parser, 1);
+        parser->discarded_bytes++;
+    }
     return emitted;
 }
 
@@ -138,6 +149,8 @@ size_t bzm_frame_parser_feed(bzm_frame_parser_t * parser, const uint8_t * data, 
 {
     if (parser == NULL || (data == NULL && data_length != 0))
         return 0;
+    if (data_length == 0)
+        return parse_buffer(parser, timestamp_us);
 
     size_t emitted = 0;
     for (size_t i = 0; i < data_length; ++i) {

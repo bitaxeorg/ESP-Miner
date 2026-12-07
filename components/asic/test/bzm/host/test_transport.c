@@ -6,9 +6,10 @@
 
 typedef struct {
     uint8_t rx[2048], tx[8192];
-    size_t length, cursor, written, chunk, reads, clears, lock_count, io_errors;
+    size_t length, cursor, written, chunk, reads, clears, wait_tx_calls, lock_count, io_errors;
     uint64_t now;
-    bool locked, short_write, read_error, error_after_data, overlong_read;
+    bool locked, short_write, read_error, error_after_data, overlong_read, wait_tx_fail;
+    size_t clears_at_wait_tx;
 } fixture_t;
 
 static int16_t read_bytes(void *context, uint8_t *data, uint16_t size, uint16_t timeout_ms)
@@ -37,6 +38,14 @@ static int write_bytes(void *context, const uint8_t *data, size_t size)
     return (int)(size - (f->short_write ? 1 : 0));
 }
 
+static bool wait_tx(void *context, uint32_t timeout_ms)
+{
+    fixture_t *f = context;
+    CHECK(!f->locked && timeout_ms > 0);
+    f->clears_at_wait_tx = f->clears;
+    ++f->wait_tx_calls;
+    return !f->wait_tx_fail;
+}
 static void clear_rx(void *context)
 {
     fixture_t *f = context;
@@ -65,7 +74,7 @@ static void unlock(void *context)
     f->locked = false;
 }
 static const bzm_serial_ops_t OPS = {
-    .read = read_bytes, .write = write_bytes, .clear_rx = clear_rx,
+    .read = read_bytes, .write = write_bytes, .wait_tx = wait_tx, .clear_rx = clear_rx,
     .now_us = now_us, .lock = lock, .unlock = unlock,
     .on_io_error = io_error,
 };
@@ -152,7 +161,7 @@ static void test_errors_and_recovery(void)
     size_t reads_before = f.reads;
     CHECK(bzm_serial_probe_noop(&t, 0x0a) == BZM_SERIAL_PROBE_IO_ERROR);
     CHECK(f.reads == reads_before + 1);
-    CHECK(f.io_errors == 1);
+    CHECK(f.io_errors == 3);
     f.read_error = false;
     const uint8_t partial[] = {0x0a, 0x03, 0x11};
     feed(&f, partial, sizeof(partial));
@@ -381,6 +390,91 @@ static void test_probe_malformed_and_broadcast_rejection(void)
     bzm_serial_transport_deinit(&t);
 }
 
+static void test_timeout_tdm_preservation_flush_wait_and_noop_resync(void)
+{
+    /* #3: Register timeout must not call clear_rx and must preserve live TDM telemetry
+     * while discarding an orphaned partial register reply. */
+    bzm_serial_transport_t t;
+    fixture_t f;
+    init(&t, &f);
+    f.chunk = 16;
+    const uint8_t telemetry_then_partial[] = {
+        0x14, 0x0d, 0xc9, 0x00, 0x98, 0x00, 0x60, 0xd0, 0xaa, 0xe2,
+        0x0a, 0x03, 0x11,
+    };
+    feed(&f, telemetry_then_partial, sizeof(telemetry_then_partial));
+    uint8_t data[4];
+    CHECK(!bzm_serial_read_register(&t, 0x0a, 0xfff, 0, data, sizeof(data)));
+    CHECK(f.clears == 0 && t.io.parser.buffered_length == 0);
+    bzm_telemetry_sample_t sample;
+    CHECK(bzm_serial_get_telemetry(&t, 0x14, &sample));
+    CHECK(sample.valid && sample.pll_locked);
+
+    /* A subsequent telemetry frame queued in RX during a read error is not flushed away. */
+    const uint8_t queued_telemetry[] = {
+        0x28, 0x0d, 0xc9, 0x00, 0x98, 0x00, 0x60, 0xd0, 0xaa, 0xe2,
+    };
+    feed(&f, queued_telemetry, sizeof(queued_telemetry));
+    f.read_error = true;
+    CHECK(!bzm_serial_read_register(&t, 0x0a, 0xfff, 0, data, sizeof(data)));
+    CHECK(f.clears == 0);
+    f.read_error = false;
+    CHECK(bzm_serial_poll(&t, 0).frames_emitted == 1);
+    CHECK(bzm_serial_get_telemetry(&t, 0x28, &sample));
+    CHECK(sample.valid && sample.pll_locked);
+
+    /* #9: Flush must wait for TX completion before clearing RX and fail if wait_tx fails. */
+    t.asic_count = BZM_MAX_ASIC_COUNT;
+    t.engine_count = 1;
+    size_t clears_before = f.clears;
+    size_t waits_before = f.wait_tx_calls;
+    CHECK(bzm_serial_flush(&t));
+    CHECK(f.wait_tx_calls == waits_before + 1);
+    CHECK(f.clears == clears_before + 1);
+    CHECK(f.clears_at_wait_tx == clears_before);
+    f.wait_tx_fail = true;
+    CHECK(!bzm_serial_flush(&t));
+    f.wait_tx_fail = false;
+
+    /* #10: Coincidental (wire_id, 0x0f) without "2ZB" must resync onto following telemetry. */
+    bzm_serial_transport_deinit(&t);
+    init(&t, &f);
+    const uint8_t bogus_noop_then_telemetry[] = {
+        0x0a, 0x0f,
+        0x1e, 0x0d, 0xc9, 0x00, 0x98, 0x00, 0x60, 0xd0, 0xaa, 0xe2,
+    };
+    CHECK(bzm_serial_transport_ingest_bytes(&t, bogus_noop_then_telemetry,
+                                            sizeof(bogus_noop_then_telemetry), 2000) == 1);
+    CHECK(bzm_serial_get_telemetry(&t, 0x1e, &sample));
+    CHECK(sample.valid && sample.pll_locked);
+
+    /* Broadcast NOOP probe must reject already-addressed NOOP frames (e.g. 0x0a)
+     * and TX write errors must invoke on_io_error. */
+    const uint8_t addressed_noop[] = {0x0a, 0x0f, '2', 'Z', 'B'};
+    f.cursor = 0;
+    f.length = sizeof(addressed_noop);
+    memcpy(f.rx, addressed_noop, sizeof(addressed_noop));
+    CHECK(bzm_serial_probe_noop(&t, BZM_BROADCAST_ASIC) == BZM_SERIAL_PROBE_IO_ERROR);
+
+    const uint8_t broadcast_noop[] = {BZM_BROADCAST_ASIC, 0x0f, '2', 'Z', 'B'};
+    f.cursor = 0;
+    f.length = sizeof(broadcast_noop);
+    memcpy(f.rx, broadcast_noop, sizeof(broadcast_noop));
+    CHECK(bzm_serial_probe_noop(&t, BZM_BROADCAST_ASIC) == BZM_SERIAL_PROBE_RESPONSE);
+
+    size_t io_errors_before = f.io_errors;
+    f.short_write = true;
+    uint8_t tx_val[4] = {1, 2, 3, 4};
+    CHECK(!bzm_serial_write_register_to(&t, 0x0a, 0, 0x10, tx_val, sizeof(tx_val)));
+    CHECK(f.io_errors == io_errors_before + 1);
+    CHECK(!bzm_serial_read_register(&t, 0x0a, 0, 0x10, tx_val, sizeof(tx_val)));
+    CHECK(f.io_errors == io_errors_before + 2);
+    CHECK(bzm_serial_probe_noop(&t, 0x0a) == BZM_SERIAL_PROBE_IO_ERROR);
+    CHECK(f.io_errors == io_errors_before + 3);
+    f.short_write = false;
+    bzm_serial_transport_deinit(&t);
+}
+
 int main(void)
 {
     test_adapter_contract();
@@ -393,6 +487,7 @@ int main(void)
     test_runtime_preserves_nonce_quarters();
     test_multicast_encoding();
     test_probe_malformed_and_broadcast_rejection();
-    puts("BZM host transport: 10 scenarios passed");
+    test_timeout_tdm_preservation_flush_wait_and_noop_resync();
+    puts("BZM host transport: 11 scenarios passed");
     return 0;
 }

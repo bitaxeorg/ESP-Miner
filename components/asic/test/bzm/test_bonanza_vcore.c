@@ -29,6 +29,10 @@ static bool core_enabled, five_volt_enabled, asic_running, fail_pgood;
 static bool trip_latched;
 static bool fail_reset, fail_5v_off, fail_vout_off, fail_core_off, fail_fault_clear, fail_runtime_write;
 static uint16_t latched_status_word;
+static uint8_t snapshot_operation;
+static float snapshot_vout_cmd_offset, snapshot_read_vout_offset, snapshot_vin;
+static int snapshot_temp1;
+static esp_err_t snapshot_error;
 static unsigned pgood_sticky_polls;
 static float rail_voltage;
 static unsigned rail_starts, voltage_writes, fault_clears, tps_fault_clears;
@@ -123,8 +127,11 @@ esp_err_t vcore_tps_clear_faults(void)
 }
 esp_err_t vcore_tps_status(TPS546_StatusSnapshot *snapshot)
 {
-    *snapshot = (TPS546_StatusSnapshot){.status_word = latched_status_word, .operation = 0x80,
-        .vout_command = rail_voltage, .read_vout = rail_voltage, .read_vin = 12, .read_temp1 = 40};
+    if (snapshot_error != ESP_OK) return snapshot_error;
+    *snapshot = (TPS546_StatusSnapshot){.status_word = latched_status_word, .operation = snapshot_operation,
+        .vout_command = rail_voltage + snapshot_vout_cmd_offset,
+        .read_vout = rail_voltage + snapshot_read_vout_offset,
+        .read_vin = snapshot_vin, .read_temp1 = snapshot_temp1};
     return ESP_OK;
 }
 void vcore_tps_log(const TPS546_StatusSnapshot *snapshot) { (void)snapshot; }
@@ -132,7 +139,8 @@ static void fixture(void)
 {
     state = (GlobalState){0};
     state.DEVICE_CONFIG.family = FAMILY_BONANZA;
-    state.DEVICE_CONFIG.board_version = "1004";
+    state.DEVICE_CONFIG.board_model = "1004";
+    state.DEVICE_CONFIG.board_version = "1004x";
     configured_pins = BONANZA_1004_CONTROL_PINS;
     state.DEVICE_CONFIG.pins.bzm = &configured_pins;
     state.DEVICE_CONFIG.TPS546 = true;
@@ -140,6 +148,11 @@ static void fixture(void)
     trip_latched = false;
     fail_reset = fail_5v_off = fail_vout_off = fail_core_off = fail_fault_clear = fail_runtime_write = false;
     latched_status_word = 0;
+    snapshot_operation = 0x80;
+    snapshot_vout_cmd_offset = snapshot_read_vout_offset = 0.0f;
+    snapshot_vin = 12.0f;
+    snapshot_temp1 = 40;
+    snapshot_error = ESP_OK;
     pgood_sticky_polls = 0;
     rail_voltage = 0;
     rail_starts = voltage_writes = fault_clears = tps_fault_clears = operation_count = 0;
@@ -323,4 +336,32 @@ TEST_CASE("Bonanza startup clears latched PMBus warnings and waits for PGOOD dis
     TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, test_vcore_set_voltage(&state, 2.8f));
     TEST_ASSERT_EQUAL_UINT32(0, rail_starts);
     TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
+
+    /* Latched brownout (GPIO enables HIGH but PGOOD LOW) must not short-circuit startup. */
+    fixture();
+    core_enabled = five_volt_enabled = true;
+    fail_pgood = true;
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, test_vcore_set_voltage(&state, 2.8f));
+    TEST_ASSERT_FALSE(core_enabled);
+    TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
+}
+
+TEST_CASE("Bonanza power validation rejects bad TPS546 telemetry and status snapshots", "[asic][bonanza][vcore]")
+{
+    for (int fault_case = 0; fault_case < 7; ++fault_case) {
+        fixture();
+        switch (fault_case) {
+        case 0: snapshot_error = ESP_ERR_TIMEOUT; break;
+        case 1: snapshot_operation = 0x00; break;
+        case 2: snapshot_vout_cmd_offset = 0.05f; break;
+        case 3: snapshot_vin = 10.0f; break;
+        case 4: snapshot_read_vout_offset = -0.20f; break;
+        case 5: snapshot_read_vout_offset = 0.20f; break;
+        case 6: snapshot_temp1 = TPS546_INIT_OT_FAULT_LIMIT; break;
+        }
+        TEST_ASSERT_NOT_EQUAL(ESP_OK, test_vcore_set_voltage(&state, 2.8f));
+        TEST_ASSERT_FALSE(core_enabled);
+        TEST_ASSERT_FALSE(five_volt_enabled);
+        TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
+    }
 }

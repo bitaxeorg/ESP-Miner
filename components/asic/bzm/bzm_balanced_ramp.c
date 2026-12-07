@@ -154,10 +154,17 @@ const char * bzm_balanced_ramp_failure_name(bzm_balanced_ramp_failure_t failure)
 bool bzm_balanced_ramp_commit_pair(bzm_balanced_ramp_report_t * ramp, const bzm_balanced_ramp_ops_t * ops, void * ops_context,
                                    uint8_t asic_id, const bzm_engine_pair_t * pair)
 {
+    if (ramp != NULL) {
+        *ramp = (bzm_balanced_ramp_report_t){0};
+    }
+    bzm_engine_pair_t expected_pair;
     if (ramp == NULL || !ops_are_complete(ops) || pair == NULL || !bzm_topology_asic_index(asic_id, NULL) ||
-        pair->pair_index >= BZM_TOPOLOGY_PAIR_COUNT || pair->bottom.stack != BZM_ENGINE_STACK_BOTTOM ||
+        !bzm_topology_balanced_pair_at(pair->pair_index, &expected_pair) ||
+        pair->bottom.stack != BZM_ENGINE_STACK_BOTTOM ||
         pair->top.stack != BZM_ENGINE_STACK_TOP || pair->bottom.stack_index != pair->pair_index ||
-        pair->top.stack_index != pair->pair_index) {
+        pair->top.stack_index != pair->pair_index ||
+        pair->bottom.physical_id != expected_pair.bottom.physical_id ||
+        pair->top.physical_id != expected_pair.top.physical_id) {
         return fail(ramp, BZM_BALANCED_RAMP_FAILURE_ARGUMENT, asic_id, pair != NULL ? pair->bottom.physical_id : 0, 0, 1,
                     0);
     }

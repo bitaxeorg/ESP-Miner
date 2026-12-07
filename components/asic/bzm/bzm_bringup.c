@@ -297,9 +297,14 @@ static bzm_bringup_outcome_t verify_telemetry(const bzm_bringup_ops_t * ops, voi
             active_report->reason == BZM_BRINGUP_REASON_TELEMETRY_UNSAFE && require_clock_locks) {
             const bzm_telemetry_sample_t * sample = bzm_telemetry_store_get(&store, active_report->asic_id);
             bzm_bringup_report_t relaxed_report = {0};
-            confirmable = sample != NULL && !sample->pll_locked &&
-                verify_telemetry_snapshot(&store, snapshot_now_us, configured_after_us, policy, false,
-                                          &relaxed_report) == BZM_BRINGUP_GOOD;
+            if (sample != NULL && !sample->pll_locked) {
+                if (verify_telemetry_snapshot(&store, snapshot_now_us, configured_after_us, policy, false,
+                                              &relaxed_report) == BZM_BRINGUP_GOOD) {
+                    confirmable = true;
+                } else if (relaxed_report.reason != BZM_BRINGUP_REASON_NONE) {
+                    *active_report = relaxed_report;
+                }
+            }
         }
         if (!confirmable)
             return outcome;
@@ -485,10 +490,14 @@ static bzm_bringup_outcome_t bzm_bringup_configure_clocks(bzm_bringup_state_t * 
             uint8_t feedback_register = pll_register(pll, BZM_LOCAL_REG_PLL0_FBDIV);
             uint8_t postdiv_register = pll_register(pll, BZM_LOCAL_REG_PLL0_POSTDIV);
             if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, feedback_register,
-                                BZM_PLL_800_FBDIV) ||
-                !ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, postdiv_register, BZM_PLL_800_POSTDIV)) {
+                                BZM_PLL_800_FBDIV)) {
                 return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, feedback_register,
                                   BZM_PLL_800_FBDIV, 0);
+            }
+            if (!ops->write_u32(ops_context, asic_id, BZM_BRINGUP_CONTROL_ENGINE_ID, postdiv_register,
+                                BZM_PLL_800_POSTDIV)) {
+                return set_report(report, BZM_BRINGUP_REASON_IO, asic_id, pll, postdiv_register,
+                                  BZM_PLL_800_POSTDIV, 0);
             }
         }
         ops->delay_ms(ops_context, 1);
@@ -529,7 +538,7 @@ static bzm_bringup_outcome_t bzm_bringup_configure_clocks(bzm_bringup_state_t * 
                 }
                 locked[pll] = (enable_values[pll] & BZM_PLL_LOCK_MASK) == BZM_PLL_LOCK_MASK;
             }
-            if (!(locked[0] && locked[1])) {
+            if (!(locked[0] && locked[1]) && attempt + 1U < BZM_PLL_LOCK_ATTEMPTS) {
                 ops->delay_ms(ops_context, BZM_PLL_LOCK_POLL_MS);
             }
         }
@@ -664,13 +673,17 @@ static bzm_bringup_outcome_t program_live_frequency_domain(
         pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_POSTDIV);
     if (!ops->write_u32(ops_context, asic_id,
                         BZM_BRINGUP_CONTROL_ENGINE_ID, feedback_register,
-                        target->feedback_divider) ||
-        !ops->write_u32(ops_context, asic_id,
+                        target->feedback_divider)) {
+        return live_frequency_report(
+            report, BZM_BRINGUP_REASON_IO, asic, pll,
+            feedback_register, target->feedback_divider, 0);
+    }
+    if (!ops->write_u32(ops_context, asic_id,
                         BZM_BRINGUP_CONTROL_ENGINE_ID, postdiv_register,
                         target->postdiv_register)) {
         return live_frequency_report(
             report, BZM_BRINGUP_REASON_IO, asic, pll,
-            feedback_register, target->feedback_divider, 0);
+            postdiv_register, target->postdiv_register, 0);
     }
 
     /* Live tuning leaves the PLL enabled and waits 1 ms after changing dividers. */
@@ -690,17 +703,22 @@ static bzm_bringup_outcome_t program_live_broadcast_shortcut(
             pll_register((uint8_t)pll, BZM_LOCAL_REG_PLL0_POSTDIV);
         if (!ops->write_u32(
                 ops_context, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID,
-                feedback_register, target->feedback_divider) ||
-            !ops->write_u32(
-                ops_context, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID,
-                postdiv_register, target->postdiv_register)) {
+                feedback_register, target->feedback_divider)) {
             return live_frequency_report(
                 report, BZM_BRINGUP_REASON_IO,
                 BZM_BRINGUP_ASIC_COUNT, pll, feedback_register,
                 target->feedback_divider, 0);
         }
-        if (ops->delay_ms != NULL) ops->delay_ms(ops_context, 1);
+        if (!ops->write_u32(
+                ops_context, BZM_ALL_ASICS, BZM_BRINGUP_CONTROL_ENGINE_ID,
+                postdiv_register, target->postdiv_register)) {
+            return live_frequency_report(
+                report, BZM_BRINGUP_REASON_IO,
+                BZM_BRINGUP_ASIC_COUNT, pll, postdiv_register,
+                target->postdiv_register, 0);
+        }
     }
+    if (ops->delay_ms != NULL) ops->delay_ms(ops_context, 1);
 
     for (size_t asic = 0; asic < BZM_BRINGUP_ASIC_COUNT; ++asic) {
         for (size_t pll = 0; pll < BZM_BRINGUP_PLL_COUNT; ++pll) {
@@ -715,8 +733,9 @@ static bzm_bringup_outcome_t program_live_broadcast_shortcut(
 static uint32_t report_mhz_u32(float mhz)
 {
     if (!isfinite(mhz) || mhz <= 0.0f) return 0;
-    if (mhz >= (float)UINT32_MAX) return UINT32_MAX;
-    return (uint32_t)lroundf(mhz);
+    if (mhz >= 4294967296.0f) return UINT32_MAX;
+    long long rounded = llroundf(mhz);
+    return rounded >= (long long)UINT32_MAX ? UINT32_MAX : (uint32_t)rounded;
 }
 
 static bzm_bringup_outcome_t live_frequency_domains_step_once(
@@ -849,6 +868,13 @@ bzm_bringup_outcome_t bzm_bringup_live_frequency_domains_step(
                  BZM_BRINGUP_REASON_REGISTER_READBACK);
         if (!transient ||
             attempt + 1 == LIVE_FREQUENCY_TRANSIENT_ATTEMPTS) {
+            if (outcome != BZM_BRINGUP_GOOD && state != NULL &&
+                attempt_report->reason != BZM_BRINGUP_REASON_INVALID_ARGUMENT &&
+                attempt_report->reason != BZM_BRINGUP_REASON_PREREQUISITE) {
+                /* Hardware PLL dividers may have changed before verification
+                 * failed; fail closed so callers cannot reuse stale clocks. */
+                state->running = false;
+            }
             return outcome;
         }
         if (ops != NULL && ops->delay_ms != NULL) {
@@ -903,7 +929,7 @@ static bzm_bringup_outcome_t bzm_bringup_activate_engines(const bzm_bringup_ops_
          * the newly activated pair is electrically safe and clock locked. */
         uint64_t committed_after_us = ops->now_us(ops_context);
         bzm_bringup_outcome_t telemetry_outcome =
-            verify_telemetry(ops, ops_context, telemetry_policy, committed_after_us, true, 30, report);
+            verify_telemetry(ops, ops_context, telemetry_policy, committed_after_us, true, 100, report);
         if (telemetry_outcome != BZM_BRINGUP_GOOD) {
             return telemetry_outcome;
         }

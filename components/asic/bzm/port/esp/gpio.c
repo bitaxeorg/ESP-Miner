@@ -47,7 +47,13 @@ static void flush_fan_stop_locked(void)
         stop = pwm_ready && (fault != BZM_CONTROL_FAULT_NONE || !gpio_get_level(pins.asic_reset));
     }
     portEXIT_CRITICAL(&lock);
-    if (stop) (void)ledc_stop(FAN_MODE, FAN_CHANNEL, 0);
+    if (stop && ledc_stop(FAN_MODE, FAN_CHANNEL, 0) != ESP_OK) {
+        portENTER_CRITICAL(&lock);
+        if (pwm_ready && (fault != BZM_CONTROL_FAULT_NONE || !gpio_get_level(pins.asic_reset))) {
+            fan_stop_pending = true;
+        }
+        portEXIT_CRITICAL(&lock);
+    }
 }
 
 static void flush_fan_stop(void)
@@ -60,6 +66,19 @@ static void flush_fan_stop(void)
     pthread_mutex_lock(&fan_lock);
     flush_fan_stop_locked();
     pthread_mutex_unlock(&fan_lock);
+}
+
+static void try_flush_fan_stop(void)
+{
+    bool pending = false;
+    portENTER_CRITICAL(&lock);
+    pending = fan_stop_pending;
+    portEXIT_CRITICAL(&lock);
+    if (!pending) return;
+    if (pthread_mutex_trylock(&fan_lock) == 0) {
+        flush_fan_stop_locked();
+        pthread_mutex_unlock(&fan_lock);
+    }
 }
 
 static void check_locked(void)
@@ -106,7 +125,7 @@ static void monitor(void *arg)
         tach_window_start_us = tach_sample_us = now;
     }
     portEXIT_CRITICAL(&lock);
-    flush_fan_stop();
+    try_flush_fan_stop();
 }
 
 esp_err_t bzm_gpio_init(const BzmPins *pin_config)
@@ -155,16 +174,22 @@ esp_err_t bzm_gpio_init(const BzmPins *pin_config)
     ESP_RETURN_ON_ERROR(ledc_stop(FAN_MODE, FAN_CHANNEL, 0), TAG, "full fan speed failed");
     fan_stop_pending = false;
     esp_err_t err = ESP_OK;
+    bool trip_intr_set = false;
     bool trip_isr_added = false;
+    bool tach_intr_set = false;
     bool tach_isr_added = false;
     bool timer_created = false;
-    err = gpio_set_intr_type(pins.asic_trip, GPIO_INTR_POSEDGE);
+    /* Keep the trip rising-edge interrupt disabled while reset is held low so
+     * power-up glitches cannot pend an edge across reset release. */
+    err = gpio_set_intr_type(pins.asic_trip, GPIO_INTR_DISABLE);
     if (err != ESP_OK) goto fail;
+    trip_intr_set = true;
     err = gpio_isr_handler_add(pins.asic_trip, trip_isr, NULL);
     if (err != ESP_OK) goto fail;
     trip_isr_added = true;
     err = gpio_set_intr_type(pins.fan_tach, GPIO_INTR_NEGEDGE);
     if (err != ESP_OK) goto fail;
+    tach_intr_set = true;
     err = gpio_isr_handler_add(pins.fan_tach, tach_isr, NULL);
     if (err != ESP_OK) goto fail;
     tach_isr_added = true;
@@ -185,10 +210,14 @@ fail:
     }
     if (tach_isr_added) {
         (void)gpio_isr_handler_remove(pins.fan_tach);
+    }
+    if (tach_intr_set) {
         (void)gpio_set_intr_type(pins.fan_tach, GPIO_INTR_DISABLE);
     }
     if (trip_isr_added) {
         (void)gpio_isr_handler_remove(pins.asic_trip);
+    }
+    if (trip_intr_set) {
         (void)gpio_set_intr_type(pins.asic_trip, GPIO_INTR_DISABLE);
     }
     ESP_LOGE(TAG, "Bonanza GPIO initialization failed: %s", esp_err_to_name(err));
@@ -230,6 +259,9 @@ static esp_err_t safety_command(enum command command, bzm_control_status_t *stat
     }
     status_locked(status);
     portEXIT_CRITICAL(&lock);
+    if (command == SAFE_OFF || status->asic_reset_asserted) {
+        (void)gpio_set_intr_type(pins.asic_trip, GPIO_INTR_DISABLE);
+    }
     flush_fan_stop();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Control command %u rejected: fault=%u trip=%u reset=%u 5v=%u",
@@ -247,6 +279,8 @@ static esp_err_t set_output(gpio_num_t pin, bool enabled)
 {
     if (!ready) return ESP_ERR_INVALID_STATE;
     esp_err_t err;
+    bool arm_trip_intr = false;
+    bool disarm_trip_intr = false;
     portENTER_CRITICAL(&lock);
     check_locked();
     if (enabled && (fault != BZM_CONTROL_FAULT_NONE ||
@@ -255,6 +289,7 @@ static esp_err_t set_output(gpio_num_t pin, bool enabled)
          gpio_get_level(pins.asic_reset) || fan_percent != 100)))) err = ESP_ERR_INVALID_STATE;
     else if (pin == pins.core_enable && !enabled) {
         safe_outputs_locked();
+        disarm_trip_intr = true;
         err = ESP_OK;
     } else {
         err = ESP_OK;
@@ -263,9 +298,31 @@ static esp_err_t set_output(gpio_num_t pin, bool enabled)
         if (err == ESP_OK && !enabled && (pin == pins.asic_reset || pin == pins.enable_5v)) {
             if (pwm_ready) fan_stop_pending = true;
             fan_percent = 100;
+            disarm_trip_intr = true;
+        } else if (err == ESP_OK && enabled && pin == pins.asic_reset) {
+            arm_trip_intr = true;
         }
     }
     portEXIT_CRITICAL(&lock);
+    if (disarm_trip_intr) {
+        (void)gpio_set_intr_type(pins.asic_trip, GPIO_INTR_DISABLE);
+    } else if (arm_trip_intr) {
+        esp_err_t intr_err = gpio_set_intr_type(pins.asic_trip, GPIO_INTR_POSEDGE);
+        portENTER_CRITICAL(&lock);
+        check_locked();
+        if (intr_err != ESP_OK) {
+            safe_outputs_locked();
+            err = intr_err;
+        } else if (fault != BZM_CONTROL_FAULT_NONE) {
+            err = ESP_ERR_INVALID_STATE;
+        }
+        bool tripped = fault != BZM_CONTROL_FAULT_NONE || !gpio_get_level(pins.asic_reset);
+        portEXIT_CRITICAL(&lock);
+        if (tripped) {
+            (void)gpio_set_intr_type(pins.asic_trip, GPIO_INTR_DISABLE);
+            flush_fan_stop();
+        }
+    }
     return err;
 }
 
@@ -277,7 +334,6 @@ static esp_err_t apply_fan_percent(uint8_t requested)
     portENTER_CRITICAL(&lock);
     check_locked();
     if (fault != BZM_CONTROL_FAULT_NONE || !gpio_get_level(pins.asic_reset)) requested = 100;
-    if (err == ESP_OK) fan_stop_pending = false;
     portEXIT_CRITICAL(&lock);
     if (err == ESP_OK) {
         err = requested == 100 ? ledc_stop(FAN_MODE, FAN_CHANNEL, 0) : ledc_update_duty(FAN_MODE, FAN_CHANNEL);
@@ -286,9 +342,12 @@ static esp_err_t apply_fan_percent(uint8_t requested)
             portENTER_CRITICAL(&lock);
             if (fault == BZM_CONTROL_FAULT_NONE && gpio_get_level(pins.asic_reset)) {
                 fan_percent = requested;
+                fan_stop_pending = false;
             } else {
                 fan_percent = 100;
-                if (requested != 100 && pwm_ready) {
+                if (requested == 100) {
+                    fan_stop_pending = false;
+                } else if (pwm_ready) {
                     fan_stop_pending = true;
                     stop_after = true;
                 }

@@ -63,7 +63,7 @@ static void transport_frame_handler(void * context, const bzm_frame_t * frame)
             io->invalid_noop_frames++;
             break;
         }
-        if (!io->noop_pending || (io->noop_asic_id != BZM_BROADCAST_ASIC && io->noop_asic_id != frame->asic_id)) {
+        if (!io->noop_pending || io->noop_asic_id != frame->asic_id) {
             break;
         }
         io->noop_ready = true;
@@ -245,13 +245,21 @@ bool bzm_partition_row_nonce_range(uint8_t asic_id, uint16_t engine_id,
         BZM_MAX_ASIC_COUNT * columns, partition_start, partition_end);
 }
 
+static bool serial_write_all(bzm_serial_transport_t *transport, const uint8_t *bytes, size_t length)
+{
+    if (length == 0) return false;
+    if (transport->ops.write(transport->context, bytes, length) == (int)length) return true;
+    if (transport->ops.on_io_error != NULL) transport->ops.on_io_error(transport->context);
+    return false;
+}
+
 static bool serial_write_register_raw(bzm_serial_transport_t *transport, uint8_t asic_id, uint16_t engine_id, uint8_t offset, const void * data, size_t data_len)
 {
     uint8_t encoded[(32 + 6) * 2];
     if (data_len > 32)
         return false;
     size_t length = bzm_transport_encode_write(asic_id, engine_id, offset, data, data_len, encoded, sizeof(encoded));
-    return length != 0 && transport->ops.write(transport->context, encoded, length) == (int)length;
+    return serial_write_all(transport, encoded, length);
 }
 
 bool bzm_serial_write_register_to(bzm_serial_transport_t * transport, uint8_t asic_id, uint16_t engine_id, uint8_t offset,
@@ -470,7 +478,7 @@ bzm_serial_probe_result_t bzm_serial_probe_noop(bzm_serial_transport_t * transpo
 
     uint8_t request[4];
     size_t request_length = bzm_transport_encode_noop(asic_id, request, sizeof(request));
-    if (request_length == 0 || transport->ops.write(transport->context, request, request_length) != (int)request_length) {
+    if (!serial_write_all(transport, request, request_length)) {
         goto IO_ERROR;
     }
 
@@ -528,7 +536,7 @@ static bool serial_read_register_op(void * context, uint8_t asic_id, uint16_t en
     }
     uint8_t request[12];
     size_t request_length = bzm_transport_encode_read(asic_id, engine_id, offset, data_len, request, sizeof(request));
-    if (request_length == 0 || transport->ops.write(transport->context, request, request_length) != (int)request_length) {
+    if (!serial_write_all(transport, request, request_length)) {
         (void) bzm_serial_cancel_register_reply(transport, asic_id);
         return false;
     }
@@ -548,8 +556,12 @@ static bool serial_read_register_op(void * context, uint8_t asic_id, uint16_t en
         return true;
 
     (void) bzm_serial_cancel_register_reply(transport, asic_id);
-    transport->ops.clear_rx(transport->context);
-    clear_partial_frame(transport);
+    /* Re-parse buffered bytes after cancelling the reservation so any orphaned
+     * partial register reply is discarded without flushing live TDM traffic. */
+    transport_lock(transport);
+    (void) bzm_frame_parser_feed(&transport->io.parser, NULL, 0,
+                                 transport->ops.now_us(transport->context));
+    transport_unlock(transport);
     return false;
 }
 
@@ -615,6 +627,10 @@ bool bzm_serial_flush_authorized(bzm_serial_transport_t * transport,
         bzm_transport_program_flush(
             transport->engine_count,
             serial_register_writer, &writer);
+    if (success && transport->ops.wait_tx != NULL &&
+        !transport->ops.wait_tx(transport->context, 1000)) {
+        success = false;
+    }
     transport->ops.clear_rx(transport->context);
     if (transport->io.initialized)
         reset_io_state(transport, false, false);

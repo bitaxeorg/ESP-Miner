@@ -24,6 +24,7 @@
 #define BZM_set_dispatch_authorizer adapter_test_dispatch_authorizer
 #define BZM_set_operation_authorizer adapter_test_operation_authorizer
 #define BZM_poll adapter_test_poll
+#define BZM_publish_hardware_fault adapter_test_publish_fault
 
 #define bzm_platform_esp_init adapter_mock_platform_init
 #define BZM_SERIAL_set_pins adapter_mock_uart_pins
@@ -170,15 +171,20 @@ TEST_CASE("BZM ESP adapter owns task retry, application callbacks and result con
     TEST_ASSERT_EQUAL_STRING("fixture fault", state.SYSTEM_MODULE.hardware_fault_msg);
     share = (bzm_result_t){
         .job_valid = true, .job = {.ntime = 100, .version = 0x20000000},
-        .final_ntime = 101, .final_version = 0x20002000, .nonce = 42,
+        .final_ntime = 101, .final_version = 0x20002000, .nonce = 42, .engine_id = 0x0123,
     };
     task_result *result = BZM_process_work(&state);
     TEST_ASSERT_NOT_NULL(result);
     TEST_ASSERT_EQUAL_UINT32(101, result->job.ntime);
     TEST_ASSERT_EQUAL_UINT32(100, share.job.ntime);
     TEST_ASSERT_EQUAL_HEX32(0x20002000, result->rolled_version);
+    TEST_ASSERT_EQUAL_UINT16(0x0123, result->core_id);
     state.SYSTEM_MODULE.hardware_fault = false;
+    state.ASIC_initalized = false;
     difficulty_ok = false;
+    BZM_set_difficulty(&state, 10);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
+    state.ASIC_initalized = true;
     BZM_set_difficulty(&state, 10);
     TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
     TEST_ASSERT_EQUAL_STRING("BZM difficulty update failed", state.SYSTEM_MODULE.hardware_fault_msg);

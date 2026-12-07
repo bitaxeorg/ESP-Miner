@@ -978,6 +978,7 @@ TEST_CASE("bzm live ramp reports a PLL that does not relock",
     TEST_ASSERT_EQUAL(BZM_BRINGUP_REASON_PLL_UNLOCKED, report.reason);
     TEST_ASSERT_EQUAL_HEX8(bzm_asic_wire_ids[1], report.asic_id);
     TEST_ASSERT_EQUAL_UINT8(1, report.pll_index);
+    TEST_ASSERT_FALSE(state.running);
     TEST_ASSERT_FLOAT_WITHIN(
         0.001f, 800.0f, state.domain_clock_mhz[1][1]);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 800.0f, state.clock_mhz);
@@ -1211,8 +1212,8 @@ TEST_CASE("BZM production startup preserves the validated hardware sequence", "[
      * and all 472 balanced pair commits plus the final transmit barrier. */
     TEST_ASSERT_EQUAL_HEX32(0x9f6d452e, mock.trace);
     TEST_ASSERT_EQUAL_UINT32(1089, mock.trace_events);
-    TEST_ASSERT_EQUAL_UINT16(3, mock.telemetry_100ms_windows);
-    TEST_ASSERT_EQUAL_UINT16(118, mock.telemetry_30ms_windows);
+    TEST_ASSERT_EQUAL_UINT16(121, mock.telemetry_100ms_windows);
+    TEST_ASSERT_EQUAL_UINT16(0, mock.telemetry_30ms_windows);
     TEST_ASSERT_TRUE(mock.now_us == 1814000);
     TEST_ASSERT_EQUAL_UINT16(112, mock.write_count);
     TEST_ASSERT_TRUE(state.running);

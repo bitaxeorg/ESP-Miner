@@ -93,6 +93,7 @@ static esp_err_t serial_test_uart_install(uart_port_t port, int rx_size, int tx_
     TEST_ASSERT_EQUAL_INT(0, queue_size);
     TEST_ASSERT_NULL(queue);
     TEST_ASSERT_EQUAL_INT(0, flags);
+    installed = true;
     return ESP_OK;
 }
 
@@ -159,12 +160,16 @@ TEST_CASE("Shared serial preserves Bitmain timeout truncation", "[asic][serial]"
 TEST_CASE("BZM UART uses a configured pin copy while Bitmain retains its original pins", "[asic][serial][bzm]")
 {
     fixture();
+    installed = false;
     UartPins pins = {.tx = GPIO_NUM_14, .rx = GPIO_NUM_15};
     TEST_ASSERT_EQUAL(ESP_OK, serial_test_bzm_set_pins(&pins));
     pins.tx = GPIO_NUM_16;
     TEST_ASSERT_EQUAL(ESP_OK, serial_test_bzm_init());
     TEST_ASSERT_EQUAL_INT(14, configured_tx);
     TEST_ASSERT_EQUAL_INT(15, configured_rx);
+    unsigned calls = init_calls;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, serial_test_bzm_init());
+    TEST_ASSERT_EQUAL_UINT32(calls, init_calls);
     TEST_ASSERT_EQUAL(ESP_OK, serial_test_init());
     TEST_ASSERT_EQUAL_INT(17, configured_tx);
     TEST_ASSERT_EQUAL_INT(18, configured_rx);
@@ -173,6 +178,7 @@ TEST_CASE("BZM UART uses a configured pin copy while Bitmain retains its origina
 TEST_CASE("BZM UART rejects missing invalid or changed pins before initialization", "[asic][serial][bzm]")
 {
     fixture();
+    installed = false;
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, serial_test_bzm_init());
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, serial_test_bzm_set_pins(NULL));
     const UartPins invalid[] = {

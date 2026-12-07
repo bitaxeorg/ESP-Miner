@@ -27,6 +27,7 @@ typedef int16_t (*bzm_serial_reader_t)(void *context, uint8_t *data, uint16_t si
 typedef struct {
     bzm_serial_reader_t read;
     int (*write)(void *context, const uint8_t *data, size_t size);
+    bool (*wait_tx)(void *context, uint32_t timeout_ms);
     void (*clear_rx)(void *context);
     uint64_t (*now_us)(void *context);
     void (*lock)(void *context);

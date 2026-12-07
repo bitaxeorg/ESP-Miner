@@ -30,7 +30,7 @@ esp_err_t BZM_SERIAL_set_pins(const UartPins * pins)
 
 esp_err_t BZM_SERIAL_init(void)
 {
-    if (!uart_pins_bound) {
+    if (!uart_pins_bound || SERIAL_is_initialized()) {
         return ESP_ERR_INVALID_STATE;
     }
     ESP_LOGI(TAG, "Initializing serial");
@@ -61,10 +61,9 @@ esp_err_t BZM_SERIAL_init(void)
         return err;
     }
 
-    /* The ESP32-S3 UART FIFO is only 128 bytes. Keep the early threshold even
-     * at the signal-qualified 2 Mbaud bridge rate, so the remaining 96 bytes
-     * absorb bounded interrupt latency before the 32 KiB software ring takes
-     * ownership. */
+    /* The ESP32-S3 UART FIFO is only 128 bytes. Keep the early threshold at
+     * the 5 Mbaud bridge rate so the remaining 96 bytes absorb bounded
+     * interrupt latency before the 32 KiB software ring takes ownership. */
     err = uart_set_rx_full_threshold(UART_NUM_1,
                                      BZM_SERIAL_RX_FIFO_FULL_THRESHOLD);
     if (err != ESP_OK) {
@@ -76,10 +75,16 @@ esp_err_t BZM_SERIAL_init(void)
 
 esp_err_t BZM_SERIAL_set_baud(int baud)
 {
+    if (!SERIAL_is_initialized()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (baud <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     ESP_LOGI(TAG, "Changing UART baud to %i", baud);
 
     // Make sure that we are done writing before setting a new baudrate.
-    esp_err_t err = uart_wait_tx_done(UART_NUM_1, 1000 / portTICK_PERIOD_MS);
+    esp_err_t err = uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(1000));
     if (err != ESP_OK) {
         return err;
     }

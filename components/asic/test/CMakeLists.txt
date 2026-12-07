@@ -13,7 +13,7 @@ idf_component_register(SRC_DIRS "." "bzm"
 # dependencies. These targets must not inherit this test component's private
 # headers or hardware stubs.
 set(BZM_HEADER_CHECK_SOURCES)
-foreach(header board control chain driver frequency power telemetry)
+foreach(header board control chain driver esp frequency power telemetry)
     set(check_source "${CMAKE_CURRENT_BINARY_DIR}/header-checks/${header}.c")
     configure_file("bzm/public_headers/check.c.in" "${check_source}" @ONLY)
     list(APPEND BZM_HEADER_CHECK_SOURCES "${check_source}")

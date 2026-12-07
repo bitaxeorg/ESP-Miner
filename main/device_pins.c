@@ -110,6 +110,8 @@ static esp_err_t device_pins_validate(const DevicePins * pins)
         if (check_pin(pins->bzm->enable_5v, "5 V enable", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
         if (check_pin(pins->bzm->bridge_swclk, "Bridge SWCLK", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
         if (check_pin(pins->bzm->bridge_swdio, "Bridge SWDIO", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(GPIO_NUM_43, "UART0 TX (released)", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(GPIO_NUM_44, "UART0 RX (released)", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
     }
 
     return status;

@@ -48,6 +48,7 @@ typedef struct {
     pthread_mutex_t reactor_lock;
     bool initialized;
     atomic_bool io_failed;
+    atomic_uint_fast32_t shutdown_waiters;
     bool driver_transport_ready;
     bool driver_io_ok;
     bzm_dispatch_authorizer_t driver_operation_authorize;
@@ -79,6 +80,13 @@ static pthread_mutex_t bzm_state_init_lock = PTHREAD_MUTEX_INITIALIZER;
 static inline bzm_driver_state_t *driver_state_load(void)
 {
     return __atomic_load_n(&BZM_STATE, __ATOMIC_ACQUIRE);
+}
+
+static inline bool driver_shutdown_pending(void)
+{
+    bzm_driver_state_t *state = driver_state_load();
+    return state == NULL ||
+           atomic_load_explicit(&state->shutdown_waiters, memory_order_acquire) != 0;
 }
 
 #define REACTOR (BZM_STATE->reactor)
@@ -209,17 +217,30 @@ int bzm_driver_set_max_baud(void)
     return bzm_port_serial_set_baud(BZM_BAUD_RATE) == BZM_OK ? BZM_BAUD_RATE : 0;
 }
 
-static bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
+typedef enum {
+    DRIVER_WORK_SENT,
+    DRIVER_WORK_RETRY,
+    DRIVER_WORK_DROPPED,
+} driver_work_result_t;
+
+static driver_work_result_t driver_send_work_for_epoch(
+    bzm_device_t *state, const asic_job_t *template,
+    bool check_epoch, unsigned expected_epoch)
 {
-    (void) state;
-    if (driver_state_load() == NULL || template == NULL) return false;
+    if (driver_state_load() == NULL || template == NULL) return DRIVER_WORK_DROPPED;
 
     pthread_mutex_lock(&REACTOR_LOCK);
-    if (!INITIALIZED || bzm_driver_has_io_fault() ||
+    if (check_epoch &&
+        (expected_epoch != atomic_load_explicit(&BZM_STATE->work_epoch, memory_order_acquire) ||
+         (state != NULL && state->can_submit != NULL && !state->can_submit(state->context)))) {
+        pthread_mutex_unlock(&REACTOR_LOCK);
+        return DRIVER_WORK_DROPPED;
+    }
+    if (!INITIALIZED || bzm_driver_has_io_fault() || driver_shutdown_pending() ||
         (DRIVER_TRANSPORT_READY && (!DRIVER_BRINGUP.running ||
          !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE)))) {
         pthread_mutex_unlock(&REACTOR_LOCK);
-        return false;
+        return DRIVER_WORK_DROPPED;
     }
     bool results_were_quarantined =
         bzm_reactor_results_quarantined(&REACTOR);
@@ -229,16 +250,17 @@ static bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
     if (status == BZM_ASSIGN_FLUSH_REQUIRED) {
         if (!bzm_reactor_begin_flush(&REACTOR)) {
             bool flush_cancelled = DRIVER_TRANSPORT_READY &&
-                !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE);
+                (driver_shutdown_pending() ||
+                 !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE));
             pthread_mutex_unlock(&REACTOR_LOCK);
             if (flush_cancelled) {
                 BZM_LOGI(TAG,
                          "BZM flush barrier cancelled after dispatch authorization was withdrawn");
-                return false;
+                return DRIVER_WORK_DROPPED;
             }
             atomic_store_explicit(&BZM_STATE->io_failed, true, memory_order_release);
             BZM_LOGE(TAG, "Unable to complete BZM flush barrier");
-            return false;
+            return DRIVER_WORK_RETRY;
         }
         bzm_reactor_finish_flush(&REACTOR);
         // Hardware sequence reuse does not make an already seen share new.
@@ -264,28 +286,38 @@ static bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
     /* Pause and other board transitions withdraw dispatch permission
      * asynchronously so a long engine rotation stops at its next checkpoint.
      * The reactor reports that deliberate cancellation as a transport error;
-     * keep returning false to stop the caller, but do not turn the requested
-     * safe-off transition into a runtime hardware fault. */
+     * keep stopping the caller, but do not turn the requested safe-off
+     * transition into a runtime hardware fault. */
     bool dispatch_cancelled = status != BZM_ASSIGN_OK &&
         DRIVER_TRANSPORT_READY &&
-        !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE);
+        (driver_shutdown_pending() ||
+         !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE));
     pthread_mutex_unlock(&REACTOR_LOCK);
 
+    if (status == BZM_ASSIGN_INVALID) {
+        BZM_LOGW(TAG, "Dropping invalid BZM work template");
+        return DRIVER_WORK_DROPPED;
+    }
     if (status != BZM_ASSIGN_OK) {
         if (dispatch_cancelled) {
             BZM_LOGI(TAG,
                      "BZM work assignment cancelled after dispatch authorization was withdrawn");
-            return false;
+            return DRIVER_WORK_DROPPED;
         }
         atomic_store_explicit(&BZM_STATE->io_failed, true, memory_order_release);
         BZM_LOGE(TAG, "BZM work assignment failed (%d)", status);
-        return false;
+        return DRIVER_WORK_RETRY;
     }
     if (refill_complete) {
         BZM_LOGI(TAG,
                  "BZM multicast row refill complete");
     }
-    return true;
+    return DRIVER_WORK_SENT;
+}
+
+static inline bool driver_send_work(bzm_device_t * state, const asic_job_t * template)
+{
+    return driver_send_work_for_epoch(state, template, false, 0) == DRIVER_WORK_SENT;
 }
 
 bool bzm_driver_clear_work(bzm_device_t * state)
@@ -336,8 +368,9 @@ double bzm_driver_job_frequency_ms(bzm_device_t *state)
         return BZM_IDLE_CHECK_INTERVAL_MS;
     pthread_mutex_lock(&REACTOR_LOCK);
     double interval_ms = BZM_IDLE_CHECK_INTERVAL_MS;
-    if (INITIALIZED && !bzm_driver_has_io_fault() &&
-        (!DRIVER_TRANSPORT_READY || DRIVER_BRINGUP.running)) {
+    if (INITIALIZED && !bzm_driver_has_io_fault() && !driver_shutdown_pending() &&
+        (!DRIVER_TRANSPORT_READY ||
+         (DRIVER_BRINGUP.running && bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE)))) {
         if (REFILL_REMAINING != 0) {
             interval_ms = 0;
         } else {
@@ -375,12 +408,7 @@ static bzm_result_t * driver_receive_result(bzm_device_t * state)
     }
     bool nonce_frame = received && bzm_raw_result_has_valid_nonce(&raw);
     bool mapped = nonce_frame && bzm_reactor_map_result(&REACTOR, &raw, &event);
-    bool duplicate = mapped && result_is_duplicate(&event);
     pthread_mutex_unlock(&REACTOR_LOCK);
-    if (duplicate) {
-        bzm_sleep_ms(1);
-        return NULL;
-    }
     /* The lower-priority Stratum task must be able to acquire REACTOR_LOCK
      * to retire a disconnected pool. Repeated reads followed by an immediate
      * lock reacquisition otherwise starve that transition when the UART is
@@ -485,6 +513,7 @@ static void update_temperature_locked(void)
         bzm_temperature_filter_t *filter = &BZM_STATE->temperature_filters[asic];
         bool valid = sample->asic_id == bzm_asic_wire_ids[asic] && sample->thermal_valid &&
                      isfinite(sample->temperature_c) && sample->temperature_c != -1.0f &&
+                     sample->temperature_c >= -20.0f && sample->temperature_c <= 125.0f &&
                      bzm_telemetry_sample_is_fresh(sample, (uint64_t)now, BZM_TELEMETRY_MAX_AGE_US);
         if (valid) {
             *filter = (bzm_temperature_filter_t){.value = sample->temperature_c, .received = true};
@@ -535,8 +564,8 @@ bool bzm_driver_get_telemetry_snapshot(bzm_telemetry_store_t * snapshot)
 
 static bool driver_live_mining_check(void)
 {
-    if (!DRIVER_IO_OK || bzm_driver_has_io_fault() || !DRIVER_TRANSPORT_READY ||
-        !DRIVER_BRINGUP.running ||
+    if (!DRIVER_IO_OK || bzm_driver_has_io_fault() || driver_shutdown_pending() ||
+        !DRIVER_TRANSPORT_READY || !DRIVER_BRINGUP.running ||
         !bzm_dispatch_gate_is_authorized(&DRIVER_DISPATCH_GATE)) {
         DRIVER_IO_OK = false;
         return false;
@@ -590,7 +619,8 @@ static void driver_live_delay_ms(void *context, uint32_t delay_ms)
 
 static bool driver_operation_check(void)
 {
-    if (!DRIVER_IO_OK || bzm_driver_has_io_fault() || DRIVER_OPERATION_AUTHORIZE == NULL ||
+    if (!DRIVER_IO_OK || bzm_driver_has_io_fault() || driver_shutdown_pending() ||
+        DRIVER_OPERATION_AUTHORIZE == NULL ||
         !DRIVER_OPERATION_AUTHORIZE(DRIVER_OPERATION_AUTHORIZE_CONTEXT)) {
         DRIVER_IO_OK = false;
         return false;
@@ -775,7 +805,12 @@ static bool driver_ramp_capture_batch_telemetry(bzm_serial_transport_t * transpo
         for (size_t index = 0; index < BZM_BRINGUP_ASIC_COUNT; ++index) {
             uint8_t asic_id = bzm_asic_wire_ids[index];
             const bzm_telemetry_sample_t * sample = bzm_telemetry_store_get(&snapshot, asic_id);
-            if (bzm_telemetry_sample_has_immediate_trip(sample)) {
+            if (bzm_telemetry_sample_has_immediate_trip(sample) ||
+                (sample != NULL && sample->received &&
+                 bzm_telemetry_sample_is_fresh(sample, now_us, DRIVER_RAMP_TELEMETRY_POLICY.max_age_us) &&
+                 !bzm_telemetry_sample_is_safe_except_ch2(
+                     sample, now_us, DRIVER_RAMP_TELEMETRY_POLICY.max_age_us,
+                     &DRIVER_RAMP_TELEMETRY_POLICY.bounds, false))) {
                 hard_fault = true;
             }
         }
@@ -1074,14 +1109,17 @@ bzm_bringup_outcome_t bzm_driver_start(bzm_device_t *state, const bzm_bringup_te
 
     bool authorized = driver_operation_check();
     bool reset_held = authorized && bzm_control_set_asic_reset(false) == BZM_OK;
-    bool serial_ready = bzm_port_serial_prepare_session(BZM_BAUD_RATE) == BZM_OK;
-    bzm_serial_transport_deinit(&TRANSPORT);
-    TRANSPORT = (bzm_serial_transport_t){
-        .engine_count = BZM_ENGINES_PER_ASIC,
-    };
-    bzm_serial_ops_t serial_ops = bzm_platform_serial_ops;
-    serial_ops.on_io_error = driver_transport_io_error;
-    bool transport_ready = bzm_serial_transport_init(&TRANSPORT, &serial_ops, NULL);
+    bool serial_ready = reset_held && bzm_port_serial_prepare_session(BZM_BAUD_RATE) == BZM_OK;
+    bool transport_ready = false;
+    if (serial_ready) {
+        bzm_serial_transport_deinit(&TRANSPORT);
+        TRANSPORT = (bzm_serial_transport_t){
+            .engine_count = BZM_ENGINES_PER_ASIC,
+        };
+        bzm_serial_ops_t serial_ops = bzm_platform_serial_ops;
+        serial_ops.on_io_error = driver_transport_io_error;
+        transport_ready = bzm_serial_transport_init(&TRANSPORT, &serial_ops, NULL);
+    }
     DRIVER_TRANSPORT_READY = authorized && reset_held && serial_ready && transport_ready;
     if (!DRIVER_TRANSPORT_READY) {
         BZM_LOGE(TAG, "Startup I/O unavailable: authorized=%u reset=%u serial=%u transport=%u",
@@ -1131,7 +1169,9 @@ bzm_bringup_outcome_t bzm_driver_start(bzm_device_t *state, const bzm_bringup_te
     return BZM_BRINGUP_GOOD;
 
 failed:
-    (void) driver_fail_closed_locked();
+    if (!driver_fail_closed_locked()) {
+        BZM_LOGE(TAG, "Unable to assert BZM reset after startup failure");
+    }
     pthread_mutex_unlock(&REACTOR_LOCK);
     return BZM_BRINGUP_BAD;
 }
@@ -1200,8 +1240,10 @@ bool bzm_driver_get_state(bzm_bringup_state_t * state)
 bool bzm_driver_hold_reset(void)
 {
     if (driver_state_load() == NULL) return bzm_control_set_asic_reset(false) == BZM_OK;
+    atomic_fetch_add_explicit(&BZM_STATE->shutdown_waiters, 1, memory_order_acq_rel);
     pthread_mutex_lock(&REACTOR_LOCK);
     bool held = driver_fail_closed_locked();
+    atomic_fetch_sub_explicit(&BZM_STATE->shutdown_waiters, 1, memory_order_acq_rel);
     pthread_mutex_unlock(&REACTOR_LOCK);
     return held;
 }
@@ -1242,15 +1284,25 @@ const bzm_result_t *bzm_driver_process_result(bzm_device_t *state)
     job.ntime = share->final_ntime;
     uint8_t hash[32];
     if (!bzm_nonce_hash(&job, share->nonce, share->final_version, hash)) return NULL;
-    /* A clean job may preempt software validation after the initial lookup. */
-    if (!bzm_job_store_contains(&BZM_STATE->job_store, share->work_handle)) return NULL;
     if (share->difficulty_power < 4 || share->difficulty_power > 31) return NULL;
-    bool valid = bzm_hash_meets_difficulty(hash, share->difficulty_power);
-    if (valid && share->asic_index < BZM_MAX_ASIC_COUNT) {
+    if (!bzm_hash_meets_difficulty(hash, share->difficulty_power)) return NULL;
+
+    /* Check job validity and deduplicate only after PoW verification so
+     * unchecksummed corrupted frames cannot pollute the dedup table or hold
+     * REACTOR_LOCK during SHA-256 hashing. */
+    pthread_mutex_lock(&REACTOR_LOCK);
+    bool accepted = bzm_job_store_contains(&BZM_STATE->job_store, share->work_handle) &&
+                    !result_is_duplicate(share);
+    pthread_mutex_unlock(&REACTOR_LOCK);
+    if (!accepted) {
+        bzm_sleep_ms(1);
+        return NULL;
+    }
+    if (share->asic_index < BZM_MAX_ASIC_COUNT) {
         atomic_fetch_add_explicit(&HASHRATE_DIFFICULTY_ONE_COUNTERS[share->asic_index],
                                   UINT64_C(1) << share->difficulty_power, memory_order_relaxed);
     }
-    return valid ? share : NULL;
+    return share;
 }
 
 void bzm_driver_submit_job(bzm_device_t *state, const asic_job_t *job)
@@ -1258,10 +1310,11 @@ void bzm_driver_submit_job(bzm_device_t *state, const asic_job_t *job)
     if (driver_state_load() == NULL || state == NULL || job == NULL) return;
     if (job->clean_jobs && !bzm_driver_clear_work(state)) return;
     unsigned epoch = atomic_load_explicit(&BZM_STATE->work_epoch, memory_order_acquire);
-    while (state->initialized && !bzm_driver_has_io_fault() &&
+    while (state->initialized && !bzm_driver_has_io_fault() && !driver_shutdown_pending() &&
            (state->can_submit == NULL || state->can_submit(state->context)) &&
            epoch == atomic_load_explicit(&BZM_STATE->work_epoch, memory_order_acquire)) {
-        if (driver_send_work(state, job)) return;
+        driver_work_result_t sent = driver_send_work_for_epoch(state, job, true, epoch);
+        if (sent == DRIVER_WORK_SENT || sent == DRIVER_WORK_DROPPED) return;
         bzm_sleep_ms(20);
     }
 }
@@ -1275,6 +1328,7 @@ bool bzm_driver_has_io_fault(void)
 static bool device_io_allowed(void *context)
 {
     (void)context;
+    if (driver_shutdown_pending()) return false;
     bzm_control_status_t status;
     return bzm_control_get_safety_status(&status) == BZM_OK && status.valid &&
            status.fault == BZM_CONTROL_FAULT_NONE && status.core_enabled &&
@@ -1302,16 +1356,16 @@ static void check_mining_temperature(bzm_device_t *state)
         }
         if (missing_asic != 0) {
             driver_fail_closed_locked();
-            bzm_control_status_t status;
-            if (bzm_control_safe_off(&status) != BZM_OK || !status.valid || status.core_enabled ||
-                status.five_volt_enabled || !status.asic_reset_asserted || !status.fan_full) {
-                BZM_LOGE(TAG, "Unable to verify safe shutdown after temperature telemetry loss");
-            }
         }
     }
     pthread_mutex_unlock(&REACTOR_LOCK);
 
     if (missing_asic != 0) {
+        bzm_control_status_t status;
+        if (bzm_control_safe_off(&status) != BZM_OK || !status.valid || status.core_enabled ||
+            status.five_volt_enabled || !status.asic_reset_asserted || !status.fan_full) {
+            BZM_LOGE(TAG, "Unable to verify safe shutdown after temperature telemetry loss");
+        }
         char reason[64];
         snprintf(reason, sizeof(reason), "BZM ASIC 0x%02x temperature telemetry lost", missing_asic);
         BZM_LOGE(TAG, "%s", reason);
@@ -1427,8 +1481,9 @@ void bzm_driver_set_frequency(bzm_device_t *state)
             bool clean_stop = report.reason == BZM_BRINGUP_REASON_PREREQUISITE &&
                 !bzm_driver_has_io_fault() &&
                 (!bzm_driver_get_state(&after) || !after.running) &&
-                (bzm_control_get_safety_status(&safety) != BZM_OK ||
-                 safety.fault == BZM_CONTROL_FAULT_NONE);
+                bzm_control_get_safety_status(&safety) == BZM_OK &&
+                safety.valid &&
+                safety.fault == BZM_CONTROL_FAULT_NONE;
             if (clean_stop) return;
             BZM_LOGE(TAG, "Frequency change failed: %s", bzm_bringup_reason_name(report.reason));
             bzm_driver_hold_reset();

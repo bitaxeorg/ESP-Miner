@@ -5,6 +5,7 @@
 #include "freertos/task.h"
 #include "asic.h"
 #include "asic_common.h"
+#include "bzm/driver.h"
 #include "serial.h"
 #include "asic_reset.h"
 #include "nvs_config.h"
@@ -26,15 +27,32 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.driver_managed_startup) {
         // Prepare the startup rail before ASIC_init, then reapply the saved voltage and frequency.
         float voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE) / 1000.0f;
-        uint8_t chips = VCORE_set_voltage(GLOBAL_STATE, voltage) == ESP_OK ? ASIC_init(GLOBAL_STATE) : 0;
-        if (chips > 0 && VCORE_set_voltage(GLOBAL_STATE, voltage) == ESP_OK) {
+        bool stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
+                              GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
+        uint8_t chips = 0;
+        if (!stop_requested &&
+            !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE) &&
+            VCORE_set_voltage(GLOBAL_STATE, voltage) == ESP_OK) {
+            chips = ASIC_init(GLOBAL_STATE);
+        }
+        stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
+                         GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
+        if (chips > 0 && !stop_requested &&
+            !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE) &&
+            VCORE_set_voltage(GLOBAL_STATE, voltage) == ESP_OK) {
             ASIC_set_frequency(GLOBAL_STATE);
-            if (!GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+            stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
+                             GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
+            if (!stop_requested &&
+                !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
                 GLOBAL_STATE->ASIC_initalized = true;
                 uint8_t difficulty_power = calculate_effective_asic_difficulty(
                     POWER_MANAGEMENT_get_nominal_hashrate(GLOBAL_STATE));
                 ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
-                if (!GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+                stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
+                                 GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
+                if (!stop_requested &&
+                    !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
                     vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
                     return chips;
                 }
@@ -42,13 +60,17 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
         }
         VCORE_set_voltage(GLOBAL_STATE, 0.0f);
         GLOBAL_STATE->ASIC_initalized = false;
-        if (!GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
-            GLOBAL_STATE->SYSTEM_MODULE.hardware_fault = true;
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
-                     sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg), "%s initialization failed",
+        stop_requested = GLOBAL_STATE->SYSTEM_MODULE.mining_paused ||
+                         GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable;
+        if (!stop_requested) {
+            char msg[sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg)];
+            snprintf(msg, sizeof(msg), "%s initialization failed",
                      GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+            BZM_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
+                                       GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
+                                       sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
+                                       &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
         }
-        GLOBAL_STATE->SYSTEM_MODULE.asic_status = GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg;
         return 0;
     }
 

@@ -368,4 +368,14 @@ TEST_CASE("BZM balanced ramp rejects tripped or mismatched-ASIC telemetry sample
     TEST_ASSERT_FALSE(bzm_balanced_ramp_commit_pair(&ramp, &ops, &mock, BZM_BRINGUP_FIRST_ASIC_ID, &pair));
     TEST_ASSERT_EQUAL(BZM_BALANCED_RAMP_FAILURE_TELEMETRY, ramp.failure);
     TEST_ASSERT_EQUAL_UINT32(0, mock.begin_count);
+
+    /* Mismatched physical_id must be rejected, and subsequent success clears stale failure fields. */
+    bzm_engine_pair_t corrupted = pair;
+    corrupted.bottom.physical_id = BZM_CONTROL_ENGINE_ID;
+    TEST_ASSERT_FALSE(bzm_balanced_ramp_commit_pair(&ramp, &MOCK_OPS, &mock, BZM_BRINGUP_FIRST_ASIC_ID, &corrupted));
+    TEST_ASSERT_EQUAL(BZM_BALANCED_RAMP_FAILURE_ARGUMENT, ramp.failure);
+    TEST_ASSERT_EQUAL_UINT32(0, mock.begin_count);
+
+    TEST_ASSERT_TRUE(bzm_balanced_ramp_commit_pair(&ramp, &MOCK_OPS, &mock, BZM_BRINGUP_FIRST_ASIC_ID, &pair));
+    TEST_ASSERT_EQUAL(BZM_BALANCED_RAMP_FAILURE_NONE, ramp.failure);
 }

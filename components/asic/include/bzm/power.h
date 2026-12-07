@@ -15,7 +15,6 @@ extern "C" {
 /* Four series BZM chips are limited to 0.81 V each on average (3.24 V
  * aggregate). Keep 40 mV of command margin below that absolute limit. */
 #define BZM_TPS546_MAX_VOUT_V 3.2f
-#define BZM_TPS546_VOUT_TOLERANCE_V 0.001f
 /* Extended VOUT_MODE uses a 1.953125 mV ULINEAR16 LSB and the TPS helper
  * truncates when encoding 2.800 V, yielding a decoded 2.798828 V. Exact raw
  * word equality is enforced separately; this bound covers representation

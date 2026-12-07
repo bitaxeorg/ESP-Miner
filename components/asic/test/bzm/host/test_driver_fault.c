@@ -16,7 +16,7 @@ static struct {
     size_t reply_length, reply_cursor;
     uint32_t tdm_control;
     unsigned writes, tdm_reads, activation_writes, read_errors;
-    unsigned reads;
+    unsigned reads, serial_prepares;
     unsigned faults;
     unsigned safe_off_calls;
     char fault_reason[80];
@@ -121,6 +121,7 @@ static void report_fault(void *context, const char *reason)
 bzm_status_t fixture_serial_prepare(int baud)
 {
     CHECK(baud == BZM_BAUD_RATE);
+    ++fixture.serial_prepares;
     return BZM_OK;
 }
 bzm_status_t fixture_reset(bool released) { fixture.reset_asserted = !released; return BZM_OK; }
@@ -547,6 +548,75 @@ static void test_result_idle_does_not_wait_for_uart_under_lock(void)
     fixture.expect_unlocked_sleep = false;
 }
 
+static void test_epoch_invalid_job_and_fail_closed_guards(void)
+{
+    /* #1: Stale work_epoch detected under REACTOR_LOCK drops pre-clear work without faulting. */
+    start_driver();
+    unsigned stale_epoch = atomic_load(&BZM_STATE->work_epoch);
+    CHECK(bzm_driver_clear_work(&device));
+    unsigned writes_before = fixture.writes;
+    asic_job_t job = {.version = 0x20000000, .ntime = 0x65000000, .nbits = 0x1d00ffff};
+    CHECK(driver_send_work_for_epoch(&device, &job, true, stale_epoch) == DRIVER_WORK_DROPPED);
+    CHECK(fixture.writes == writes_before && !bzm_driver_has_io_fault());
+
+    /* #7: Invalid job template (ntime overflow) is dropped without retrying or latching io_failed. */
+    start_driver();
+    asic_job_t bad_job = {.version = 0x20000000, .ntime = UINT32_MAX - 10U, .nbits = 0x1d00ffff};
+    unsigned sleeps_before = fixture.sleeps;
+    writes_before = fixture.writes;
+    bzm_driver_submit_job(&device, &bad_job);
+    CHECK(fixture.writes == writes_before && fixture.sleeps == sleeps_before);
+    CHECK(!bzm_driver_has_io_fault() && fixture.faults == 0);
+
+    /* #6: Unreadable safety status during prerequisite frequency stop must fail closed. */
+    start_driver();
+    device.target_frequency_mhz = 825.0f;
+    allow_dispatch = false;
+    bzm_driver_set_frequency(&device);
+    CHECK(fixture.safe_off_calls == 1 && fixture.faults == 1);
+    allow_dispatch = true;
+
+    /* Unauthorized startup must not touch UART session setup. */
+    bzm_driver_set_operation_authorizer(authorize, NULL);
+    allow_dispatch = false;
+    unsigned prepares_before = fixture.serial_prepares;
+    const bzm_bringup_telemetry_policy_t policy = {0};
+    bzm_bringup_report_t report = {0};
+    CHECK(bzm_driver_start(&device, &policy, &report) == BZM_BRINGUP_BAD);
+    CHECK(report.reason == BZM_BRINGUP_REASON_IO);
+    CHECK(fixture.serial_prepares == prepares_before);
+    allow_dispatch = true;
+
+    /* High #2 / Medium #7 / Medium #8: shutdown_waiters cancels operations,
+     * implausible temperature bit-flips are ignored, and closed dispatch exits immediately. */
+    start_driver();
+    temperature_poll(52.0f, true);
+    CHECK(bzm_driver_read_temperature(&device) == 52.0f);
+    temperature_poll(315.0f, true);
+    CHECK(bzm_driver_read_temperature(&device) == 52.0f);
+    CHECK(BZM_STATE->temperature_filters[0].invalid_samples == 1);
+    temperature_poll(-250.0f, true);
+    CHECK(bzm_driver_read_temperature(&device) == 52.0f);
+    CHECK(BZM_STATE->temperature_filters[0].invalid_samples == 2);
+
+    allow_dispatch = false;
+    CHECK(bzm_driver_job_frequency_ms(&device) == BZM_IDLE_CHECK_INTERVAL_MS);
+    sleeps_before = fixture.sleeps;
+    writes_before = fixture.writes;
+    bzm_driver_submit_job(&device, &job);
+    CHECK(fixture.writes == writes_before && fixture.sleeps == sleeps_before);
+    CHECK(!bzm_driver_has_io_fault());
+    allow_dispatch = true;
+
+    atomic_fetch_add_explicit(&BZM_STATE->shutdown_waiters, 1, memory_order_acq_rel);
+    CHECK(!device_io_allowed(NULL));
+    CHECK(!driver_operation_check());
+    CHECK(!driver_live_mining_check());
+    CHECK(bzm_driver_job_frequency_ms(&device) == BZM_IDLE_CHECK_INTERVAL_MS);
+    atomic_fetch_sub_explicit(&BZM_STATE->shutdown_waiters, 1, memory_order_acq_rel);
+    puts("driver guards: stale epoch, invalid ntime, fail-closed frequency stop, shutdown cancel, temp bounds, and unauthorized startup passed");
+}
+
 int main(void)
 {
     const bzm_platform_ops_t platform = {
@@ -567,6 +637,7 @@ int main(void)
     test_temperature_loss_cuts_power();
     test_cancelled_dispatch_never_flushes_or_faults();
     test_io_fault_service_fails_closed_and_invalidates_jobs();
+    test_epoch_invalid_job_and_fail_closed_guards();
     bzm_serial_transport_deinit(&TRANSPORT);
     bzm_job_store_destroy(&BZM_STATE->job_store);
     CHECK(pthread_mutex_destroy(&REACTOR_LOCK) == 0);

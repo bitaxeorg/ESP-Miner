@@ -1,4 +1,5 @@
 #include "bzm/driver.h"
+#include "bzm/control.h"
 #include "bzm/runtime.h"
 #include "bzm/esp.h"
 #include "bzm/result.h"
@@ -9,7 +10,10 @@
 #include "freertos/task.h"
 #include "global_state.h"
 #include "create_jobs_task.h"
+#include <pthread.h>
 #include <stdio.h>
+
+static pthread_mutex_t fault_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static bool can_submit(void *context)
 {
@@ -17,16 +21,28 @@ static bool can_submit(void *context)
     return state->ASIC_initalized && !state->SYSTEM_MODULE.mining_paused &&
            !state->SYSTEM_MODULE.hardware_fault && !state->SYSTEM_MODULE.pools_unavailable;
 }
+void BZM_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
+                                const char **asic_status, const char *reason)
+{
+    if (hardware_fault == NULL || fault_msg == NULL || fault_msg_size == 0) return;
+    pthread_mutex_lock(&fault_lock);
+    if (!__atomic_load_n(hardware_fault, __ATOMIC_ACQUIRE)) {
+        snprintf(fault_msg, fault_msg_size, "%s", reason != NULL ? reason : "BZM hardware fault");
+        if (asic_status != NULL) *asic_status = fault_msg;
+        __atomic_store_n(hardware_fault, true, __ATOMIC_RELEASE);
+    } else if (asic_status != NULL && *asic_status == NULL) {
+        *asic_status = fault_msg;
+    }
+    pthread_mutex_unlock(&fault_lock);
+}
 static void report_fault(void *context, const char *reason)
 {
     GlobalState *state = context;
-    if (state == NULL || __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE)) {
-        return;
-    }
-    snprintf(state->SYSTEM_MODULE.hardware_fault_msg,
-             sizeof(state->SYSTEM_MODULE.hardware_fault_msg), "%s", reason);
-    state->SYSTEM_MODULE.asic_status = state->SYSTEM_MODULE.hardware_fault_msg;
-    __atomic_store_n(&state->SYSTEM_MODULE.hardware_fault, true, __ATOMIC_RELEASE);
+    if (state == NULL) return;
+    BZM_publish_hardware_fault(&state->SYSTEM_MODULE.hardware_fault,
+                               state->SYSTEM_MODULE.hardware_fault_msg,
+                               sizeof(state->SYSTEM_MODULE.hardware_fault_msg),
+                               &state->SYSTEM_MODULE.asic_status, reason);
 }
 static void frequency_changed(void *context, float actual_mhz)
 {
@@ -95,10 +111,19 @@ void BZM_set_frequency(GlobalState *state)
 }
 void BZM_set_difficulty(GlobalState *state, uint8_t difficulty_power)
 {
-    if (!state) return;
+    if (!state || !state->ASIC_initalized) return;
     bzm_device_t device = device_view(state);
-    if (!bzm_driver_set_difficulty(&device, difficulty_power))
-        report_fault(state, "BZM difficulty update failed");
+    if (!bzm_driver_set_difficulty(&device, difficulty_power)) {
+        bzm_bringup_state_t asic;
+        bzm_control_status_t safety = {0};
+        bool clean_stop = !bzm_driver_has_io_fault() &&
+            (!bzm_driver_get_state(&asic) || !asic.running) &&
+            BZM_control_get_safety_status(&safety) == ESP_OK &&
+            safety.valid && safety.fault == BZM_CONTROL_FAULT_NONE;
+        if (!clean_stop) {
+            report_fault(state, "BZM difficulty update failed");
+        }
+    }
 }
 void BZM_submit_job(GlobalState *state, const asic_job_t *job)
 {
