@@ -55,6 +55,8 @@ typedef struct stratum_local_conn {
     size_t session_extranonce_len;
     uint8_t share_id;
     size_t job_slot_idx;
+    uint8_t last_notified_slot;
+    bool has_notified_slot;
     int64_t last_job_time_us;
     uint8_t last_prev_hash[32];
     uint8_t *last_job_frame;
@@ -180,6 +182,9 @@ static esp_transport_handle_t stratum_local_transport_init(tls_mode tls, const c
                 return NULL;
             }
             esp_transport_ssl_set_cert_data(transport, cert, strlen(cert));
+        } else {
+            esp_transport_destroy(transport);
+            return NULL;
         }
     }
     return transport;
@@ -403,10 +408,15 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     uint8_t active_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
-    if ((uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE) == active_slot) {
-        conn->job_slot_idx = (conn->job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
-    }
     uint8_t slot = (uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE);
+    for (uint8_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
+        bool in_use = (slot == active_slot) || (conn->has_notified_slot && slot == conn->last_notified_slot);
+        if (!in_use) {
+            break;
+        }
+        slot = (uint8_t)((slot + 1U) % MINER_JOB_POOL_SIZE);
+    }
+    conn->job_slot_idx = slot;
     miner_job_t *mjob = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
     if (!mjob) {
         ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
@@ -533,6 +543,8 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         POOL_set_difficulty(GLOBAL_STATE, pool_idx, target_to_diff(conn->pool_target));
     }
     if (is_active_pool) {
+        conn->last_notified_slot = slot;
+        conn->has_notified_slot = true;
         if (job.height > 0) {
             GLOBAL_STATE->block_height = (int)job.height;
         }
