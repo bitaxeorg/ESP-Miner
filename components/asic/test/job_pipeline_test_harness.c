@@ -27,6 +27,15 @@ static bool harness_notification_pending;
 static uint32_t harness_notification;
 static size_t harness_zero_polls;
 
+static void record_wait(TickType_t ticks_to_wait)
+{
+    if (harness_result->wait_count < JOB_PIPELINE_HARNESS_MAX_EVENTS) {
+        harness_result->wait_ticks[harness_result->wait_count++] = ticks_to_wait;
+    } else {
+        harness_result->capture_overflow = true;
+    }
+}
+
 static BaseType_t fake_task_notify(TaskHandle_t task, uint32_t value, eNotifyAction action)
 {
     (void)task;
@@ -55,8 +64,7 @@ static BaseType_t fake_task_notify_wait(
 
     harness_result->last_wait_ticks = ticks_to_wait;
     if (harness_config.job_frequency_ms_fn != NULL && ticks_to_wait == 0) {
-        if (harness_result->wait_count < JOB_PIPELINE_HARNESS_MAX_EVENTS)
-            harness_result->wait_ticks[harness_result->wait_count++] = ticks_to_wait;
+        record_wait(ticks_to_wait);
         if (harness_notification_pending) {
             *notification_value = harness_notification;
             harness_notification_pending = false;
@@ -74,8 +82,7 @@ static BaseType_t fake_task_notify_wait(
     if (!harness_notification_pending && harness_event_index >= harness_event_count) {
         longjmp(harness_exit, 1);
     }
-    if (harness_result->wait_count < JOB_PIPELINE_HARNESS_MAX_EVENTS)
-        harness_result->wait_ticks[harness_result->wait_count++] = ticks_to_wait;
+    record_wait(ticks_to_wait);
 
     if (!harness_notification_pending && harness_event_index < harness_event_count) {
         const job_pipeline_harness_event_t *event;
@@ -117,6 +124,8 @@ void spy_asic_send_work(GlobalState *state, const asic_job_t *job)
         harness_result->job_count++;
     } else if (harness_config.job_frequency_ms_fn == NULL) {
         longjmp(harness_exit, 2);
+    } else {
+        harness_result->capture_overflow = true;
     }
     harness_result->total_job_count++;
     if (harness_config.on_send) {

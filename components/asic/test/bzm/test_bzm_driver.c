@@ -796,7 +796,12 @@ typedef struct {
     size_t revoke_after_send;
     bzm_raw_result_t results[JOB_PIPELINE_HARNESS_MAX_JOBS];
     uint16_t refill_after_send[JOB_PIPELINE_HARNESS_MAX_JOBS];
+    bool written[JOB_PIPELINE_HARNESS_MAX_JOBS];
+    /* Only the version words: the full bzm_work_t would overflow the Unity task stack. */
+    uint32_t versions[JOB_PIPELINE_HARNESS_MAX_JOBS][BZM_VERSION_VARIANTS];
 } scheduler_driver_ctx_t;
+
+enum { SCHEDULER_DRIVER_ENGINES = 4 };
 
 static void scheduler_driver_fixture_init(uint16_t engine_count)
 {
@@ -831,11 +836,19 @@ static float scheduler_driver_job_frequency_ms(void *context)
     return (float)bzm_driver_job_frequency_ms(&test_state);
 }
 
+static uint32_t scheduler_driver_stagger_ticks(void)
+{
+    return pdMS_TO_TICKS((uint32_t)(int)bzm_driver_job_frequency_ms(&test_state));
+}
+
 static void scheduler_driver_on_send(void *context, const asic_job_t *job)
 {
     scheduler_driver_ctx_t *ctx = context;
+    last_work.handle = BZM_WORK_HANDLE_INVALID;
     bzm_driver_submit_job(&test_state, job);
     if (ctx->send_count < JOB_PIPELINE_HARNESS_MAX_JOBS) {
+        ctx->written[ctx->send_count] = last_work.handle != BZM_WORK_HANDLE_INVALID;
+        memcpy(ctx->versions[ctx->send_count], last_work.versions, sizeof(last_work.versions));
         ctx->results[ctx->send_count] = (bzm_raw_result_t){
             .asic_id = BZM_FIRST_ASIC_ID, .engine_id = last_work.engine_id,
             .sequence_id = last_work.logical_sequence << 2, .time = 16, .status = 8,
@@ -863,22 +876,30 @@ static job_pipeline_harness_config_t scheduler_driver_config(scheduler_driver_ct
     };
 }
 
-TEST_CASE("Production scheduler drives real BZM refill timing, clean restarts, throttling, and dispatch pause",
+/* Every send and wait must be captured before a test indexes the captures. */
+static void assert_scheduler_driver_run_complete(const job_pipeline_harness_result_t *result,
+                                                 const scheduler_driver_ctx_t *ctx)
+{
+    TEST_ASSERT_FALSE(result->poll_limit_hit);
+    TEST_ASSERT_FALSE(result->capture_overflow);
+    TEST_ASSERT_EQUAL_UINT32(result->total_job_count, result->job_count);
+    TEST_ASSERT_EQUAL_UINT32(result->total_job_count, ctx->send_count);
+}
+
+TEST_CASE("Production scheduler refills real BZM rows back to back and throttles non-clean work",
           "[asic][bzm][driver][scheduler]")
 {
-    enum { ENGINES = 4 };
-
-    /* 1-3, 5: Clean refill with 0-tick waits, version step of 4, stagger settle, and 1 s non-clean throttle. */
+    enum { ENGINES = SCHEDULER_DRIVER_ENGINES };
     scheduler_driver_fixture_init(ENGINES);
     scheduler_driver_ctx_t ctx = {0};
-    const job_pipeline_harness_event_t refill_and_throttle[] = {
+    const job_pipeline_harness_event_t events[] = {
         {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
         {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 2, .advance_ms = 200},
         {.type = JOB_PIPELINE_HARNESS_TIMEOUT, .advance_ms = 800},
     };
     job_pipeline_harness_result_t result;
-    job_pipeline_harness_run(scheduler_driver_config(&ctx), refill_and_throttle, 3, &result);
-    TEST_ASSERT_FALSE(result.poll_limit_hit);
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), events, 3, &result);
+    assert_scheduler_driver_run_complete(&result, &ctx);
     TEST_ASSERT_EQUAL_UINT32(5, result.total_job_count);
     TEST_ASSERT_EQUAL_UINT32(1, atomic_load(&BZM_STATE->work_epoch));
     TEST_ASSERT_EQUAL_UINT16(0, REFILL_REMAINING);
@@ -893,33 +914,75 @@ TEST_CASE("Production scheduler drives real BZM refill timing, clean restarts, t
     for (size_t i = 1; i < ENGINES; ++i) {
         TEST_ASSERT_EQUAL_UINT32(0, result.wait_ticks[i]);
     }
-    uint32_t expected_stagger = pdMS_TO_TICKS((uint32_t)(int)bzm_driver_job_frequency_ms(&test_state));
+    uint32_t expected_stagger = scheduler_driver_stagger_ticks();
     TEST_ASSERT_GREATER_THAN_UINT32(pdMS_TO_TICKS(1000), expected_stagger);
     TEST_ASSERT_EQUAL_UINT32(expected_stagger, result.wait_ticks[4]);
     TEST_ASSERT_EQUAL_UINT32(pdMS_TO_TICKS(800), result.wait_ticks[5]);
     TEST_ASSERT_EQUAL_UINT32(expected_stagger, result.last_wait_ticks);
     TEST_ASSERT_EQUAL_STRING("nonclean", result.jobs[4]->job_id);
+    fixture_destroy();
+}
+
+TEST_CASE("Production scheduler version steps never overlap real BZM driver version variants",
+          "[asic][bzm][driver][scheduler][version]")
+{
+    enum { ENGINES = SCHEDULER_DRIVER_ENGINES };
+    scheduler_driver_fixture_init(ENGINES);
+    scheduler_driver_ctx_t ctx = {0};
+    const job_pipeline_harness_event_t events[] = {
+        {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
+    };
+    job_pipeline_harness_result_t result;
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), events, 1, &result);
+    assert_scheduler_driver_run_complete(&result, &ctx);
+    TEST_ASSERT_EQUAL_UINT32(ENGINES, result.total_job_count);
+
     uint32_t expected_version = 0x20000000;
     for (size_t i = 0; i < ENGINES; ++i) {
+        TEST_ASSERT_TRUE(ctx.written[i]);
         TEST_ASSERT_EQUAL_HEX32(expected_version, result.jobs[i]->version);
-        for (size_t j = 0; j < i; ++j) {
-            bool same_en2 = strcmp(result.jobs[i]->extranonce2, result.jobs[j]->extranonce2) == 0;
-            TEST_ASSERT_FALSE(same_en2 && result.jobs[i]->version == result.jobs[j]->version);
+        /* The driver builds BZM_VERSION_VARIANTS consecutive versions from each base. */
+        TEST_ASSERT_EQUAL_HEX32(result.jobs[i]->version, ctx.versions[i][0]);
+        for (size_t v = 1; v < BZM_VERSION_VARIANTS; ++v) {
+            TEST_ASSERT_EQUAL_HEX32(
+                increment_bitmask(ctx.versions[i][v - 1], BIP320_VERSION_ROLLING_MASK),
+                ctx.versions[i][v]);
         }
-        for (unsigned step = 0; step < 4; ++step) {
+        /* The next send must start exactly after this assignment's last variant. */
+        if (i + 1 < ENGINES) {
+            TEST_ASSERT_EQUAL_HEX32(
+                increment_bitmask(ctx.versions[i][BZM_VERSION_VARIANTS - 1],
+                                  BIP320_VERSION_ROLLING_MASK),
+                result.jobs[i + 1]->version);
+        }
+        /* No two assignments share a header: same extranonce2 needs disjoint versions. */
+        for (size_t j = 0; j < i; ++j) {
+            if (strcmp(result.jobs[i]->extranonce2, result.jobs[j]->extranonce2) != 0) continue;
+            for (size_t a = 0; a < BZM_VERSION_VARIANTS; ++a) {
+                for (size_t b = 0; b < BZM_VERSION_VARIANTS; ++b) {
+                    TEST_ASSERT_NOT_EQUAL_HEX32(ctx.versions[j][a], ctx.versions[i][b]);
+                }
+            }
+        }
+        for (unsigned step = 0; step < BZM_VERSION_VARIANTS; ++step) {
             expected_version = increment_bitmask(expected_version, BIP320_VERSION_ROLLING_MASK);
         }
     }
     fixture_destroy();
+}
 
-    /* 4: Second clean notify mid-refill restarts refill at N and invalidates earlier results. */
+TEST_CASE("Production scheduler clean notify during a real BZM refill restarts it and retires old results",
+          "[asic][bzm][driver][scheduler]")
+{
+    enum { ENGINES = SCHEDULER_DRIVER_ENGINES };
     scheduler_driver_fixture_init(ENGINES);
-    ctx = (scheduler_driver_ctx_t){.interrupt_after_send = 2, .interrupt_slot = 1};
-    const job_pipeline_harness_event_t interrupt_events[] = {
+    scheduler_driver_ctx_t ctx = {.interrupt_after_send = 2, .interrupt_slot = 1};
+    const job_pipeline_harness_event_t events[] = {
         {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
     };
-    job_pipeline_harness_run(scheduler_driver_config(&ctx), interrupt_events, 1, &result);
-    TEST_ASSERT_FALSE(result.poll_limit_hit);
+    job_pipeline_harness_result_t result;
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), events, 1, &result);
+    assert_scheduler_driver_run_complete(&result, &ctx);
     TEST_ASSERT_EQUAL_UINT32(2 + ENGINES, result.total_job_count);
     TEST_ASSERT_EQUAL_UINT32(2, atomic_load(&BZM_STATE->work_epoch));
     TEST_ASSERT_EQUAL_UINT16(0, REFILL_REMAINING);
@@ -928,23 +991,32 @@ TEST_CASE("Production scheduler drives real BZM refill timing, clean restarts, t
     TEST_ASSERT_TRUE(result.jobs[2]->clean_jobs);
     TEST_ASSERT_EQUAL_UINT16(ENGINES - 1, ctx.refill_after_send[2]);
     TEST_ASSERT_EQUAL_UINT16(0, ctx.refill_after_send[5]);
-    TEST_ASSERT_EQUAL_UINT32(expected_stagger, result.last_wait_ticks);
+    TEST_ASSERT_EQUAL_UINT32(scheduler_driver_stagger_ticks(), result.last_wait_ticks);
     bzm_result_t mapped;
     TEST_ASSERT_FALSE(bzm_reactor_map_result(&REACTOR, &ctx.results[0], &mapped));
     TEST_ASSERT_FALSE(bzm_reactor_map_result(&REACTOR, &ctx.results[1], &mapped));
     TEST_ASSERT_TRUE(bzm_reactor_map_result(&REACTOR, &ctx.results[5], &mapped));
     TEST_ASSERT_EQUAL_STRING("clean2", mapped.job.job_id);
     fixture_destroy();
+}
 
-    /* 6: Withdrawing dispatch returns the idle interval and does not block the scheduler. */
+TEST_CASE("Production scheduler idles without blocking when real BZM dispatch is withdrawn",
+          "[asic][bzm][driver][scheduler]")
+{
+    enum { ENGINES = SCHEDULER_DRIVER_ENGINES };
     scheduler_driver_fixture_init(ENGINES);
-    ctx = (scheduler_driver_ctx_t){.revoke_after_send = 1};
-    const job_pipeline_harness_event_t pause_events[] = {
+    scheduler_driver_ctx_t ctx = {.revoke_after_send = 1};
+    const job_pipeline_harness_event_t events[] = {
         {.type = JOB_PIPELINE_HARNESS_NOTIFY, .slot = 0},
         {.type = JOB_PIPELINE_HARNESS_TIMEOUT, .advance_ms = 100},
     };
-    job_pipeline_harness_run(scheduler_driver_config(&ctx), pause_events, 2, &result);
-    TEST_ASSERT_FALSE(result.poll_limit_hit);
+    job_pipeline_harness_result_t result;
+    job_pipeline_harness_run(scheduler_driver_config(&ctx), events, 2, &result);
+    assert_scheduler_driver_run_complete(&result, &ctx);
+    TEST_ASSERT_TRUE(ctx.written[0]);
+    for (size_t i = 1; i < ctx.send_count; ++i) {
+        TEST_ASSERT_FALSE(ctx.written[i]);
+    }
     TEST_ASSERT_EQUAL_UINT32(pdMS_TO_TICKS((uint32_t)BZM_IDLE_CHECK_INTERVAL_MS), result.wait_ticks[1]);
     TEST_ASSERT_EQUAL_UINT32(pdMS_TO_TICKS((uint32_t)BZM_IDLE_CHECK_INTERVAL_MS), result.last_wait_ticks);
     TEST_ASSERT_EQUAL_UINT16(ENGINES - 1, REFILL_REMAINING);

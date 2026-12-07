@@ -51,6 +51,8 @@ typedef struct {
     size_t wait_count;
     uint32_t last_wait_ticks;
     bool poll_limit_hit;
+    /* Set when a send or wait was not captured because its array was full. */
+    bool capture_overflow;
     size_t coinbase_decode_count;
     uint8_t active_job_slot;
     size_t allocation_count;
