@@ -931,6 +931,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
             Settings *setting = nvs_config_get_settings(key);
             if (!setting || !setting->rest_name) continue;
             if (key == NVS_CONFIG_POOL) continue;
+            if (key == NVS_CONFIG_DISPLAY && GLOBAL_STATE->DEVICE_CONFIG.pins.i80 != NULL) continue;
 
             cJSON * item = cJSON_GetObjectItem(root, setting->rest_name);
             if (!item) continue;
