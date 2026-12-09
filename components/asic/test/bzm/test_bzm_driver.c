@@ -176,13 +176,14 @@ bool test_driver_hash(const asic_job_t *job, uint32_t nonce, uint32_t version, u
 
 static void fixture_init(void)
 {
-    BZM_STATE = calloc(1, sizeof(*BZM_STATE));
+    driver_state_store(calloc(1, sizeof(bzm_driver_state_t)));
     TEST_ASSERT_NOT_NULL(BZM_STATE);
     TEST_ASSERT_TRUE(bzm_job_store_init(&BZM_STATE->job_store));
     TEST_ASSERT_EQUAL_INT(0, pthread_mutex_init(&REACTOR_LOCK, NULL));
     TEST_ASSERT_EQUAL_INT(0, pthread_mutex_init(&BZM_STATE->hashrate_lock, NULL));
     atomic_init(&BZM_STATE->work_epoch, 0);
     atomic_init(&BZM_STATE->io_failed, false);
+    atomic_init(&BZM_STATE->shutdown_waiters, 0);
     atomic_init(&WORK_REPLACEMENT_GENERATION, 0);
     for (size_t i = 0; i < BZM_MAX_ASIC_COUNT; ++i) atomic_init(&HASHRATE_DIFFICULTY_ONE_COUNTERS[i], 0);
     bzm_reactor_config_t config = {.engine_count = BZM_ENGINES_PER_ASIC, .timestamp_count = 16,
@@ -214,7 +215,7 @@ static void fixture_destroy(void)
     TEST_ASSERT_EQUAL_INT(0, pthread_mutex_destroy(&REACTOR_LOCK));
     TEST_ASSERT_EQUAL_INT(0, pthread_mutex_destroy(&BZM_STATE->hashrate_lock));
     free(BZM_STATE);
-    BZM_STATE = NULL;
+    driver_state_store(NULL);
 }
 static asic_job_t template(void)
 {

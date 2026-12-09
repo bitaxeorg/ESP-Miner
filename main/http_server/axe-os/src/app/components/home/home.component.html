@@ -255,8 +255,8 @@
               Input Voltage<span>{{info.voltage}} V</span>
             </h6>
             <app-progressbar
-              [value]="((info.voltage / (info.nominalVoltage + .5)) * 100)"
-              [markers]="[{ value: (info.nominalVoltage / (info.nominalVoltage + .5)) * 100, label: info.nominalVoltage + ' V' }]">
+              [value]="((info.voltage / (info.nominalVoltage * 1.1)) * 100)"
+              [markers]="[{ value: (info.nominalVoltage / (info.nominalVoltage * 1.1)) * 100, label: info.nominalVoltage + ' V' }]">
             </app-progressbar>
             <!-- Adding 0.949 because we want to give it the 5mV headroom for weak psu's  -->
             @if (info.voltage < (info.nominalVoltage) * 0.949) {
@@ -277,7 +277,7 @@
             <h6 class="flex justify-between mb-1">
               Measured ASIC Voltage<span>{{info.coreVoltageActual}} V</span>
             </h6>
-            <app-progressbar [value]="(info.coreVoltageActual / 1.8) * 100"></app-progressbar>
+            <app-progressbar [value]="(info.coreVoltageActual / maxCoreVoltage) * 100"></app-progressbar>
           </div>
         </div>
       </div>

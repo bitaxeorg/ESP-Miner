@@ -648,6 +648,6 @@ int main(void)
     CHECK(pthread_mutex_destroy(&REACTOR_LOCK) == 0);
     CHECK(pthread_mutex_destroy(&BZM_STATE->hashrate_lock) == 0);
     bzm_free(BZM_STATE);
-    BZM_STATE = NULL;
+    driver_state_store(NULL);
     return 0;
 }

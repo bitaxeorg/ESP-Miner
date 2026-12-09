@@ -139,6 +139,9 @@ export class HomeComponent implements OnInit, OnDestroy {
   public maxTemp: number = 75;
   public maxRpm: number = 7000;
   public maxFrequency: number = 800;
+  public maxCoreVoltage: number = 1.8;
+  private maxOptionFrequency: number = 800;
+  private maxOptionCoreVoltage: number = 1.8;
 
   public quickLink$!: Observable<string | undefined>;
 
@@ -1025,7 +1028,8 @@ export class HomeComponent implements OnInit, OnDestroy {
         this.nominalVoltage = info.nominalVoltage || 5;
         this.maxTemp = Math.max(75, info.temp || 0, info.temp2 || 0, info.temptarget || 0);
         this.maxRpm = Math.max(7000, info.fanrpm || 0, info.fan2rpm || 0);
-        this.maxFrequency = Math.max(800, info.actualFrequency || info.frequency || 0);
+        this.maxFrequency = Math.max(this.maxOptionFrequency, info.actualFrequency || 0, info.frequency || 0);
+        this.maxCoreVoltage = Math.max(this.maxOptionCoreVoltage, info.coreVoltageActual || 0, info.coreVoltage || 0);
         this.statsLimit = info.statsLimit || 720;
 
 
@@ -1188,7 +1192,18 @@ export class HomeComponent implements OnInit, OnDestroy {
     combineLatest([this.info$, this.systemInfoError$, asicSettings$])
       .pipe(takeUntil(this.destroy$))
       .subscribe(([info, systemInfoError, asicSettings]) => {
-        this.handleSystemMessages(info, systemInfoError, asicSettings?.frequencyOptions);
+        const frequencyOptions = asicSettings?.frequencyOptions;
+        this.maxOptionFrequency = Array.isArray(frequencyOptions) && frequencyOptions.length > 0
+          ? Math.max(800, ...frequencyOptions)
+          : 800;
+        const voltageOptions = asicSettings?.voltageOptions;
+        const maxOptionVoltageV = Array.isArray(voltageOptions) && voltageOptions.length > 0
+          ? Math.max(...voltageOptions) / 1000
+          : 0;
+        this.maxOptionCoreVoltage = Math.max(1.8, maxOptionVoltageV * 1.1);
+        this.maxFrequency = Math.max(this.maxOptionFrequency, info.actualFrequency || 0, info.frequency || 0);
+        this.maxCoreVoltage = Math.max(this.maxOptionCoreVoltage, info.coreVoltageActual || 0, info.coreVoltage || 0);
+        this.handleSystemMessages(info, systemInfoError, frequencyOptions);
         this.setTitle(info, systemInfoError);
         this.cd.markForCheck();
       });
@@ -1670,7 +1685,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       case 'asicTemp2':        return this.maxTemp;
       case 'vrTemp':           return this.maxTemp + 25;
       case 'asicVoltage':      return info.coreVoltage;
-      case 'voltage':          return info.nominalVoltage + .5;
+      case 'voltage':          return info.nominalVoltage * 1.1;
       case 'power':            return this.maxPower;
       case 'current':          return this.maxPower / info.coreVoltage;
       case 'fanSpeed':         return 100;

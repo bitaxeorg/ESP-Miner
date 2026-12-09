@@ -74,13 +74,20 @@ typedef struct {
     bzm_result_dedup_t result_dedup;
 } bzm_driver_state_t;
 
-static bzm_driver_state_t *BZM_STATE;
+static _Atomic(bzm_driver_state_t *) bzm_state;
 static pthread_mutex_t bzm_state_init_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static inline bzm_driver_state_t *driver_state_load(void)
 {
-    return __atomic_load_n(&BZM_STATE, __ATOMIC_ACQUIRE);
+    return atomic_load_explicit(&bzm_state, memory_order_acquire);
 }
+
+static inline void driver_state_store(bzm_driver_state_t *state)
+{
+    atomic_store_explicit(&bzm_state, state, memory_order_release);
+}
+
+#define BZM_STATE (driver_state_load())
 
 static inline bool driver_shutdown_pending(void)
 {
@@ -144,6 +151,7 @@ bool bzm_driver_state_init(bzm_device_t *state)
     allocated->request_work_context = state->context;
     atomic_init(&allocated->work_epoch, 0);
     atomic_init(&allocated->io_failed, false);
+    atomic_init(&allocated->shutdown_waiters, 0);
     atomic_init(&allocated->work_replacement_generation, 0);
     for (size_t asic = 0; asic < BZM_MAX_ASIC_COUNT; ++asic) {
         atomic_init(&allocated->hashrate_difficulty_one_counters[asic], 0);
@@ -156,7 +164,7 @@ bool bzm_driver_state_init(bzm_device_t *state)
         pthread_mutex_unlock(&bzm_state_init_lock);
         return false;
     }
-    __atomic_store_n(&BZM_STATE, allocated, __ATOMIC_RELEASE);
+    driver_state_store(allocated);
     pthread_mutex_unlock(&bzm_state_init_lock);
     BZM_LOGI(TAG, "Allocated %u bytes of Bonanza driver state",
              (unsigned)sizeof(*allocated));

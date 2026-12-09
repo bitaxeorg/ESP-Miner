@@ -183,7 +183,7 @@ static const FamilyConfig default_families[] = {
 };
 
 static const DeviceConfig default_configs[] = {
-    { .board_model = "1004", .family = FAMILY_BONANZA, .fan_driver = &BONANZA_FAN_DRIVER, .vcore_driver = &BONANZA_VCORE_DRIVER, .pins = { .bap = NULL, .i2c = &DEFAULT_I2C_PINS, .i80 = NULL, .bonanza = &BONANZA_1004_CONTROL_PINS, .asic_uart = &BONANZA_1004_UART_PINS, .release_uart0_pins = true }, .TPS546 = true },
+    { .board_model = "1004", .family = FAMILY_BONANZA, .fan_driver = &BONANZA_FAN_DRIVER, .vcore_driver = &BONANZA_VCORE_DRIVER, .pins = { .bap = &DEFAULT_BAP_PINS, .i2c = &DEFAULT_I2C_PINS, .i80 = NULL, .bonanza = &BONANZA_1004_CONTROL_PINS, .asic_uart = &BONANZA_1004_UART_PINS, .release_uart0_pins = true }, .TPS546 = true },
     { .board_model = "2.2",  .family = FAMILY_MAX,         .pins = BITAXE_ORIGINAL_PINS, .EMC2101 = true,                                                                                 .DS4432U = true, .INA260 = true, .plug_sense = true, .asic_enable = true, .power_consumption_target = 12, },
     { .board_model = "102",  .family = FAMILY_MAX,         .pins = BITAXE_ORIGINAL_PINS, .EMC2101 = true,                                                                                 .DS4432U = true, .INA260 = true, .plug_sense = true, .asic_enable = true, .power_consumption_target = 12, },
     { .board_model = "0.11", .family = FAMILY_ULTRA,       .pins = BITAXE_ORIGINAL_PINS, .EMC2101 = true, .emc_internal_temp = true,                                  .temp_offset = 5,   .DS4432U = true, .INA260 = true, .plug_sense = true, .asic_enable = true, .power_consumption_target = 12, },
