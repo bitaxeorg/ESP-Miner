@@ -181,6 +181,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
           coreVoltage: [info.coreVoltage, [Validators.required]],
           frequency: [info.frequency, [Validators.required]],
           autofanspeed: [info.autofanspeed == 1, [Validators.required]],
+          autoFrequency: [info.autoFrequency == 1, [Validators.required]],
           minFanSpeed: [info.minFanSpeed, [Validators.required]],
           manualFanSpeed: [info.manualFanSpeed, [Validators.required]],
           temptarget: [info.temptarget, [Validators.required]],
@@ -210,12 +211,15 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       ).subscribe(autofanspeed => {
         if (autofanspeed) {
           this.form.controls['manualFanSpeed'].disable();
-          this.form.controls['temptarget'].enable();
         } else {
           this.form.controls['manualFanSpeed'].enable();
-          this.form.controls['temptarget'].disable();
         }
+        this.updateTempTargetEnabled();
       });
+
+      this.form.controls['autoFrequency'].valueChanges.pipe(
+        takeUntil(this.destroy$)
+      ).subscribe(() => this.updateTempTargetEnabled());
 
       // Add custom value to predefined steps
       if (DISPLAY_TIMEOUT_STEPS.filter(x => x === info.displayTimeout).length === 0) {
@@ -243,6 +247,19 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
+  }
+
+  // The target temperature is used by automatic fan control and by automatic frequency
+  get usesTempTarget(): boolean {
+    return !!(this.form?.controls['autofanspeed'].value || this.form?.controls['autoFrequency'].value);
+  }
+
+  private updateTempTargetEnabled() {
+    if (this.usesTempTarget) {
+      this.form.controls['temptarget'].enable({ emitEvent: false });
+    } else {
+      this.form.controls['temptarget'].disable({ emitEvent: false });
+    }
   }
 
   public updateSystem() {
@@ -379,6 +396,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       'coreVoltage',
       'frequency',
       'autofanspeed',
+      'autoFrequency',
       'minFanSpeed',
       'manualFanSpeed',
       'temptarget',

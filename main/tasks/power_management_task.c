@@ -13,6 +13,8 @@
 #include "asic_reset.h"
 #include "create_jobs_task.h"
 #include "driver/uart.h"
+#include "esp_timer.h"
+#include "freq_governor.h"
 
 #define POLL_RATE 100
 #define MAX_TEMP 90.0
@@ -32,6 +34,55 @@
 #define ASIC_REDUCTION 100.0
 
 static const char * TAG = "power_management";
+
+static freq_governor_t freq_gov;
+
+// The frequency the ASIC should run at: the saved one, or lower while automatic
+// frequency is reducing it (see components/freq_governor).
+static float auto_frequency(GlobalState * GLOBAL_STATE, float saved_frequency)
+{
+    PowerManagementModule * pm = &GLOBAL_STATE->POWER_MANAGEMENT_MODULE;
+    bool enabled = nvs_config_get_bool(NVS_CONFIG_AUTO_FREQUENCY)
+                   && !GLOBAL_STATE->SELF_TEST_MODULE.is_active
+                   && !GLOBAL_STATE->SYSTEM_MODULE.overheat_mode;
+    if (!enabled) {
+        if (freq_gov.active) {
+            ESP_LOGI(TAG, "Automatic frequency off, back to %g MHz", saved_frequency);
+            freq_gov.active = false;
+        }
+        pm->auto_frequency_state = freq_governor_state_name(FREQ_GOV_OFF);
+        return saved_frequency;
+    }
+
+    freq_gov_limits_t limits = {
+        .ceiling_mhz = saved_frequency,
+        .floor_mhz = GLOBAL_STATE->DEVICE_CONFIG.family.asic.frequency_options[0],
+        .target_c = nvs_config_get_u16(NVS_CONFIG_TEMP_TARGET),
+        .fan_auto = nvs_config_get_bool(NVS_CONFIG_AUTO_FAN_SPEED),
+    };
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (!freq_gov.active) {
+        freq_governor_start(&freq_gov, &limits, now_ms);
+        ESP_LOGI(TAG, "Automatic frequency on: %g-%g MHz, target %g°C", limits.floor_mhz, limits.ceiling_mhz, limits.target_c);
+    }
+
+    float chip_temp = pm->chip_temp2_avg > pm->chip_temp_avg ? pm->chip_temp2_avg : pm->chip_temp_avg;
+    freq_gov_input_t input = {
+        .now_ms = now_ms,
+        .chip_temp_c = chip_temp,
+        .vr_temp_c = pm->vr_temp,
+        .fan_perc = pm->fan_perc,
+        .error_pct = GLOBAL_STATE->SYSTEM_MODULE.error_percentage,
+    };
+    float before = freq_gov.freq_mhz;
+    float frequency = freq_governor_update(&freq_gov, &limits, &input);
+    if (frequency != before) {
+        ESP_LOGI(TAG, "Automatic frequency: %g -> %g MHz (%s, %.1f°C, fan %.0f%%)",
+                 before, frequency, freq_gov.reason, chip_temp, pm->fan_perc);
+    }
+    pm->auto_frequency_state = freq_governor_state_name(freq_gov.state);
+    return frequency;
+}
 
 static void mining_stop(GlobalState * GLOBAL_STATE)
 {
@@ -168,6 +219,8 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         } else if (!wants_stop && is_paused) {
             mining_start(GLOBAL_STATE);
             is_paused = false;
+            // The ASIC restarts at the saved frequency; apply automatic frequency again
+            last_asic_frequency = power_management->frequency_value;
         }
 
         // If we've paused or have a hardware fault, skip doing anything else
@@ -208,6 +261,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             nvs_config_set_u16(NVS_CONFIG_MANUAL_FAN_SPEED, 100);
             nvs_config_set_bool(NVS_CONFIG_OVERHEAT_MODE, true);
             ESP_LOGW(TAG, "Entering safe mode due to overheat condition. System operation halted.");
+            freq_gov.active = false;
             mining_stop(GLOBAL_STATE);
             
             // Note: ASIC temperature readings are invalid when ASIC is powered down (returns -1)
@@ -261,6 +315,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                      reduced_voltage, last_known_asic_voltage, reduced_asic_frequency, last_known_asic_frequency);
 
             uint8_t chip_count = mining_start(GLOBAL_STATE);
+            last_asic_frequency = power_management->frequency_value;
 
             if (chip_count > 0) {
                 // Frequency reduction will now be applied by normal power management loop
@@ -275,6 +330,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         float asic_frequency = GLOBAL_STATE->SELF_TEST_MODULE.is_active
                                  ? GLOBAL_STATE-> DEVICE_CONFIG.family.asic.default_frequency_mhz
                                  : nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
+        asic_frequency = auto_frequency(GLOBAL_STATE, asic_frequency);
 
         if (core_voltage != last_core_voltage) {
             ESP_LOGI(TAG, "setting new vcore voltage to %umV", core_voltage);

@@ -309,6 +309,8 @@ components:
         - nominalVoltage
         - overheat_mode
         - overclockEnabled
+        - autoFrequency
+        - autoFrequencyState
         - isFirmwareUpdate
         - firmwareUpdatePercent
         - firmwareUpdateStatus
@@ -564,6 +566,12 @@ components:
         overclockEnabled:
           type: integer
           description: Set custom voltage/frequency in AxeOS
+        autoFrequency:
+          type: integer
+          description: Lower the frequency when the chips stay above the target temperature (0=disabled, 1=enabled)
+        autoFrequencyState:
+          type: string
+          description: Automatic frequency state (off, full, reduced or "at floor"); actualFrequency shows the frequency in use
         isFirmwareUpdate:
           type: integer
           description: Whether a firmware update is currently in progress (0=no, 1=yes)
@@ -1085,6 +1093,15 @@ components:
           enum: [0,1]
           examples:
             - 0
+        autoFrequency:
+          type: integer
+          description: >-
+            Lower the frequency in 25 MHz steps when the chips stay above temptarget, and go back up to the
+            saved frequency once they cool down. With automatic fan control this only happens once the fan is
+            at full speed. Voltage is not changed and nothing is written to flash (0=disabled, 1=enabled)
+          enum: [0,1]
+          examples:
+            - 1
         useCustomWWW:
           type: integer
           description: Whether to serve files from the SPIFFS www partition instead of the embedded Web UI (0=embedded, 1=custom/SPIFFS)
