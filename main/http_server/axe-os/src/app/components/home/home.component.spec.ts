@@ -341,6 +341,53 @@ describe('HomeComponent', () => {
     expect(component.messages.some(message => message.type === 'FREQUENCY_LOW')).toBeTrue();
   });
 
+  it('scales power card frequency and core voltage bars from ASIC settings', () => {
+    fixture.destroy();
+    const settings = new Subject<{ frequencyOptions: number[]; voltageOptions: number[] }>();
+    spyOn(mockSystemApiService, 'getAsicSettings').and.returnValue(settings);
+    mockLiveDataService.info$.next({
+      ...mockSystemInfo,
+      nominalVoltage: 12,
+      voltage: 12400,
+      frequency: 800,
+      actualFrequency: 800,
+      coreVoltage: 2800,
+      coreVoltageActual: 2790,
+    });
+    fixture = TestBed.createComponent(HomeComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    // Before ASIC settings load, scales still expand to avoid pegging core voltage at 1.8 V.
+    expect(component.maxFrequency).toBe(800);
+    expect(component.maxCoreVoltage).toBeCloseTo(2.8, 2);
+
+    // Bonanza options widen both frequency and core voltage bar scales.
+    settings.next({
+      frequencyOptions: [800, 1000, 1150, 1200, 1350, 1400, 1425, 1500],
+      voltageOptions: [2800, 2900, 3000, 3100, 3200],
+    });
+    expect(component.maxFrequency).toBe(1500);
+    expect(component.maxCoreVoltage).toBeCloseTo(3.52, 2);
+    expect(component.getSuggestedMaxForLabel('Voltage', { ...mockSystemInfo, nominalVoltage: 12 } as any)).toBeCloseTo(12.5, 2);
+    expect(component.getSuggestedMaxForLabel('Voltage', { ...mockSystemInfo, nominalVoltage: 5 } as any)).toBeCloseTo(5.5, 2);
+
+    // Lower Bitmain options preserve the existing 800 MHz and 1.8 V bar floors.
+    mockLiveDataService.info$.next({
+      ...mockSystemInfo,
+      frequency: 525,
+      actualFrequency: 525,
+      coreVoltage: 1150,
+      coreVoltageActual: 1150,
+    });
+    settings.next({
+      frequencyOptions: [400, 485, 525, 575],
+      voltageOptions: [1100, 1150, 1200, 1250],
+    });
+    expect(component.maxFrequency).toBe(800);
+    expect(component.maxCoreVoltage).toBe(1.8);
+  });
+
   it('should render the dashboard widgets and dropdowns when info is loaded', () => {
     fixture.detectChanges();
     const element = fixture.nativeElement;

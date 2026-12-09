@@ -4,6 +4,7 @@
 #include <inttypes.h>
 
 #include "bm1397.h"
+#include "bzm/driver.h"
 #include "bm1366.h"
 #include "bm1368.h"
 #include "bm1370.h"
@@ -15,16 +16,32 @@
 #include "global_state.h"
 #include "device_config.h"
 #include "frequency_transition_bmXX.h"
+#include "serial.h"
 
 static const char *TAG = "asic";
 
 static uint32_t s_active_hcn;
 static bool asic_apply_nonce_space(GlobalState *GLOBAL_STATE);
 
+static const AsicDriverOps *asic_driver_ops(Asic id)
+{
+    switch (id) {
+        case BZM:
+            return &BZM_DRIVER_OPS;
+        default:
+            return NULL;
+    }
+}
+
 uint8_t ASIC_init(GlobalState * GLOBAL_STATE)
 {
     ESP_LOGI(TAG, "Initializing %dx %s", GLOBAL_STATE->DEVICE_CONFIG.family.asic_count, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
     s_active_hcn = 0;
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        return ops->init ? ops->init(GLOBAL_STATE) : 0;
+    }
+
     uint8_t chip_count = 0;
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
@@ -57,6 +74,11 @@ uint8_t ASIC_init(GlobalState * GLOBAL_STATE)
 
 task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
 {
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        return ops->process_work ? ops->process_work(GLOBAL_STATE) : NULL;
+    }
+
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             return BM1397_process_work(GLOBAL_STATE);
@@ -68,6 +90,8 @@ task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
             return BM1370_process_work(GLOBAL_STATE);
         case BM1373:
             return BM1373_process_work(GLOBAL_STATE);
+        default:
+            break;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot process work", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
     return NULL;
@@ -75,6 +99,11 @@ task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
 
 int ASIC_set_max_baud(GlobalState * GLOBAL_STATE)
 {
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        return ops->set_max_baud ? ops->set_max_baud(GLOBAL_STATE) : 0;
+    }
+
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             return BM1397_set_max_baud();
@@ -86,6 +115,8 @@ int ASIC_set_max_baud(GlobalState * GLOBAL_STATE)
             return BM1370_set_max_baud();
         case BM1373:
             return BM1373_set_max_baud();
+        default:
+            break;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set max baud", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
     return 0;
@@ -93,6 +124,14 @@ int ASIC_set_max_baud(GlobalState * GLOBAL_STATE)
 
 void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 {
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->send_work) {
+            ops->send_work(GLOBAL_STATE, next_job);
+        }
+        return;
+    }
+
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             BM1397_send_work(GLOBAL_STATE, next_job);
@@ -118,6 +157,14 @@ void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
 {
     uint32_t hw_mask = mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->set_version_mask) {
+            ops->set_version_mask(GLOBAL_STATE, hw_mask);
+        }
+        return;
+    }
+
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             BM1397_set_version_mask(hw_mask);
@@ -140,8 +187,22 @@ void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
     }
 }
 
+float ASIC_get_min_frequency(GlobalState * GLOBAL_STATE)
+{
+    uint16_t min_frequency = GLOBAL_STATE->DEVICE_CONFIG.family.asic.min_frequency_mhz;
+    return min_frequency > 0 ? (float)min_frequency : 50.0f;
+}
+
 void ASIC_set_frequency(GlobalState * GLOBAL_STATE)
 {
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->set_frequency) {
+            ops->set_frequency(GLOBAL_STATE);
+        }
+        return;
+    }
+
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             do_frequency_transition(GLOBAL_STATE, BM1397_send_hash_frequency);
@@ -219,6 +280,11 @@ float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t versio
     const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
     int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
 
+    const AsicDriverOps *ops = asic_driver_ops(asic->id);
+    if (ops != NULL && ops->get_job_frequency_ms != NULL) {
+        return ops->get_job_frequency_ms(GLOBAL_STATE, version_mask);
+    }
+
     uint32_t hw_bits = version_mask & asic->hw_version_mask;
     uint8_t midstates = (asic->packet_midstates > 0) ? asic->packet_midstates : 1;
     uint64_t versions_per_packet = (uint64_t)midstates << __builtin_popcount(hw_bits);
@@ -237,6 +303,14 @@ float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t versio
 
 void ASIC_read_registers(GlobalState * GLOBAL_STATE)
 {
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->read_registers) {
+            ops->read_registers(GLOBAL_STATE);
+        }
+        return;
+    }
+
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
             BM1397_read_registers(GLOBAL_STATE);
@@ -259,6 +333,78 @@ void ASIC_read_registers(GlobalState * GLOBAL_STATE)
     }
 }
 
+bool ASIC_has_driver_hashrate(const GlobalState *state)
+{
+    if (state == NULL) {
+        return false;
+    }
+    const AsicDriverOps *ops = asic_driver_ops(state->DEVICE_CONFIG.family.asic.id);
+    return ops != NULL && ops->sample_hashrate != NULL;
+}
+
+bool ASIC_sample_hashrate(GlobalState *state, float *interval_hashrate, float *current_hashrate)
+{
+    if (interval_hashrate) *interval_hashrate = 0.0f;
+    if (current_hashrate) *current_hashrate = 0.0f;
+    if (state == NULL) {
+        return false;
+    }
+    const AsicDriverOps *ops = asic_driver_ops(state->DEVICE_CONFIG.family.asic.id);
+    if (ops == NULL || ops->sample_hashrate == NULL) {
+        return false;
+    }
+    return ops->sample_hashrate(state, interval_hashrate, current_hashrate);
+}
+
+float ASIC_get_temperature(GlobalState *state)
+{
+    if (state == NULL || !state->DEVICE_CONFIG.family.asic.native_temperature) {
+        return -1;
+    }
+    const AsicDriverOps *ops = asic_driver_ops(state->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL && ops->read_temperature != NULL) {
+        return ops->read_temperature(state);
+    }
+    return -1;
+}
+
+esp_err_t ASIC_get_asic_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
+                                    asic_domain_measurement_t * measurement)
+{
+    if (!GLOBAL_STATE || !measurement) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *measurement = (asic_domain_measurement_t){0};
+
+    if (asic_nr >= GLOBAL_STATE->DEVICE_CONFIG.family.asic_count) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL && ops->get_asic_measurement != NULL) {
+        asic_domain_measurement_t sample = {0};
+        if (!ops->get_asic_measurement(GLOBAL_STATE, asic_nr, &sample.time_us, &sample.hashrate)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        *measurement = sample;
+        return ESP_OK;
+    }
+
+    HashrateMonitorModule *monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
+    if (!monitor->is_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    pthread_mutex_lock(&monitor->lock);
+    measurement_t register_measurement = monitor->total_measurement[asic_nr];
+    pthread_mutex_unlock(&monitor->lock);
+
+    measurement->time_us = register_measurement.time_us;
+    measurement->hashrate = register_measurement.hashrate;
+    return ESP_OK;
+}
+
 esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
                                       uint8_t domain_nr, asic_domain_measurement_t * measurement)
 {
@@ -266,14 +412,26 @@ esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_n
         return ESP_ERR_INVALID_ARG;
     }
 
-    HashrateMonitorModule * monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
-    if (!monitor->is_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
+    *measurement = (asic_domain_measurement_t){0};
 
     if (asic_nr >= GLOBAL_STATE->DEVICE_CONFIG.family.asic_count ||
         domain_nr >= GLOBAL_STATE->DEVICE_CONFIG.family.asic.hash_domains) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL && ops->get_domain_measurement != NULL) {
+        asic_domain_measurement_t sample = {0};
+        if (!ops->get_domain_measurement(GLOBAL_STATE, asic_nr, domain_nr, &sample.time_us, &sample.hashrate)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        *measurement = sample;
+        return ESP_OK;
+    }
+
+    HashrateMonitorModule * monitor = &GLOBAL_STATE->HASHRATE_MONITOR_MODULE;
+    if (!monitor->is_initialized) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     pthread_mutex_lock(&monitor->lock);
@@ -291,9 +449,21 @@ void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
         return;
     }
 
+    uint8_t minimum = GLOBAL_STATE->DEVICE_CONFIG.family.asic.min_difficulty_power;
+    if (difficulty_power < minimum) {
+        difficulty_power = minimum;
+    }
     GLOBAL_STATE->SYSTEM_MODULE.current_difficulty_power = difficulty_power;
 
     ESP_LOGI(TAG, "ASIC difficulty set to %u", 1U << difficulty_power);
+
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->set_difficulty) {
+            ops->set_difficulty(GLOBAL_STATE, difficulty_power);
+        }
+        return;
+    }
 
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
@@ -311,6 +481,8 @@ void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
         case BM1373:
             BM1373_set_difficulty(difficulty_power);
             return;
+        default:
+            break;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set difficulty", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
 }
@@ -318,6 +490,14 @@ void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
 void ASIC_clear_work(GlobalState * GLOBAL_STATE)
 {
     if (!GLOBAL_STATE) {
+        return;
+    }
+
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->clear_work) {
+            ops->clear_work(GLOBAL_STATE);
+        }
         return;
     }
 
@@ -329,6 +509,8 @@ void ASIC_clear_work(GlobalState * GLOBAL_STATE)
         case BM1373:
             bm13xx_clear_work(&GLOBAL_STATE->job_store);
             return;
+        default:
+            break;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot clear work", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
 }
@@ -336,6 +518,14 @@ void ASIC_clear_work(GlobalState * GLOBAL_STATE)
 void ASIC_init_job_slots(GlobalState * GLOBAL_STATE)
 {
     if (!GLOBAL_STATE) {
+        return;
+    }
+
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->init_job_slots) {
+            ops->init_job_slots(GLOBAL_STATE);
+        }
         return;
     }
 
@@ -349,6 +539,49 @@ void ASIC_init_job_slots(GlobalState * GLOBAL_STATE)
         case BM1373:
             bm13xx_init_job_slots(&GLOBAL_STATE->job_store, BM13XX_JOB_SLOT_COUNT);
             return;
+        default:
+            break;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot init job slots", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+}
+
+void ASIC_clear_transport(GlobalState * GLOBAL_STATE)
+{
+    if (!GLOBAL_STATE) {
+        return;
+    }
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL) {
+        if (ops->clear_transport) {
+            ops->clear_transport(GLOBAL_STATE);
+        }
+        return;
+    }
+    if (SERIAL_is_initialized()) {
+        SERIAL_clear_buffer();
+    }
+}
+
+bool ASIC_is_running(GlobalState * GLOBAL_STATE)
+{
+    if (!GLOBAL_STATE) {
+        return false;
+    }
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL && ops->is_running != NULL) {
+        return ops->is_running(GLOBAL_STATE);
+    }
+    return GLOBAL_STATE->ASIC_initalized;
+}
+
+bool ASIC_hold_reset(GlobalState * GLOBAL_STATE)
+{
+    if (!GLOBAL_STATE) {
+        return false;
+    }
+    const AsicDriverOps *ops = asic_driver_ops(GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
+    if (ops != NULL && ops->hold_reset != NULL) {
+        return ops->hold_reset(GLOBAL_STATE);
+    }
+    return false;
 }

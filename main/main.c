@@ -17,6 +17,7 @@
 #include "stratum_task.h"
 #include "i2c_bitaxe.h"
 #include "adc.h"
+#include "vcore.h"
 #include "nvs_config.h"
 #include "self_test.h"
 #include "asic.h"
@@ -141,8 +142,6 @@ void app_main(void)
 
     // Allow the ASIC reset line to settle before continuing startup.
     vTaskDelay(100 / portTICK_PERIOD_MS);
-    // Init ADC
-    ADC_init();
 
     // initialize the ESP32 NVS
     if (nvs_config_init() != ESP_OK) {
@@ -177,6 +176,11 @@ void app_main(void)
     if (device_config_init(&GLOBAL_STATE) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init device config");
         return;
+    }
+
+    // Init ADC (skip on boards whose Vcore readback does not use ADC)
+    if (VCORE_uses_adc(&GLOBAL_STATE.DEVICE_CONFIG)) {
+        ADC_init();
     }
 
     // Init I2C
@@ -281,7 +285,12 @@ void app_main(void)
     }
 
     if (system_init_ret == ESP_OK) {
-        if (asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0) == 0) {
+        uint8_t chips = asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0);
+        bool startup_deferred = asic_cold_boot_deferred(&GLOBAL_STATE, chips);
+        if (startup_deferred) {
+            ESP_LOGI(TAG, "ASIC startup deferred while stopped; starting mining tasks for resume");
+        }
+        if (chips == 0 && !startup_deferred) {
             if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
                 return;
             }

@@ -581,7 +581,7 @@ static esp_err_t ensure_overheat_mode_config() {
     return ESP_OK;
 }
 
-void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE)
+void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE, float interval_hashrate_ghs)
 {
     uint64_t current_time_ms = esp_timer_get_time() / 1000;
     
@@ -604,7 +604,7 @@ void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE)
     noinit_state.total_uptime = total_uptime_at_system_start + SYSTEM_MODULE->uptime_seconds;
     
     // Update cumulative hashes: hashrate (GH/s) × milliseconds × 1e6 = raw hashes
-    uint64_t hashes_done = elapsed_ms * 1e6 * SYSTEM_MODULE->current_hashrate;
+    uint64_t hashes_done = elapsed_ms * 1e6 * interval_hashrate_ghs;
     uint64_t new_low = noinit_state.cumulative_hashes_low + hashes_done;
     if (new_low < noinit_state.cumulative_hashes_low) {
         noinit_state.cumulative_hashes_high++;
@@ -773,4 +773,16 @@ void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE)
     module->primary_pool_index = 0;
     module->secondary_pool_index = 1;
     module->use_fallback_stratum = nvs_config_get_bool(NVS_CONFIG_USE_FALLBACK_STRATUM);
+}
+
+void SYSTEM_report_hardware_fault(GlobalState * GLOBAL_STATE, const char * reason)
+{
+    if (GLOBAL_STATE == NULL) {
+        return;
+    }
+    ASIC_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
+                                GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
+                                sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
+                                &GLOBAL_STATE->SYSTEM_MODULE.asic_status,
+                                reason);
 }

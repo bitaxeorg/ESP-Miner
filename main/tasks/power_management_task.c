@@ -12,7 +12,6 @@
 #include "asic_init.h"
 #include "asic_reset.h"
 #include "create_jobs_task.h"
-#include "driver/uart.h"
 
 #define POLL_RATE 100
 #define MAX_TEMP 90.0
@@ -37,17 +36,18 @@ static void mining_stop(GlobalState * GLOBAL_STATE)
 {
     ESP_LOGI(TAG, "Stopping mining");
 
-    // Wind frequency down to 50 MHz before cutting power. This also updates
-    // the transition tracker so the ramp starts from 50 MHz on next start,
-    // rather than the stale pre-reset frequency.
-    GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value = 50;
+    // Wind down to the ASIC minimum before cutting power.
+    GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value = ASIC_get_min_frequency(GLOBAL_STATE);
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate = 0;
 
     ASIC_set_frequency(GLOBAL_STATE);
 
     // Cut ASIC power and hold in reset
-    VCORE_set_voltage(GLOBAL_STATE, 0.0f);
-    asic_hold_reset_low();
+    const VcoreDriver *driver = GLOBAL_STATE->DEVICE_CONFIG.vcore_driver;
+    esp_err_t shutdown_err = VCORE_set_voltage(GLOBAL_STATE, 0.0f);
+    if (shutdown_err != ESP_OK || !driver || !driver->asserts_reset_on_shutdown) {
+        asic_hold_reset_low();
+    }
 
     // Mark uninitialized immediately so tasks stop issuing UART commands
     GLOBAL_STATE->ASIC_initalized = false;
@@ -55,8 +55,8 @@ static void mining_stop(GlobalState * GLOBAL_STATE)
     // Give tasks time to complete any in-progress UART operation
     vTaskDelay(500 / portTICK_PERIOD_MS);
 
-    // Flush any stale data from the UART buffers
-    uart_flush(UART_NUM_1);
+    // Flush any stale data from the ASIC transport buffers
+    ASIC_clear_transport(GLOBAL_STATE);
     vTaskDelay(100 / portTICK_PERIOD_MS);
 
     ESP_LOGI(TAG, "Mining stopped");
@@ -68,15 +68,16 @@ static uint8_t mining_start(GlobalState * GLOBAL_STATE)
 
     POWER_MANAGEMENT_init_frequency(GLOBAL_STATE);
 
-    // Restore voltage from NVS
-    uint16_t voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+    // Restore voltage from NVS (or prepare the fixed startup rail if required before ASIC_init)
+    uint16_t startup_mv = GLOBAL_STATE->DEVICE_CONFIG.family.asic.startup_voltage_mv;
+    uint16_t voltage = startup_mv > 0 ? startup_mv : nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
     VCORE_set_voltage(GLOBAL_STATE, (double) voltage / 1000.0);
 
     // Wait for voltage to stabilize before touching the ASIC
     vTaskDelay(500 / portTICK_PERIOD_MS);
 
-    // Clear any accumulated UART garbage before init
-    uart_flush(UART_NUM_1);
+    // Clear any accumulated transport garbage before init
+    ASIC_clear_transport(GLOBAL_STATE);
     vTaskDelay(100 / portTICK_PERIOD_MS);
 
     // Stabilization delay of 2000ms prevents race conditions where tasks are
@@ -94,7 +95,10 @@ static uint8_t mining_start(GlobalState * GLOBAL_STATE)
 
 static float expected_hashrate(GlobalState * GLOBAL_STATE)
 {
-    return GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value * GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count * GLOBAL_STATE->DEVICE_CONFIG.family.asic_count / 1000.0;
+    const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
+    return calculate_expected_hashrate_ghs(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value,
+                                          GLOBAL_STATE->DEVICE_CONFIG.family.asic_count,
+                                          asic->small_core_count, asic->hashes_per_clock);
 }
 
 float POWER_MANAGEMENT_get_nominal_hashrate(const GlobalState * GLOBAL_STATE)
@@ -108,7 +112,9 @@ float POWER_MANAGEMENT_get_nominal_hashrate(const GlobalState * GLOBAL_STATE)
         freq = (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_frequency_mhz;
     }
 
-    return (freq * (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count * (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic_count) / 1000.0f;
+    const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
+    return calculate_expected_hashrate_ghs(freq, GLOBAL_STATE->DEVICE_CONFIG.family.asic_count,
+                                          asic->small_core_count, asic->hashes_per_clock);
 }
 
 void POWER_MANAGEMENT_init_frequency(GlobalState * GLOBAL_STATE)
@@ -116,7 +122,7 @@ void POWER_MANAGEMENT_init_frequency(GlobalState * GLOBAL_STATE)
     float frequency = nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
 
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value = frequency;
-    GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency = 50.0;
+    GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency = ASIC_get_min_frequency(GLOBAL_STATE);
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate = expected_hashrate(GLOBAL_STATE);
     
     char expected_hashrate_str[16] = {0};
@@ -194,7 +200,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             power_management->chip_temp_avg > THROTTLE_TEMP
             || power_management->chip_temp2_avg > THROTTLE_TEMP;
 
-        if ((power_management->vr_temp > TPS546_THROTTLE_TEMP || asic_overheat) && (power_management->frequency_value > 50 || power_management->voltage > 1000)) {
+        if ((power_management->vr_temp > TPS546_THROTTLE_TEMP || asic_overheat) && (power_management->frequency_value > ASIC_get_min_frequency(GLOBAL_STATE) || power_management->voltage > 1000)) {
             if (power_management->chip_temp2_avg > 0) {
                 ESP_LOGE(TAG, "OVERHEAT! VR: %fC ASIC1: %fC ASIC2: %fC", power_management->vr_temp, power_management->chip_temp_avg, power_management->chip_temp2_avg);
             } else {
@@ -244,6 +250,11 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             
             uint16_t reduced_voltage = last_known_asic_voltage > ASIC_REDUCTION ? last_known_asic_voltage - ASIC_REDUCTION : 1000;
             float reduced_asic_frequency = last_known_asic_frequency > ASIC_REDUCTION ? last_known_asic_frequency - ASIC_REDUCTION : 400.0;
+
+            float min_frequency = ASIC_get_min_frequency(GLOBAL_STATE);
+            if (reduced_asic_frequency < min_frequency) {
+                reduced_asic_frequency = min_frequency;
+            }
 
             // Never drop below the regulator's minimum core voltage. TPS546_set_vout()
             // rejects anything lower (out of range), which leaves the VR stuck in a

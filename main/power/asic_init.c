@@ -7,6 +7,9 @@
 #include "asic_common.h"
 #include "serial.h"
 #include "asic_reset.h"
+#include "nvs_config.h"
+#include "vcore.h"
+#include <stdio.h>
 
 static const char *TAG = "asic_init";
 
@@ -18,8 +21,96 @@ static const char *TAG = "asic_init";
 
 #define ASIC_UART_SETTLE_MS 20
 
+static bool startup_stop_requested(const GlobalState *state)
+{
+    return state->SYSTEM_MODULE.mining_paused ||
+           state->SYSTEM_MODULE.pools_unavailable;
+}
+
+static bool startup_aborted(const GlobalState *state)
+{
+    return startup_stop_requested(state) ||
+           state->SYSTEM_MODULE.hardware_fault;
+}
+
+static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_t stabilization_delay_ms)
+{
+    bool stop_requested = false;
+    // Prepare the startup rail before ASIC_init, then reapply the saved voltage and frequency.
+    uint16_t saved_mv = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+    uint16_t startup_mv = GLOBAL_STATE->DEVICE_CONFIG.family.asic.startup_voltage_mv;
+    float startup_voltage = (startup_mv > 0 ? startup_mv : saved_mv) / 1000.0f;
+    float runtime_voltage = saved_mv / 1000.0f;
+    if (startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+    if (VCORE_set_voltage(GLOBAL_STATE, startup_voltage) != ESP_OK) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+
+    uint8_t chips = ASIC_init(GLOBAL_STATE);
+    if (chips == 0 || startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+    if (VCORE_set_voltage(GLOBAL_STATE, runtime_voltage) != ESP_OK) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+
+    ASIC_set_frequency(GLOBAL_STATE);
+    if (startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+
+    GLOBAL_STATE->ASIC_initalized = true;
+    uint8_t difficulty_power = calculate_effective_asic_difficulty(
+        POWER_MANAGEMENT_get_nominal_hashrate(GLOBAL_STATE));
+    ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
+    if (startup_aborted(GLOBAL_STATE)) {
+        stop_requested = startup_stop_requested(GLOBAL_STATE);
+        goto fail;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
+    return chips;
+
+fail:
+    stop_requested = stop_requested || startup_stop_requested(GLOBAL_STATE);
+    VCORE_set_voltage(GLOBAL_STATE, 0.0f);
+    GLOBAL_STATE->ASIC_initalized = false;
+    if (!stop_requested && !startup_stop_requested(GLOBAL_STATE)) {
+        char msg[sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg)];
+        snprintf(msg, sizeof(msg), "%s initialization failed",
+                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+        ASIC_publish_hardware_fault(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault,
+                                    GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg,
+                                    sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg),
+                                    &GLOBAL_STATE->SYSTEM_MODULE.asic_status, msg);
+    }
+    return 0;
+}
+
+bool asic_cold_boot_deferred(const GlobalState *GLOBAL_STATE, uint8_t chip_count)
+{
+    if (GLOBAL_STATE == NULL || chip_count > 0 ||
+        !GLOBAL_STATE->DEVICE_CONFIG.family.asic.driver_managed_startup ||
+        GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
+        return false;
+    }
+    return !GLOBAL_STATE->SYSTEM_MODULE.hardware_fault &&
+           GLOBAL_STATE->SYSTEM_MODULE.asic_status == NULL;
+}
+
 uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32_t stabilization_delay_ms)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.driver_managed_startup) {
+        return asic_initialize_driver_managed(GLOBAL_STATE, stabilization_delay_ms);
+    }
+
     const char *mode_str = (mode == ASIC_INIT_COLD_BOOT) ? "cold boot" : "recovery";
     const uint8_t max_attempts = GLOBAL_STATE->DEVICE_CONFIG.family.asic.init_retry_attempts > 0
                                      ? GLOBAL_STATE->DEVICE_CONFIG.family.asic.init_retry_attempts
