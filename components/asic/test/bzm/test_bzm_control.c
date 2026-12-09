@@ -96,7 +96,7 @@ TEST_CASE("Bridge reset requires ASIC reset and preserves safety faults", "[asic
 {
     control_fixture();
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, control_test_bridge_reset());
-    TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
+    TEST_ASSERT_EQUAL(ESP_OK, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
     control_status.asic_reset_asserted = false;
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, control_test_bridge_reset());
     control_status.asic_reset_asserted = true;
@@ -125,26 +125,20 @@ TEST_CASE("Bridge reset requires ASIC reset and preserves safety faults", "[asic
     TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, control_test_bridge_reset());
 }
 
-TEST_CASE("Bonanza control accepts only 1004 and honors explicit UART0 release flag", "[asic][bonanza][control]")
+TEST_CASE("Bonanza control honors explicit UART0 release flag and reuses initialized pins", "[asic][bonanza][control]")
 {
     control_fixture();
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, control_test_init(NULL, NULL, true));
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, control_test_init("1002", NULL, true));
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, control_test_init("1005", NULL, true));
-    TEST_ASSERT_EQUAL_UINT32(0, init_calls);
-    TEST_ASSERT_EQUAL_UINT32(0, pin_reset_calls);
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, control_test_core(true));
-    TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, false));
+    TEST_ASSERT_EQUAL(ESP_OK, control_test_init(&BONANZA_1004_CONTROL_PINS, false));
     TEST_ASSERT_EQUAL_UINT32(1, init_calls);
     TEST_ASSERT_EQUAL_UINT32(0, pin_reset_calls);
     control_fixture();
-    TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
-    TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", NULL, true));
+    TEST_ASSERT_EQUAL(ESP_OK, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
+    TEST_ASSERT_EQUAL(ESP_OK, control_test_init(NULL, true));
     TEST_ASSERT_EQUAL_UINT32(1, init_calls);
     TEST_ASSERT_EQUAL_UINT32(2, pin_reset_calls);
     TEST_ASSERT_EQUAL(GPIO_NUM_43, reset_pins[0]);
     TEST_ASSERT_EQUAL(GPIO_NUM_44, reset_pins[1]);
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, control_test_init("1002", NULL, true));
     bzm_control_status_t status;
     TEST_ASSERT_EQUAL(ESP_OK, control_test_status(&status));
     TEST_ASSERT_TRUE(status.valid);
@@ -153,7 +147,7 @@ TEST_CASE("Bonanza control accepts only 1004 and honors explicit UART0 release f
 TEST_CASE("Bonanza control requires configured pins before its first initialization", "[asic][bonanza][control]")
 {
     control_fixture();
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, control_test_init("1004", NULL, true));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, control_test_init(NULL, true));
     TEST_ASSERT_EQUAL_UINT32(0, init_calls);
     TEST_ASSERT_EQUAL_UINT32(0, pin_reset_calls);
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, control_test_core(true));
@@ -163,13 +157,13 @@ TEST_CASE("Bonanza control initialization failure leaves status unusable and per
 {
     control_fixture();
     init_result = ESP_FAIL;
-    TEST_ASSERT_EQUAL(ESP_FAIL, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
+    TEST_ASSERT_EQUAL(ESP_FAIL, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
     bzm_control_status_t status = {.valid = true};
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, control_test_status(&status));
     TEST_ASSERT_FALSE(status.valid);
     TEST_ASSERT_EQUAL(BZM_CONTROL_FAULT_STATUS_INVALID, status.fault);
     init_result = ESP_OK;
-    TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
+    TEST_ASSERT_EQUAL(ESP_OK, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
     TEST_ASSERT_EQUAL_UINT32(2, init_calls);
 }
 
@@ -178,12 +172,12 @@ TEST_CASE("Bonanza control fails before board initialization if UART0 pin releas
     for (unsigned failed = 1; failed <= 2; ++failed) {
         control_fixture();
         fail_pin_reset = failed;
-        TEST_ASSERT_EQUAL(ESP_FAIL, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
+        TEST_ASSERT_EQUAL(ESP_FAIL, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
         TEST_ASSERT_EQUAL_UINT32(failed, pin_reset_calls);
         TEST_ASSERT_EQUAL_UINT32(0, init_calls);
         TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, control_test_core(true));
         fail_pin_reset = 0;
-        TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
+        TEST_ASSERT_EQUAL(ESP_OK, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
         TEST_ASSERT_EQUAL_UINT32(failed + 2, pin_reset_calls);
         TEST_ASSERT_EQUAL(GPIO_NUM_43, reset_pins[failed]);
         TEST_ASSERT_EQUAL(GPIO_NUM_44, reset_pins[failed + 1]);
@@ -226,19 +220,19 @@ TEST_CASE("Bonanza control validates all nine pins before releasing UART0", "[as
     control_fixture();
     BonanzaPins collide = BONANZA_1004_CONTROL_PINS;
     collide.bridge_swclk = collide.core_enable;
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, control_test_init("1004", &collide, true));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, control_test_init(&collide, true));
     TEST_ASSERT_EQUAL_UINT32(0, tx_wait_calls);
     TEST_ASSERT_EQUAL_UINT32(0, pin_reset_calls);
     TEST_ASSERT_EQUAL_UINT32(0, init_calls);
 
     BonanzaPins bad_control = BONANZA_1004_CONTROL_PINS;
     bad_control.asic_trip = GPIO_NUM_NC;
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, control_test_init("1004", &bad_control, true));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, control_test_init(&bad_control, true));
     TEST_ASSERT_EQUAL_UINT32(0, tx_wait_calls);
     TEST_ASSERT_EQUAL_UINT32(0, pin_reset_calls);
     TEST_ASSERT_EQUAL_UINT32(0, init_calls);
 
-    TEST_ASSERT_EQUAL(ESP_OK, control_test_init("1004", &BONANZA_1004_CONTROL_PINS, true));
+    TEST_ASSERT_EQUAL(ESP_OK, control_test_init(&BONANZA_1004_CONTROL_PINS, true));
     TEST_ASSERT_EQUAL_UINT32(1, tx_wait_calls);
     TEST_ASSERT_EQUAL_UINT32(2, pin_reset_calls);
 }

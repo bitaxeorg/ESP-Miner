@@ -94,7 +94,7 @@ void BZM_set_frequency(GlobalState *state)
     if (!state->ASIC_initalized &&
         (state->SYSTEM_MODULE.mining_paused ||
          state->SYSTEM_MODULE.pools_unavailable ||
-         __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE))) {
+         state->SYSTEM_MODULE.hardware_fault)) {
         return;
     }
     bzm_device_t device = device_view(state);

@@ -64,6 +64,8 @@ esp_err_t monitor_domain_measurement(GlobalState *s, uint8_t asic, uint8_t domai
 #undef isnanf
 #define isnanf monitor_isnan
 #include "main/tasks/hashrate_monitor_task.c"
+#define HTTP_SERVER_H_
+static bool is_local_network_host(const char *host) { (void)host; return false; }
 #define system_api_get_full_doc monitor_full_doc
 #include "main/http_server/system_api_json.c"
 

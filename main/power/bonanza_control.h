@@ -21,7 +21,7 @@ typedef struct BonanzaPins {
 } BonanzaPins;
 
 // NULL pins reuse controls already initialized from device configuration.
-esp_err_t BONANZA_control_init(const char *board_version, const BonanzaPins *pins, bool release_uart0_pins);
+esp_err_t BONANZA_control_init(const BonanzaPins *pins, bool release_uart0_pins);
 esp_err_t BONANZA_control_get_safety_status(bzm_control_status_t *status);
 esp_err_t BONANZA_control_clear_safety_fault(bzm_control_status_t *status);
 esp_err_t BONANZA_control_safe_off(bzm_control_status_t *status);

@@ -53,9 +53,9 @@ static GlobalState state;
 static float saved_frequency, applied_frequency, applied_voltage, pre_init_voltage, chip_temp;
 static uint16_t saved_voltage;
 static float board_input_mv;
-static unsigned chip_inits, clock_writes, serial_calls, transport_clears, resets, cooling_delays, polls;
+static unsigned chip_inits, clock_writes, serial_calls, transport_clears, resets, cooling_delays, polls, max_polls;
 static uint8_t applied_difficulty;
-static bool overheat, edit_settings, fail_init, pause_during_init, resume_during_shutdown, resume_on_poll;
+static bool overheat, edit_settings, fail_init, pause_during_init, resume_during_shutdown, resume_on_poll, valid_temp_after_init;
 static esp_err_t shutdown_error;
 
 uint16_t shared_get_u16(NvsConfigKey key) { return key == NVS_CONFIG_ASIC_VOLTAGE ? saved_voltage : 100; }
@@ -92,6 +92,7 @@ uint8_t shared_asic_init(GlobalState *s)
     ++chip_inits;
     pre_init_voltage = applied_voltage;
     if (pause_during_init) s->SYSTEM_MODULE.mining_paused = true;
+    if (!fail_init && valid_temp_after_init) chip_temp = 45;
     return fail_init ? 0 : s->DEVICE_CONFIG.family.asic_count;
 }
 int shared_max_baud(GlobalState *s) { (void)s; return 1000000; }
@@ -111,6 +112,7 @@ static void shared_delay(TickType_t ticks)
         if (edit_settings && polls == 1) { saved_frequency = 900; saved_voltage = 2900; }
         else if (resume_on_poll && polls == 2) { state.SYSTEM_MODULE.mining_paused = false; }
         else if (resume_on_poll && polls < 4) { }
+        else if (max_polls > 0 && polls < max_polls) { }
         else state.SELF_TEST_MODULE.is_finished = true;
     }
 }
@@ -126,8 +128,8 @@ static void fixture(AsicConfig asic)
     applied_difficulty = UINT8_MAX;
     chip_temp = 40;
     board_input_mv = 12000;
-    chip_inits = clock_writes = serial_calls = transport_clears = resets = cooling_delays = polls = 0;
-    overheat = edit_settings = fail_init = pause_during_init = resume_during_shutdown = resume_on_poll = false;
+    chip_inits = clock_writes = serial_calls = transport_clears = resets = cooling_delays = polls = max_polls = 0;
+    overheat = edit_settings = fail_init = pause_during_init = resume_during_shutdown = resume_on_poll = valid_temp_after_init = false;
     shutdown_error = ESP_OK;
 }
 
@@ -387,4 +389,41 @@ TEST_CASE("Cold-boot deferral stays false on real faults, self-test, and Bitmain
     TEST_ASSERT_EQUAL_UINT8(state.DEVICE_CONFIG.family.asic_count, chips);
     TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, chips));
     TEST_ASSERT_FALSE(shared_cold_boot_deferred(&state, 0));
+}
+
+TEST_CASE("Sensor-loss break ignores uninitialized and paused BZM but shuts down sustained loss", "[asic][power][shared]")
+{
+    /* Uninitialized BZM reporting -1 for > 3 s must not trip the sensor-loss fault. */
+    fixture(ASIC_BZM);
+    state.DEVICE_CONFIG.vcore_driver = &BONANZA_VCORE_DRIVER;
+    state.ASIC_initalized = false;
+    chip_temp = -1;
+    max_polls = 35;
+    shared_power_task(&state);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
+
+    /* Pausing (-1 while stopped) and resuming into a valid temperature must not trip. */
+    fixture(ASIC_BZM);
+    state.DEVICE_CONFIG.vcore_driver = &BONANZA_VCORE_DRIVER;
+    state.ASIC_initalized = false;
+    state.SYSTEM_MODULE.mining_paused = true;
+    chip_temp = -1;
+    resume_on_poll = true;
+    valid_temp_after_init = true;
+    max_polls = 35;
+    shared_power_task(&state);
+    TEST_ASSERT_TRUE(state.ASIC_initalized);
+    TEST_ASSERT_FALSE(state.SYSTEM_MODULE.hardware_fault);
+
+    /* Sustained -1 while initialized trips #2058 after 3 s and cuts BZM power cleanly. */
+    fixture(ASIC_BZM);
+    state.DEVICE_CONFIG.vcore_driver = &BONANZA_VCORE_DRIVER;
+    applied_voltage = 2.8f;
+    chip_temp = -1;
+    max_polls = 32;
+    shared_power_task(&state);
+    TEST_ASSERT_TRUE(state.SYSTEM_MODULE.hardware_fault);
+    TEST_ASSERT_EQUAL_STRING("ASIC temperature sensor not responding", state.SYSTEM_MODULE.hardware_fault_msg);
+    TEST_ASSERT_EQUAL_FLOAT(0, applied_voltage);
+    TEST_ASSERT_FALSE(state.ASIC_initalized);
 }

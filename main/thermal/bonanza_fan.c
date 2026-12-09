@@ -5,7 +5,7 @@
 static esp_err_t bonanza_fan_init(const DeviceConfig *config)
 {
     if (config == NULL) return ESP_ERR_INVALID_ARG;
-    return BONANZA_control_init(config->board_model, config->pins.bonanza, config->pins.release_uart0_pins);
+    return BONANZA_control_init(config->pins.bonanza, config->pins.release_uart0_pins);
 }
 
 static uint16_t bonanza_fan_rpm(void)

@@ -3,7 +3,6 @@
 #include "bonanza_bridge_reset.h"
 #include "driver/gpio.h"
 #include "esp_rom_serial_output.h"
-#include <string.h>
 
 static bool initialized;
 static BonanzaPins bridge_pins;
@@ -53,9 +52,8 @@ static bool control_pins_valid(const BonanzaPins *pins)
            GPIO_IS_VALID_OUTPUT_GPIO(pins->bridge_swdio);
 }
 
-esp_err_t BONANZA_control_init(const char *board_version, const BonanzaPins *pins, bool release_uart0_pins)
+esp_err_t BONANZA_control_init(const BonanzaPins *pins, bool release_uart0_pins)
 {
-    if (board_version == NULL || strcmp(board_version, "1004") != 0) return ESP_ERR_NOT_SUPPORTED;
     if (initialized) {
         if (pins == NULL) return ESP_OK;
         if (pins->bridge_swclk != bridge_pins.bridge_swclk || pins->bridge_swdio != bridge_pins.bridge_swdio)

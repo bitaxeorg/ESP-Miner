@@ -1,6 +1,7 @@
 #ifndef GLOBAL_STATE_H_
 #define GLOBAL_STATE_H_
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_partition.h"
@@ -89,7 +90,7 @@ typedef struct SystemModule
     uint8_t firmware_update_percent;
     char firmware_update_filename[20];
     char firmware_update_status[20];
-    bool hardware_fault;
+    atomic_bool hardware_fault;
     char hardware_fault_msg[64];
     const char * asic_status;
     char * version;

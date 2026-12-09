@@ -38,8 +38,7 @@ static const char *TAG = "bonanza_vcore";
 static float minimum_input_voltage;
 esp_err_t BONANZA_VCORE_init(GlobalState *GLOBAL_STATE)
 {
-    ESP_RETURN_ON_ERROR(BONANZA_control_init(GLOBAL_STATE->DEVICE_CONFIG.board_model,
-                                             GLOBAL_STATE->DEVICE_CONFIG.pins.bonanza,
+    ESP_RETURN_ON_ERROR(BONANZA_control_init(GLOBAL_STATE->DEVICE_CONFIG.pins.bonanza,
                                              GLOBAL_STATE->DEVICE_CONFIG.pins.release_uart0_pins),
                         TAG, "board control initialization failed");
     ESP_RETURN_ON_ERROR(BONANZA_control_set_5v_enabled(false), TAG, "5 V safe-state failed");
@@ -170,7 +169,7 @@ static esp_err_t prepare_startup_power(GlobalState *state)
     esp_err_t err = BONANZA_control_get_safety_status(&status);
     if (err != ESP_OK) return err;
     if (!status.valid || status.fault != BZM_CONTROL_FAULT_NONE ||
-        __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE))
+        state->SYSTEM_MODULE.hardware_fault)
         return ESP_ERR_INVALID_STATE;
     if (status.core_enabled && status.five_volt_enabled) {
         if (gpio_get_level(state->DEVICE_CONFIG.pins.bonanza->core_power_good) == 0) {

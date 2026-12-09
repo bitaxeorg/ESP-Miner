@@ -40,9 +40,9 @@ static unsigned board_inits, board_writes, board_reads, native_reads, legacy_wri
 static esp_err_t board_result;
 static float requested_percent, native_temperature;
 
-esp_err_t thermal_test_board_init(const char *version, const BonanzaPins *pins, bool release_uart0)
+esp_err_t thermal_test_board_init(const BonanzaPins *pins, bool release_uart0)
 {
-    (void)version; (void)pins; (void)release_uart0;
+    (void)pins; (void)release_uart0;
     ++board_inits;
     return board_result;
 }

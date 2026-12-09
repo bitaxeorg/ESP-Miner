@@ -15,8 +15,8 @@ static bool pin_pull_down[49];
 static gpio_int_type_t pin_intr_types[49];
 static uint32_t pwm_duty;
 static bool pwm_running;
-static esp_err_t duty_error, update_error, stop_error;
-static bool trip_on_duty, trip_on_update, in_isr;
+static esp_err_t duty_error, update_error, stop_error, intr_error;
+static bool trip_on_duty, trip_on_update, trip_on_arm, in_isr;
 static int64_t clock_us;
 static esp_timer_cb_t timer_callback;
 static gpio_isr_t handlers[49];
@@ -42,7 +42,15 @@ static esp_err_t gpio_test_config(const gpio_config_t *c)
 static esp_err_t gpio_test_intr(gpio_num_t pin, gpio_int_type_t type)
 {
     ++hardware_calls;
+    if (pin == expected_pins.asic_trip && type == GPIO_INTR_POSEDGE && intr_error != ESP_OK) {
+        return intr_error;
+    }
     pin_intr_types[pin] = type;
+    if (pin == expected_pins.asic_trip && type == GPIO_INTR_POSEDGE && trip_on_arm) {
+        in_isr = true;
+        handlers[expected_pins.asic_trip](NULL);
+        in_isr = false;
+    }
     return ESP_OK;
 }
 static esp_err_t gpio_test_handler(gpio_num_t pin, gpio_isr_t fn, void *arg)
@@ -148,10 +156,10 @@ static void gpio_fixture_with_pins(const BonanzaPins *config)
     tach_sample_us = 0;
     tach_edges = fan_rpm = 0;
     fan_percent = requested_fan_percent = 100;
-    duty_error = update_error = stop_error = start_timer_error = ESP_OK;
+    duty_error = update_error = stop_error = intr_error = start_timer_error = ESP_OK;
     deleted_timers = 0;
     monitor_timer = NULL;
-    trip_on_duty = trip_on_update = in_isr = false;
+    trip_on_duty = trip_on_update = trip_on_arm = in_isr = false;
     clock_us = 1000000;
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_init(config));
     TEST_ASSERT_EQUAL(GPIO_MODE_INPUT_OUTPUT, pin_modes[expected_pins.asic_reset]);
@@ -314,6 +322,29 @@ TEST_CASE("Bonanza 1004 fan restoration cannot override an ASIC trip", "[asic][b
     assert_safe();
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_status(&status));
     TEST_ASSERT_EQUAL(BZM_CONTROL_FAULT_ASIC_TRIP, status.fault);
+
+    /* Trip or intr-arm failure while releasing reset must flush fan stop without deadlocking fan_lock. */
+    gpio_fixture();
+    TEST_ASSERT_EQUAL(ESP_OK, gpio_test_core(true));
+    TEST_ASSERT_EQUAL(ESP_OK, gpio_test_5v(true));
+    trip_on_arm = true;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, gpio_test_reset(true));
+    trip_on_arm = false;
+    assert_safe();
+    TEST_ASSERT_FALSE(fan_stop_pending);
+    TEST_ASSERT_EQUAL(GPIO_INTR_DISABLE, pin_intr_types[expected_pins.asic_trip]);
+    TEST_ASSERT_EQUAL(ESP_OK, gpio_test_status(&status));
+    TEST_ASSERT_EQUAL(BZM_CONTROL_FAULT_ASIC_TRIP, status.fault);
+
+    gpio_fixture();
+    TEST_ASSERT_EQUAL(ESP_OK, gpio_test_core(true));
+    TEST_ASSERT_EQUAL(ESP_OK, gpio_test_5v(true));
+    intr_error = ESP_FAIL;
+    TEST_ASSERT_EQUAL(ESP_FAIL, gpio_test_reset(true));
+    intr_error = ESP_OK;
+    assert_safe();
+    TEST_ASSERT_FALSE(fan_stop_pending);
+    TEST_ASSERT_EQUAL(GPIO_INTR_DISABLE, pin_intr_types[expected_pins.asic_trip]);
 
     /* If ledc_stop fails after a trip, fan_stop_pending stays armed for monitor() retry. */
     gpio_fixture();

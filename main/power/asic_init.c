@@ -30,7 +30,7 @@ static bool startup_stop_requested(const GlobalState *state)
 static bool startup_aborted(const GlobalState *state)
 {
     return startup_stop_requested(state) ||
-           __atomic_load_n(&state->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE);
+           state->SYSTEM_MODULE.hardware_fault;
 }
 
 static uint8_t asic_initialize_driver_managed(GlobalState *GLOBAL_STATE, uint32_t stabilization_delay_ms)
@@ -101,7 +101,7 @@ bool asic_cold_boot_deferred(const GlobalState *GLOBAL_STATE, uint8_t chip_count
         GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
         return false;
     }
-    return !__atomic_load_n(&GLOBAL_STATE->SYSTEM_MODULE.hardware_fault, __ATOMIC_ACQUIRE) &&
+    return !GLOBAL_STATE->SYSTEM_MODULE.hardware_fault &&
            GLOBAL_STATE->SYSTEM_MODULE.asic_status == NULL;
 }
 

@@ -320,7 +320,6 @@ static esp_err_t set_output(gpio_num_t pin, bool enabled)
         portEXIT_CRITICAL(&lock);
         if (tripped) {
             (void)gpio_set_intr_type(pins.asic_trip, GPIO_INTR_DISABLE);
-            flush_fan_stop();
         }
     }
     return err;

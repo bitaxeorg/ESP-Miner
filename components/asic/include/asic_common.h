@@ -1,6 +1,7 @@
 #ifndef ASIC_COMMON_H_
 #define ASIC_COMMON_H_
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include "asic_job.h"
@@ -82,7 +83,7 @@ int count_asic_chips_with_id_alias(uint16_t asic_count, uint16_t chip_id, uint16
 esp_err_t receive_work(uint8_t * buffer, int buffer_size, uint64_t *out_timestamp_us);
 void get_difficulty_mask(uint8_t difficulty_power, uint8_t *job_difficulty_mask);
 float calculate_expected_hashrate_ghs(float frequency_mhz, size_t asic_count, size_t small_cores, float hashes_per_clock);
-void ASIC_publish_hardware_fault(bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
+void ASIC_publish_hardware_fault(atomic_bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
                                  const char **asic_status, const char *reason);
 
 uint8_t calculate_effective_asic_difficulty(double expected_ghs);

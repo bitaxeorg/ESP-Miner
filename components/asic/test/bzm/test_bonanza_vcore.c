@@ -49,9 +49,8 @@ static void record_operation(char operation)
     operations[operation_count] = '\0';
 }
 
-esp_err_t vcore_control_init(const char *version, const BonanzaPins *pins, bool release_uart0_pins)
+esp_err_t vcore_control_init(const BonanzaPins *pins, bool release_uart0_pins)
 {
-    TEST_ASSERT_EQUAL_STRING("1004", version);
     TEST_ASSERT_EQUAL_PTR(state.DEVICE_CONFIG.pins.bonanza, pins);
     TEST_ASSERT_EQUAL(state.DEVICE_CONFIG.pins.release_uart0_pins, release_uart0_pins);
     return pins != NULL ? ESP_OK : ESP_ERR_INVALID_ARG;
