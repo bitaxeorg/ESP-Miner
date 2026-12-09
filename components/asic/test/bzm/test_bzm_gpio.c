@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <pthread.h>
 #include <string.h>
 #include "unity.h"
 #include "device_pins.h"
@@ -17,6 +19,46 @@ static uint32_t pwm_duty;
 static bool pwm_running;
 static esp_err_t duty_error, update_error, stop_error, intr_error;
 static bool trip_on_duty, trip_on_update, trip_on_arm, in_isr;
+/* fan_lock is non-recursive, so re-locking it blocks forever on target. Count
+ * re-entry instead of hanging so a regression fails with a message. */
+static pthread_mutex_t *held_mutex;
+static unsigned held_depth, reentered_locks;
+static int gpio_test_mutex_lock(pthread_mutex_t *mutex)
+{
+    if (held_mutex == mutex && held_depth > 0) {
+        ++reentered_locks;
+        ++held_depth;
+        return 0;
+    }
+    int err = pthread_mutex_lock(mutex);
+    if (err == 0) {
+        held_mutex = mutex;
+        held_depth = 1;
+    }
+    return err;
+}
+static int gpio_test_mutex_trylock(pthread_mutex_t *mutex)
+{
+    if (held_mutex == mutex && held_depth > 0) return EBUSY;
+    int err = pthread_mutex_trylock(mutex);
+    if (err == 0) {
+        held_mutex = mutex;
+        held_depth = 1;
+    }
+    return err;
+}
+static int gpio_test_mutex_unlock(pthread_mutex_t *mutex)
+{
+    if (held_mutex == mutex && held_depth > 1) {
+        --held_depth;
+        return 0;
+    }
+    if (held_mutex == mutex) {
+        held_mutex = NULL;
+        held_depth = 0;
+    }
+    return pthread_mutex_unlock(mutex);
+}
 static int64_t clock_us;
 static esp_timer_cb_t timer_callback;
 static gpio_isr_t handlers[49];
@@ -131,6 +173,9 @@ static esp_err_t gpio_test_direction(gpio_num_t pin, gpio_mode_t mode)
 #define esp_timer_create gpio_test_create_timer
 #define esp_timer_start_periodic gpio_test_start_timer
 #define esp_timer_delete gpio_test_delete_timer
+#define pthread_mutex_lock gpio_test_mutex_lock
+#define pthread_mutex_trylock gpio_test_mutex_trylock
+#define pthread_mutex_unlock gpio_test_mutex_unlock
 #define bonanza_gpio_init gpio_test_init
 #define bonanza_gpio_get_safety_status gpio_test_status
 #define bonanza_gpio_safe_off gpio_test_safe_off
@@ -160,6 +205,7 @@ static void gpio_fixture_with_pins(const BonanzaPins *config)
     deleted_timers = 0;
     monitor_timer = NULL;
     trip_on_duty = trip_on_update = trip_on_arm = in_isr = false;
+    reentered_locks = 0;
     clock_us = 1000000;
     TEST_ASSERT_EQUAL(ESP_OK, gpio_test_init(config));
     TEST_ASSERT_EQUAL(GPIO_MODE_INPUT_OUTPUT, pin_modes[expected_pins.asic_reset]);
@@ -182,6 +228,8 @@ static void assert_safe(void)
     TEST_ASSERT_EQUAL_INT(0, levels[expected_pins.core_enable]);
     TEST_ASSERT_FALSE(pwm_running);
     TEST_ASSERT_EQUAL_UINT8(100, fan_percent);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, reentered_locks, "fan_lock was re-entered");
+    TEST_ASSERT_NULL_MESSAGE(held_mutex, "fan_lock is still held");
 }
 
 static void enable_outputs(void)
