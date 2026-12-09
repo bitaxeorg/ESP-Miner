@@ -38,6 +38,7 @@
 #include "axe-os/api/system/asic_settings.h"
 #include "display.h"
 #include "http_server.h"
+#include "local_ipv6.h"
 #include "embedded_web_ui.h"
 #include "sv2_protocol.h"
 #include "tasks/stratum_task.h"
@@ -331,8 +332,7 @@ esp_err_t is_network_allowed(httpd_req_t * req)
     }
 
     int sockfd = httpd_req_to_sockfd(req);
-    char ipstr[INET6_ADDRSTRLEN];
-    struct sockaddr_in6 addr;   // esp_http_server uses IPv6 addressing
+    struct sockaddr_in6 addr = {0};
     socklen_t addr_size = sizeof(addr);
 
     if (getpeername(sockfd, (struct sockaddr *)&addr, &addr_size) < 0) {
@@ -340,18 +340,28 @@ esp_err_t is_network_allowed(httpd_req_t * req)
         return ESP_FAIL;
     }
 
-    uint32_t request_ip_addr = addr.sin6_addr.un.u32_addr[3];
-
-    // // Convert to IPv6 string
-    // inet_ntop(AF_INET, &addr.sin6_addr, ipstr, sizeof(ipstr));
-
-    // Convert to IPv4 string
-    inet_ntop(AF_INET, &request_ip_addr, ipstr, sizeof(ipstr));
+    uint32_t request_ip_addr = 0;
+    bool local_ipv6 = false;
+    if (addr.sin6_family == AF_INET) {
+        request_ip_addr = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+    } else if (addr.sin6_family == AF_INET6) {
+        if (IN6_IS_ADDR_V4MAPPED(&addr.sin6_addr)) {
+            request_ip_addr = addr.sin6_addr.un.u32_addr[3];
+        } else {
+            struct sockaddr_in6 local_addr = {0};
+            socklen_t local_size = sizeof(local_addr);
+            if (getsockname(sockfd, (struct sockaddr *)&local_addr, &local_size) == 0 &&
+                local_addr.sin6_family == AF_INET6) {
+                local_ipv6 = ipv6_same_local_network(&addr.sin6_addr, &local_addr.sin6_addr);
+            }
+        }
+    }
 
     // Attempt to get the Origin header.
     char origin[128];
     uint32_t origin_ip_addr;
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) == ESP_OK) {
+    bool has_origin = httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) == ESP_OK;
+    if (has_origin) {
         ESP_LOGD(CORS_TAG, "Origin header: %s", origin);
         origin_ip_addr = extract_origin_ip_addr(origin);
     } else {
@@ -359,7 +369,9 @@ esp_err_t is_network_allowed(httpd_req_t * req)
         origin_ip_addr = request_ip_addr;
     }
 
-    if (origin_ip_addr != 0 && ip_in_private_range(origin_ip_addr) == ESP_OK && ip_in_private_range(request_ip_addr) == ESP_OK) {
+    if ((!has_origin && local_ipv6) ||
+        (origin_ip_addr != 0 && ip_in_private_range(origin_ip_addr) == ESP_OK &&
+         (local_ipv6 || ip_in_private_range(request_ip_addr) == ESP_OK))) {
         ESP_LOGD(CORS_TAG, "Origin and IP both in private range. Allowing.");
         return ESP_OK;
     }
