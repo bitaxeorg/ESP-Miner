@@ -453,6 +453,14 @@
     </form>
   }
 
+  <div class="flex items-center gap-2">
+    <app-checkbox inputId="skipRestartConfirmation"
+      [ngModel]="restartConfirmation.skipConfirmation"
+      (ngModelChange)="restartConfirmation.skipConfirmation = $event"></app-checkbox>
+    <label for="skipRestartConfirmation" class="cursor-pointer select-none">Skip restart confirmation</label>
+  </div>
+  <p class="text-secondary text-sm mt-1">Applies to restart buttons in this browser at this address.</p>
+
   <app-modal [headline]="selectedAxeOs?.address">
     @if (selectedAxeOs) {
       <app-edit [uri]="'http://' + selectedAxeOs.connectionAddress"></app-edit>
