@@ -44,6 +44,7 @@
 #include "websocket.h"
 #include "websocket_log.h"
 #include "websocket_api.h"
+#include "ota_api.h"
 #include "system_api_json.h"
 #include "log_buffer.h"
 #include "utils.h"
@@ -256,15 +257,64 @@ static bool is_local_network_hostname(const char *host_str) {
         ".localhost"    // RFC 6761
     };
 
+    // A trailing dot is legal DNS syntax (pool.local.), ignore it for the suffix match
     size_t host_len = strlen(host_str);
+    if (host_str[host_len - 1] == '.') {
+        host_len--;
+    }
+
     for (size_t i = 0; i < sizeof(local_suffixes) / sizeof(local_suffixes[0]); i++) {
         size_t suffix_len = strlen(local_suffixes[i]);
-        if (host_len > suffix_len && strcasecmp(host_str + host_len - suffix_len, local_suffixes[i]) == 0) {
+        if (host_len > suffix_len && strncasecmp(host_str + host_len - suffix_len, local_suffixes[i], suffix_len) == 0) {
             return true;
         }
     }
 
     return false;
+}
+
+// A host on the user's own network: private, loopback or link-local address, or a local-only name
+bool is_local_network_host(const char *host)
+{
+    if (host == NULL) {
+        return false;
+    }
+
+    // Strip brackets from an IPv6 literal like [fe80::1]
+    char unbracketed[INET6_ADDRSTRLEN];
+    size_t len = strlen(host);
+    if (len > 2 && host[0] == '[' && host[len - 1] == ']' && len - 2 < sizeof(unbracketed)) {
+        memcpy(unbracketed, host + 1, len - 2);
+        unbracketed[len - 2] = '\0';
+        host = unbracketed;
+    }
+
+    struct in_addr addr;
+    bool is_ipv4 = inet_pton(AF_INET, host, &addr) == 1;
+
+    struct in6_addr addr6;
+    if (!is_ipv4 && inet_pton(AF_INET6, host, &addr6) == 1) {
+        static const uint8_t loopback[16] = { [15] = 1 };
+        static const uint8_t v4_mapped[12] = { [10] = 0xFF, [11] = 0xFF };
+        const uint8_t *b = (const uint8_t *)&addr6;
+        if (memcmp(b, v4_mapped, sizeof(v4_mapped)) != 0) {
+            return memcmp(b, loopback, sizeof(loopback)) == 0 ||
+                   (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || // fe80::/10 link-local
+                   (b[0] & 0xFE) == 0xFC;                     // fc00::/7 unique local
+        }
+        // IPv4-mapped (::ffff:192.168.1.1) follows the IPv4 rules
+        memcpy(&addr.s_addr, b + 12, sizeof(addr.s_addr));
+        is_ipv4 = true;
+    }
+
+    if (is_ipv4) {
+        uint32_t ip = ntohl(addr.s_addr);
+        return ip_in_private_range(addr.s_addr) == ESP_OK ||
+               (ip >> 24) == 127 ||    // 127.0.0.0/8 loopback
+               (ip >> 16) == 0xA9FE;   // 169.254.0.0/16 link-local
+    }
+
+    return is_local_network_hostname(host);
 }
 
 esp_err_t is_network_allowed(httpd_req_t * req)
@@ -930,6 +980,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
             Settings *setting = nvs_config_get_settings(key);
             if (!setting || !setting->rest_name) continue;
             if (key == NVS_CONFIG_POOL) continue;
+            if (key == NVS_CONFIG_DISPLAY && GLOBAL_STATE->DEVICE_CONFIG.pins.i80 != NULL) continue;
 
             cJSON * item = cJSON_GetObjectItem(root, setting->rest_name);
             if (!item) continue;
@@ -1654,181 +1705,6 @@ static esp_err_t GET_scoreboard(httpd_req_t * req)
     cJSON_Delete(root);
 
     return res;
-}
-
-esp_err_t POST_WWW_update(httpd_req_t * req)
-{
-    if (!ota_security_is_update_allowed()) {
-        httpd_resp_set_hdr(req, "Connection", "close");
-        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
-        return ESP_FAIL;
-    }
-
-    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
-
-    wifi_mode_t mode;
-    esp_wifi_get_mode(&mode);
-    if (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA)
-    {
-        HTTP_send_json_error(req, "500 Internal Server Error", "Not allowed in AP mode");
-        return ESP_OK;
-    }
-
-    GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = true;
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_filename, 20, "www.bin");
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Starting...");
-
-    char buf[1000];
-    int remaining = req->content_len;
-
-    const esp_partition_t * www_partition =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
-    if (www_partition == NULL) {
-        HTTP_send_json_error(req, "500 Internal Server Error", "WWW partition not found");
-        return ESP_OK;
-    }
-
-    // Don't attempt to write more than what can be stored in the partition
-    if (remaining > www_partition->size) {
-        HTTP_send_json_error(req, "400 Bad Request", "File provided is too large for device");
-        return ESP_OK;
-    }
-
-    // Erase the entire www partition before writing, in chunks to prevent WDT timeout
-    size_t erase_size = 65536; // 64KB chunks
-    for (size_t offset = 0; offset < www_partition->size; offset += erase_size) {
-        size_t size_to_erase = MIN(erase_size, www_partition->size - offset);
-        ESP_ERROR_CHECK(esp_partition_erase_range(www_partition, offset, size_to_erase));
-        vTaskDelay(10 / portTICK_PERIOD_MS);
-    }
-
-    int chunks = 0;
-    while (remaining > 0) {
-        int recv_len = httpd_req_recv(req, buf, MIN(remaining, sizeof(buf)));
-
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        } else if (recv_len <= 0) {
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Protocol Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Protocol Error");
-            return ESP_FAIL;
-        }
-
-        if (esp_partition_write(www_partition, www_partition->size - remaining, (const void *) buf, recv_len) != ESP_OK) {
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Write Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Write Error");
-            return ESP_FAIL;
-        }
-
-
-        uint8_t percentage = 100 - ((remaining * 100 / req->content_len));
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Working (%d%%)", percentage);
-
-        remaining -= recv_len;
-
-        chunks++;
-        if (chunks % 16 == 0) {
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-        }
-    }
-    httpd_resp_set_type(req, "text/plain");
-    httpd_resp_sendstr(req, "WWW update complete, rebooting now!\n");
-    nvs_config_set_bool(NVS_CONFIG_USE_CUSTOM_WWW, true);
-
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Rebooting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
-    GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = false;
-    esp_restart();
-
-    return ESP_OK;
-}
-
-/*
- * Handle OTA file upload
- */
-esp_err_t POST_OTA_update(httpd_req_t * req)
-{
-    if (!ota_security_is_update_allowed()) {
-        httpd_resp_set_hdr(req, "Connection", "close");
-        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock OTA for 120 seconds");
-        return ESP_FAIL;
-    }
-
-    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
-
-    wifi_mode_t mode;
-    esp_wifi_get_mode(&mode);
-    if (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA)
-    {
-        HTTP_send_json_error(req, "500 Internal Server Error", "Not allowed in AP mode");
-        return ESP_OK;
-    }
-    
-    GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = true;
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_filename, 20, "esp-miner.bin");
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Starting...");
-
-    char buf[1000];
-    esp_ota_handle_t ota_handle;
-    int remaining = req->content_len;
-
-    const esp_partition_t * ota_partition = esp_ota_get_next_update_partition(NULL);
-    ESP_ERROR_CHECK(esp_ota_begin(ota_partition, OTA_SIZE_UNKNOWN, &ota_handle));
-
-    int chunks = 0;
-    while (remaining > 0) {
-        int recv_len = httpd_req_recv(req, buf, MIN(remaining, sizeof(buf)));
-
-        // Timeout Error: Just retry
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-
-            // Serious Error: Abort OTA
-        } else if (recv_len <= 0) {
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Protocol Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Protocol Error");
-            return ESP_FAIL;
-        }
-
-        // Successful Upload: Flash firmware chunk
-        if (esp_ota_write(ota_handle, (const void *) buf, recv_len) != ESP_OK) {
-            esp_ota_abort(ota_handle);
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Write Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Write Error");
-            return ESP_FAIL;
-        }
-
-        uint8_t percentage = 100 - ((remaining * 100 / req->content_len));
-
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Working (%d%%)", percentage);
-
-        remaining -= recv_len;
-
-        chunks++;
-        if (chunks % 16 == 0) {
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-        }
-    }
-
-    // Validate and switch to new OTA image and reboot
-    if (esp_ota_end(ota_handle) != ESP_OK || esp_ota_set_boot_partition(ota_partition) != ESP_OK) {
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Validation Error");
-        HTTP_send_json_error(req, "500 Internal Server Error", "Validation / Activation Error");
-        return ESP_OK;
-    }
-
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Rebooting...");
-
-    // Reset custom WWW so the newly flashed firmware defaults to its matching embedded Web UI
-    SYSTEM_reset_custom_www();
-
-    httpd_resp_set_type(req, "text/plain");
-    httpd_resp_sendstr(req, "Firmware update complete, rebooting now!\n");
-    ESP_LOGI(TAG, "Restarting System because of Firmware update complete");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
-    esp_restart();
-
-    return ESP_OK;
 }
 
 // HTTP Error (404) Handler - Redirects all requests to the root page
