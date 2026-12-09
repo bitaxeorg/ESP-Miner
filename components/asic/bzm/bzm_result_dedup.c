@@ -32,7 +32,7 @@ bool bzm_result_is_duplicate(bzm_result_dedup_t *cache,
     memcpy(identity + 82, job->job_id, job_id_length);
     memcpy(identity + 82 + sizeof(job->job_id), job->extranonce2, extranonce_length);
     uint8_t fingerprint[32];
-    if (!bzm_double_sha256(identity, sizeof(identity), fingerprint)) return true;
+    if (!bzm_sha256(identity, sizeof(identity), fingerprint)) return true;
     for (size_t i = 0; i < BZM_RESULT_DEDUP_CAPACITY; ++i) {
         if (cache->entries[i].valid &&
             memcmp(cache->entries[i].fingerprint, fingerprint, sizeof(fingerprint)) == 0)
