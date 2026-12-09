@@ -341,7 +341,7 @@ describe('HomeComponent', () => {
     expect(component.messages.some(message => message.type === 'FREQUENCY_LOW')).toBeTrue();
   });
 
-  it('scales power card frequency, core voltage, and input voltage bars from ASIC settings', () => {
+  it('scales power card frequency and core voltage bars from ASIC settings', () => {
     fixture.destroy();
     const settings = new Subject<{ frequencyOptions: number[]; voltageOptions: number[] }>();
     spyOn(mockSystemApiService, 'getAsicSettings').and.returnValue(settings);
@@ -369,7 +369,7 @@ describe('HomeComponent', () => {
     });
     expect(component.maxFrequency).toBe(1500);
     expect(component.maxCoreVoltage).toBeCloseTo(3.52, 2);
-    expect(component.getSuggestedMaxForLabel('Voltage', { ...mockSystemInfo, nominalVoltage: 12 } as any)).toBeCloseTo(13.2, 2);
+    expect(component.getSuggestedMaxForLabel('Voltage', { ...mockSystemInfo, nominalVoltage: 12 } as any)).toBeCloseTo(12.5, 2);
     expect(component.getSuggestedMaxForLabel('Voltage', { ...mockSystemInfo, nominalVoltage: 5 } as any)).toBeCloseTo(5.5, 2);
 
     // Lower Bitmain options preserve the existing 800 MHz and 1.8 V bar floors.

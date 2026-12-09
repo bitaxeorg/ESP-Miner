@@ -1685,7 +1685,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       case 'asicTemp2':        return this.maxTemp;
       case 'vrTemp':           return this.maxTemp + 25;
       case 'asicVoltage':      return info.coreVoltage;
-      case 'voltage':          return info.nominalVoltage * 1.1;
+      case 'voltage':          return info.nominalVoltage + .5;
       case 'power':            return this.maxPower;
       case 'current':          return this.maxPower / info.coreVoltage;
       case 'fanSpeed':         return 100;
