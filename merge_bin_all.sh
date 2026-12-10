@@ -15,7 +15,7 @@ BINS_DEFAULT=($BOOTLOADER_BIN $PARTITION_TABLE $MINER_BIN $OTA_BIN)
 BINS_AND_ADDRS_DEFAULT=($BOOTLOADER_BIN_ADDR $BOOTLOADER_BIN $PARTITION_TABLE_ADDR $PARTITION_TABLE $MINER_BIN_ADDR $MINER_BIN $OTA_BIN_ADDR $OTA_BIN)
 
 function show_help() {
-    echo "Creates combined binaries using esptool's merge_bin command for multiple config files"
+    echo "Creates combined binaries using esptool's merge-bin command for multiple config files"
     echo "Usage: $0 [OPTION]"
     echo "    Options:"
     echo "        -c: Process all config-*.bin files in the current directory"
@@ -29,9 +29,9 @@ function print_with_error_header() {
 
 #### MAIN ####
 
-# Check if esptool.py is installed and accessible
-if ! command -v esptool.py &> /dev/null; then
-    echo "esptool.py is not installed or not in PATH. Please install it first."
+# Check if esptool is installed and accessible
+if ! command -v esptool &> /dev/null; then
+    echo "esptool is not installed or not in PATH. Please install it first."
     echo "pip install esptool"
     exit 1
 fi
@@ -75,10 +75,10 @@ for config_file in config-*.bin; do
         # Prepare the bins and addresses array with the current config file
         BINS_AND_ADDRS_WITH_CONFIG=(${BINS_AND_ADDRS_DEFAULT[@]} $CONFIG_BIN_ADDR $config_file)
         
-        # Call esptool.py with the specified arguments
-        esptool.py --chip esp32s3 merge_bin --flash_mode dio --flash_size 16MB --flash_freq 80m "${BINS_AND_ADDRS_WITH_CONFIG[@]}" -o "$output_file"
+        # Call esptool with the specified arguments
+        esptool --chip esp32s3 merge-bin --flash-mode dio --flash-size 16MB --flash-freq 80m "${BINS_AND_ADDRS_WITH_CONFIG[@]}" -o "$output_file"
         
-        # Check if esptool.py command was successful
+        # Check if esptool command was successful
         if [ $? -eq 0 ]; then
             echo "Successfully created $output_file"
         else
