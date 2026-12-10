@@ -41,6 +41,7 @@ describe('PoolComponent', () => {
           stratumTLS: 0,
           stratumCert: '',
           stratumDecodeCoinbase: true,
+          stratumInsecure: 1,
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
           stratumV2RequireAuth: false,
@@ -72,7 +73,8 @@ describe('PoolComponent', () => {
       info$: mockInfo$
     };
 
-    systemServiceSpy = jasmine.createSpyObj('SystemApiService', ['updateSystem', 'deletePool']);
+    systemServiceSpy = jasmine.createSpyObj('SystemApiService', ['updateSystem', 'deletePool', 'getInfo']);
+    systemServiceSpy.getInfo.and.returnValue(mockInfo$);
     systemServiceSpy.updateSystem.and.returnValue(of({ status: 'success' }));
 
     TestBed.configureTestingModule({
@@ -140,6 +142,10 @@ describe('PoolComponent', () => {
 
     // Switch pool 0 to SV2 Extended channel -> should have advanced options
     component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('extended');
+    expect(component.hasAdvancedOptions(0)).toBe(true);
+
+    // Switch pool 0 to SL -> should have advanced options
+    component.poolsArray.at(0).get('stratumProtocol')?.setValue('SL');
     expect(component.hasAdvancedOptions(0)).toBe(true);
   });
 
@@ -216,22 +222,28 @@ describe('PoolComponent', () => {
     expect(getWarning()).toBeFalse();
   });
 
-  it('should correctly determine whether advanced options should be displayed', () => {
-    // SV1 pool should have advanced options
-    expect(component.hasAdvancedOptions(0)).toBe(true);
+  it('should warn about unencrypted Stratum V1 from the backend flag, updated only on save', () => {
+    const pool = component.poolsArray.at(0);
+    const getWarning = () =>
+      (fixture.nativeElement as HTMLElement).textContent?.includes('Unencrypted Stratum V1');
 
-    // Switch pool 0 to SV2 Standard channel -> should NOT have advanced options
-    component.poolsArray.at(0).get('stratumProtocol')?.setValue('SV2');
-    component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('standard');
-    expect(component.hasAdvancedOptions(0)).toBe(false);
+    expect(component.poolInsecure).toEqual([true, false]);
+    expect(getWarning()).toBeTrue();
 
-    // Switch pool 0 to SV2 Extended channel -> should have advanced options
-    component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('extended');
-    expect(component.hasAdvancedOptions(0)).toBe(true);
+    pool.get('stratumTLS')?.setValue(1);
+    fixture.detectChanges();
+    expect(getWarning()).toBeTrue();
 
-    // Switch pool 0 to SL -> should have advanced options
-    component.poolsArray.at(0).get('stratumProtocol')?.setValue('SL');
-    expect(component.hasAdvancedOptions(0)).toBe(true);
+    systemServiceSpy.getInfo.and.returnValue(of({ pools: [{ id: 0, stratumInsecure: 0 }, { id: 1, stratumInsecure: 1 }] } as any));
+    component.updateSystem();
+    expect(systemServiceSpy.updateSystem.calls.mostRecent().args[1].pools[0].stratumInsecure).toBeUndefined();
+    expect(component.poolInsecure).toEqual([false, true]);
+
+    component.movePool(0, 1);
+    expect(component.poolInsecure).toEqual([true, false]);
+
+    component.deletePool(0);
+    expect(component.poolInsecure).toEqual([false]);
   });
 });
 

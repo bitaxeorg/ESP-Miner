@@ -41,6 +41,7 @@ export class PoolComponent implements OnInit {
 
   public showPassword: boolean[] = [];
   public showAdvancedOptions: boolean[] = [];
+  public poolInsecure: boolean[] = [];
   public activeCardIndex: number | null = 0;
 
   public tlsOptions: ITlsOption[] = [
@@ -111,6 +112,7 @@ export class PoolComponent implements OnInit {
         const poolsFormGroups = orderedList.map((pool: any) => {
           this.showPassword[pool.id] = false;
           this.showAdvancedOptions[pool.id] = false;
+          this.poolInsecure[pool.id] = pool.stratumInsecure === 1;
 
           return this.fb.group({
             id: [pool.id],
@@ -214,6 +216,7 @@ export class PoolComponent implements OnInit {
       this.poolsArray.push(poolGroup);
       this.showPassword[nextId] = false;
       this.showAdvancedOptions[nextId] = false;
+      this.poolInsecure[nextId] = false;
 
       this.setupTlsValidationForIndex(nextId);
       this.activeCardIndex = nextId; // Expand newly added pool
@@ -235,6 +238,7 @@ export class PoolComponent implements OnInit {
 
     const oldTotal = this.poolsArray.length;
     this.poolsArray.removeAt(index);
+    this.poolInsecure.splice(index, 1);
     this.pendingDeletePoolIds.push(oldTotal - 1);
 
     this.poolsArray.controls.forEach((ctrl, newIdx) => {
@@ -294,6 +298,19 @@ export class PoolComponent implements OnInit {
     this.toastr.success(successMessage);
     this.pendingDeletePoolIds = [];
     this.form.markAsPristine();
+    this.refreshInsecureFlags();
+  }
+
+  // stratumInsecure is computed by the backend, so re-read it for the saved pools
+  private refreshInsecureFlags() {
+    this.systemService.getInfo(this.uri).pipe(first()).subscribe({
+      next: info => {
+        this.poolInsecure = this.poolsArray.controls.map(poolGroup =>
+          info.pools?.find(p => p.id === poolGroup.get('id')?.value)?.stratumInsecure === 1);
+        this.cdr.markForCheck();
+      },
+      error: () => { }
+    });
   }
 
   private extractPort(url: string): { cleanUrl: string, port?: number } {
@@ -485,6 +502,8 @@ export class PoolComponent implements OnInit {
     const showAdvB = this.showAdvancedOptions[toIndex] ?? false;
     this.showAdvancedOptions[fromIndex] = showAdvB;
     this.showAdvancedOptions[toIndex] = showAdvA;
+
+    [this.poolInsecure[fromIndex], this.poolInsecure[toIndex]] = [this.poolInsecure[toIndex], this.poolInsecure[fromIndex]];
 
     if (this.activeCardIndex === fromIndex) {
       this.activeCardIndex = toIndex;
