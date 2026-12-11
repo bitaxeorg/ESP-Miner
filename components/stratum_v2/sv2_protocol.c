@@ -567,5 +567,6 @@ bool sv2_channel_or_group_matches(uint32_t received_channel_id,
                                   uint32_t channel_id,
                                   uint32_t group_channel_id)
 {
-    return received_channel_id == channel_id || (group_channel_id != 0 && received_channel_id == group_channel_id);
+    // Every channel belongs to a group, and group channel ID 0 is a valid group
+    return received_channel_id == channel_id || received_channel_id == group_channel_id;
 }

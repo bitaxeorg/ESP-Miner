@@ -282,7 +282,8 @@ TEST_CASE("SV2 accepts direct and group channel broadcasts", "[sv2]")
     TEST_ASSERT_TRUE(sv2_channel_or_group_matches(11, 7, 11));
     TEST_ASSERT_FALSE(sv2_channel_or_group_matches(12, 7, 11));
     TEST_ASSERT_TRUE(sv2_channel_or_group_matches(7, 7, 0));
-    TEST_ASSERT_FALSE(sv2_channel_or_group_matches(0, 7, 0));
+    TEST_ASSERT_TRUE(sv2_channel_or_group_matches(0, 7, 0));
+    TEST_ASSERT_FALSE(sv2_channel_or_group_matches(12, 7, 0));
 }
 
 TEST_CASE("SV2 share accounting keeps batched successes after one rejection", "[sv2]")
