@@ -197,6 +197,7 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         free(conn);
         return ESP_ERR_NO_MEM;
     }
+    conn->rx_stream.recv_timeout_ms = STRATUM_V1_SETUP_RECV_TIMEOUT_MS;
 
     pthread_mutex_lock(&s_v1_conn_mutex);
     s_v1_conns[pool_idx] = conn;
@@ -263,18 +264,33 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     int configure_message_id = stratum_get_next_uid(conn);
     // mining.configure - ID: 1
-    STRATUM_V1_configure_version_rolling(transport, configure_message_id, &conn->version_mask);
+    if (STRATUM_V1_configure_version_rolling(transport, configure_message_id, &conn->version_mask) < 0) {
+        ESP_LOGE(TAG, "Failed to send mining.configure");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
+        return ESP_FAIL;
+    }
 
     int subscribe_message_id = stratum_get_next_uid(conn);
     // mining.subscribe - ID: 2
-    STRATUM_V1_subscribe(transport, subscribe_message_id, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+    if (STRATUM_V1_subscribe(transport, subscribe_message_id, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name) < 0) {
+        ESP_LOGE(TAG, "Failed to send mining.subscribe");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
+        return ESP_FAIL;
+    }
 
     int authorize_message_id = stratum_get_next_uid(conn);
     int suggest_diff_message_id = -1;
     int extranonce_sub_message_id = -1;
 
     // mining.authorize - ID: 3
-    STRATUM_V1_authorize(transport, authorize_message_id, username, password);
+    if (STRATUM_V1_authorize(transport, authorize_message_id, username, password) < 0) {
+        ESP_LOGE(TAG, "Failed to send mining.authorize");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
+        return ESP_FAIL;
+    }
 
     StratumApiV1Message v1_msg = {0};
     esp_err_t run_result = ESP_OK;
@@ -343,6 +359,7 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                 if (is_duplicate) {
                     ESP_LOGW(TAG, "Ignoring duplicate notify for job %s", target_job->job_id);
                 } else {
+                    conn->rx_stream.recv_timeout_ms = STRATUM_V1_RECV_TIMEOUT_MS;
                     POOL_notify_work_received(GLOBAL_STATE, pool_idx);
                     bool is_active_pool = stratum_check_primary_handover(GLOBAL_STATE, pool_idx);
                     int64_t notify_dt = esp_timer_get_time() - notify_start_us;
@@ -473,8 +490,10 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                         ESP_LOGE(TAG, "setup message rejected: %s", v1_msg.error_str);
                         if (v1_msg.message_id == authorize_message_id) {
                             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Auth rejected");
+                            reconnect_requested = true;
                         } else if (v1_msg.message_id == subscribe_message_id) {
                             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Subscribe rejected");
+                            reconnect_requested = true;
                         } else {
                             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Setup rejected");
                         }
