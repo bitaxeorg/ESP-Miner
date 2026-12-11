@@ -368,11 +368,19 @@ components:
         - coinbasePayoutStatus
         - miningPaused
         - statsLimit
+        - authEnabled
+        - authReadRequired
         - partitions
         - useCustomWWW
         - otaButtonRequired
         - otaUnlockRemaining
       properties:
+        authEnabled:
+          type: number
+          description: Whether authentication is enabled on the device (0=no, 1=yes)
+        authReadRequired:
+          type: number
+          description: Whether read-only endpoints require authentication (0=no, 1=yes)
         otaButtonRequired:
           type: integer
           enum: [0, 1]
@@ -1136,6 +1144,17 @@ components:
           minimum: 0
           examples:
             - 120
+        axeosPassword:
+          type: string
+          description: Set AxeOS administration password (empty to disable authentication)
+          maxLength: 64
+          examples:
+            - "my-secure-password"
+        authReadRequired:
+          type: boolean
+          description: Require authentication for read-only endpoints (GET requests and WebSockets)
+          examples:
+            - false
       additionalProperties: true
 
   responses:
