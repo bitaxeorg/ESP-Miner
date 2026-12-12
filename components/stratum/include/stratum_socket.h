@@ -22,6 +22,9 @@ typedef struct {
 
 esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_family, stratum_connection_info_t *conn_info);
 bool stratum_socket_is_ip_literal(const char *hostname);
+// Returns hostname without the brackets of an "[IPv6 literal]", using buf as
+// storage. Anything else is returned unchanged.
+const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len);
 bool stratum_socket_ipv6_source_for(const struct in6_addr *dest, bool has_global, bool has_unique_local);
 void stratum_socket_ipv6_sources(bool *has_global, bool *has_unique_local);
 

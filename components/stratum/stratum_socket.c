@@ -37,9 +37,7 @@ static void dns_found_cb(const char *name, const ip_addr_t *ipaddr, void *callba
     }
 }
 
-// Returns hostname without the brackets of an "[IPv6 literal]", using buf as
-// storage. Anything else is returned unchanged.
-static const char *strip_brackets(const char *hostname, char *buf, size_t buf_len)
+const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len)
 {
     size_t len = strlen(hostname);
     if (len < 3 || hostname[0] != '[' || hostname[len - 1] != ']' || len - 2 >= buf_len) {
@@ -57,7 +55,7 @@ bool stratum_socket_is_ip_literal(const char *hostname)
     }
     char buf[INET6_ADDRSTRLEN + 16];
     ip_addr_t addr;
-    return ipaddr_aton(strip_brackets(hostname, buf, sizeof(buf)), &addr) != 0;
+    return ipaddr_aton(stratum_socket_strip_brackets(hostname, buf, sizeof(buf)), &addr) != 0;
 }
 
 // A unique local source only reaches unique local destinations, the same rule
@@ -97,7 +95,7 @@ esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_f
     }
 
     char literal[INET6_ADDRSTRLEN + 16];
-    hostname = strip_brackets(hostname, literal, sizeof(literal));
+    hostname = stratum_socket_strip_brackets(hostname, literal, sizeof(literal));
 
     u8_t dns_addrtype = LWIP_DNS_ADDRTYPE_DEFAULT;
     if (addr_family == AF_INET6) {

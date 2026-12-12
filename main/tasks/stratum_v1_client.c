@@ -228,8 +228,10 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
         return ESP_FAIL;
     }
 
+    // Certificates name IPv6 literals without brackets. The transport keeps this pointer, so it must outlive connect.
+    char tls_host[INET6_ADDRSTRLEN + 16];
     if (tls != DISABLED) {
-        esp_transport_ssl_set_common_name(transport, stratum_url);
+        esp_transport_ssl_set_common_name(transport, stratum_socket_strip_brackets(stratum_url, tls_host, sizeof(tls_host)));
     }
 
     esp_err_t ret = stratum_socket_connect_async(transport, conn_info.host_ip, port,

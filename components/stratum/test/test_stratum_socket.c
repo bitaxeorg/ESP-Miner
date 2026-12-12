@@ -15,6 +15,15 @@ TEST_CASE("stratum_socket detects IP literals", "[stratum_socket]")
     TEST_ASSERT_FALSE(stratum_socket_is_ip_literal(NULL));
 }
 
+TEST_CASE("stratum_socket strips brackets from IPv6 literals", "[stratum_socket]")
+{
+    char buf[INET6_ADDRSTRLEN + 16];
+    TEST_ASSERT_EQUAL_STRING("2001:db8::1", stratum_socket_strip_brackets("[2001:db8::1]", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("2001:db8::1", stratum_socket_strip_brackets("2001:db8::1", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("pool.example.com", stratum_socket_strip_brackets("pool.example.com", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("[]", stratum_socket_strip_brackets("[]", buf, sizeof(buf)));
+}
+
 TEST_CASE("stratum_socket resolves IP literals without DNS", "[stratum_socket]")
 {
     stratum_connection_info_t info;
