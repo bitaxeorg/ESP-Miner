@@ -190,6 +190,7 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_uint(doc, root, "primaryPoolIndex", prim_idx);
     yyjson_mut_obj_add_uint(doc, root, "secondaryPoolIndex", sec_idx);
     yyjson_mut_obj_add_int(doc, root, "useFallbackStratum", g->SYSTEM_MODULE.use_fallback_stratum ? 1 : 0);
+    yyjson_mut_obj_add_int(doc, root, "bitcoinOnly", g->SYSTEM_MODULE.bitcoin_only ? 1 : 0);
 
     yyjson_mut_val *pools_arr = yyjson_mut_obj_add_arr(doc, root, "pools");
     for (int i = 0; i < MAX_POOLS; i++) {

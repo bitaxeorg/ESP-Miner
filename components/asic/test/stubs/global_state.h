@@ -44,6 +44,7 @@ typedef struct GlobalState {
         float process_time;
         Scoreboard scoreboard;
         uint8_t current_difficulty_power;
+        bool bitcoin_only;
     } SYSTEM_MODULE;
     struct {
         bool is_active;

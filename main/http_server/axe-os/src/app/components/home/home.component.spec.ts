@@ -164,7 +164,8 @@ const mockSystemInfo: ISystemInfo = {
   fallbackStratumPort: 3333,
   fallbackStratumProtocol: 'SV1',
   isUsingFallbackStratum: 0,
-  useFallbackStratum: 0
+  useFallbackStratum: 0,
+  bitcoinOnly: 0
 };
 
 const mockSystemStatistics: ISystemStatistics = {

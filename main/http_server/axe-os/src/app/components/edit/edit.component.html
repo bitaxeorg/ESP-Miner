@@ -151,6 +151,33 @@
         </div>
       </div>
     </div>
+    <h3 class="mt-5">Mining</h3>
+    <div class="card">
+      <div class="flex flex-col md:flex-row md:items-center gap-2">
+        <label for="bitcoinOnly" class="w-full md:w-2/12 font-medium cursor-pointer select-none">Bitcoin Only</label>
+        <div class="w-full md:w-10/12 flex items-center gap-2">
+          <app-checkbox name="bitcoinOnly" formControlName="bitcoinOnly" inputId="bitcoinOnly" [binary]="true" (onChange)="onBitcoinOnlyChange($event)"></app-checkbox>
+          <small>Withhold shares and blocks for jobs that do not build on Bitcoin mainnet</small>
+        </div>
+      </div>
+    </div>
+    <app-modal #bitcoinOnlyModal [headline]="'Enable Bitcoin Only?'">
+      <p>
+        Your miner will check every job from the pool. A job counts as Bitcoin only if its network difficulty is at
+        least 10T <strong>and</strong> the previous block hash in it was really mined at that difficulty.
+      </p>
+      <p>
+        For any job that fails this check, <strong>no shares and no blocks are submitted</strong>. They are thrown away
+        instead. The ASIC keeps hashing and using power during that time, and the pool will not pay you for it.
+      </p>
+      <p>
+        Do not enable this on testnet, signet or regtest. Nothing will be submitted there.
+      </p>
+      <div class="flex gap-3 mt-5">
+        <button type="button" class="btn" (click)="confirmBitcoinOnly()">Enable Bitcoin Only</button>
+        <button type="button" class="btn btn-secondary" (click)="bitcoinOnlyModal.isVisible = false">Cancel</button>
+      </div>
+    </app-modal>
     <h3 class="mt-5">Statistics</h3>
     <div class="card">
       <div class="flex flex-col md:flex-row md:items-center gap-2">

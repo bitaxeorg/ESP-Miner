@@ -75,6 +75,7 @@ typedef struct SystemModule
     uint16_t primary_pool_index;
     uint16_t secondary_pool_index;
     bool use_fallback_stratum;
+    bool bitcoin_only;
     bool is_using_fallback;
     float process_time;
     float cpu_usage;

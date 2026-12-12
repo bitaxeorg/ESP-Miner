@@ -1043,6 +1043,10 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
             }
         }
 
+        if (cJSON_GetObjectItem(root, "bitcoinOnly") != NULL) {
+            GLOBAL_STATE->SYSTEM_MODULE.bitcoin_only = nvs_config_get_bool(NVS_CONFIG_BITCOIN_ONLY);
+        }
+
         cJSON *use_fallback_item = cJSON_GetObjectItem(root, "useFallbackStratum");
         if (pools_item != NULL || use_fallback_item != NULL) {
             bool old_use_fallback = GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum;

@@ -301,3 +301,21 @@ TEST_CASE("uint256_lte boundary conditions", "[utils]")
     hash[0] = 0x01;
     TEST_ASSERT_TRUE(uint256_lte(hash, target));
 }
+
+TEST_CASE("is_bitcoin_work", "[utils]")
+{
+    // Bitcoin mainnet block hash (2023) as SV1 prevhash, normalized to header bytes.
+    uint8_t btc_prev[32];
+    hex2bin("d02b10fc0d4711eae1a805af50a8a83312a2215e00017f2b0000000000000000", btc_prev, 32);
+    reverse_endianness_per_word(btc_prev);
+
+    TEST_ASSERT_TRUE(is_bitcoin_work(btc_prev, 0x1705ae3a));
+    // Low difficulty chain (~0.4T) on the same prevhash is rejected.
+    TEST_ASSERT_FALSE(is_bitcoin_work(btc_prev, 0x1802a000));
+    // Pool claims Bitcoin difficulty but the previous block carries far less work.
+    uint8_t weak_prev[32] = {0};
+    weak_prev[27] = 0x01;
+    TEST_ASSERT_FALSE(is_bitcoin_work(weak_prev, 0x1705ae3a));
+    uint8_t zero_prev[32] = {0};
+    TEST_ASSERT_FALSE(is_bitcoin_work(zero_prev, 0x1705ae3a));
+}

@@ -87,6 +87,18 @@ void diff_to_target(double diff, uint8_t target[32]);
  */
 double target_to_diff(const uint8_t target[32]);
 
+/* Bitcoin mainnet difficulty floor; other SHA-256 chains are orders of magnitude below it. */
+#define BITCOIN_MIN_NETWORK_DIFF 10e12
+
+/**
+ * @brief Checks that a job builds on Bitcoin mainnet proof-of-work.
+ * The nbits difficulty must reach BITCOIN_MIN_NETWORK_DIFF and the previous block hash
+ * must meet at least a quarter of it (the maximum retarget step).
+ * @param prev_hash Previous block hash in header byte order (little-endian).
+ * @param nbits Compact network target of the job.
+ */
+bool is_bitcoin_work(const uint8_t prev_hash[32], uint32_t nbits);
+
 /**
  * @brief Compares two 256-bit little-endian integers.
  * Evaluates whether hash <= target.
