@@ -12,6 +12,7 @@ typedef enum {
     JOB_TYPE_V1 = 0,
     JOB_TYPE_SV2_STANDARD,
     JOB_TYPE_SV2_EXTENDED,
+    JOB_TYPE_LOCAL,
 } mining_job_source_t;
 
 /* Hash arrays use Bitcoin header byte order; integers use host byte order.
@@ -29,6 +30,7 @@ typedef struct asic_job {
     mining_job_source_t source_type;
     char job_id[ASIC_JOB_ID_LEN];
     char extranonce2[ASIC_JOB_EXTRANONCE2_HEX_SIZE];
+    uint64_t unallocated_reward_sats;
 } asic_job_t;
 
 /* Writes an 80-byte Bitcoin header with little-endian integers. */

@@ -125,3 +125,59 @@ TEST_CASE("coinbase hash failures preserve common job output and permit recovery
     }
     mining_hash_fault_injector_reset(0);
 }
+
+TEST_CASE("stratum local jobs preserve unallocated reward and source type",
+          "[mining][asic-job]")
+{
+    miner_job_t source = {
+        .type = JOB_TYPE_LOCAL, .job_id = "12345",
+        .version = 0x20000004, .version_mask = 0x1fffe000,
+        .ntime = 0x64658bd8, .nbits = 0x1705dd01,
+        .pool_id = 1, .extranonce2_len = 4,
+        .unallocated_reward_sats = 313071759ULL,
+    };
+    diff_to_target(16384.0, source.pool_target);
+    memset(source.prev_hash, 0x42, sizeof(source.prev_hash));
+    memset(source.merkle_root, 0x99, sizeof(source.merkle_root));
+
+    uint8_t expected_coinbase[4] = {0x04, 0x03, 0x02, 0x01};
+    uint8_t expected_merkle[32];
+    double_sha256_bin(expected_coinbase, sizeof(expected_coinbase), expected_merkle);
+
+    asic_job_t job;
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x01020304ULL, 0, &job));
+    TEST_ASSERT_EQUAL(JOB_TYPE_LOCAL, job.source_type);
+    TEST_ASSERT_EQUAL_STRING("12345", job.job_id);
+    TEST_ASSERT_EQUAL_STRING("04030201", job.extranonce2);
+    TEST_ASSERT_TRUE(job.unallocated_reward_sats == 313071759ULL);
+    TEST_ASSERT_EQUAL_MEMORY(source.pool_target, job.pool_target, 32);
+    TEST_ASSERT_EQUAL_UINT8(1, job.pool_id);
+    TEST_ASSERT_EQUAL_HEX32(source.version, job.version);
+    TEST_ASSERT_EQUAL_HEX32(source.version_mask, job.version_mask);
+    TEST_ASSERT_EQUAL_HEX32(source.ntime, job.ntime);
+    TEST_ASSERT_EQUAL_HEX32(source.nbits, job.nbits);
+    TEST_ASSERT_EQUAL_MEMORY(source.prev_hash, job.prev_hash, 32);
+    TEST_ASSERT_EQUAL_MEMORY(expected_merkle, job.merkle_root, 32);
+}
+
+TEST_CASE("stratum local extranonce1 session prefix and extraNonce2 rolling",
+          "[mining][asic-job]")
+{
+    miner_job_t source = {
+        .type = JOB_TYPE_LOCAL,
+        .job_id = "part1",
+        .extranonce1 = {0x01, 0x02, 0x03, 0x04},
+        .extranonce1_len = 4,
+        .extranonce2_len = 4,
+    };
+    asic_job_t job;
+
+    // Rolling extranonce2 counter = 0x01020000 (LE byte order: 00 00 02 01)
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x01020000ULL, 0, &job));
+    TEST_ASSERT_EQUAL_STRING("00000201", job.extranonce2);
+
+    // Rolling extranonce2 counter = 0x00000042 (LE byte order: 42 00 00 00)
+    TEST_ASSERT_TRUE(mining_build_asic_job(&source, 0x00000042ULL, 0, &job));
+    TEST_ASSERT_EQUAL_STRING("42000000", job.extranonce2);
+}
+

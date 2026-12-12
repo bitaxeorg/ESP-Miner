@@ -45,6 +45,7 @@ SRCS
     "./tasks/stratum_task.c"
     "./tasks/stratum_v1_client.c"
     "./tasks/stratum_v2_client.c"
+    "./tasks/stratum_local_client.c"
     "./tasks/create_jobs_task.c"
     "./tasks/asic_result_task.c"
     "./tasks/power_management_task.c"
@@ -85,6 +86,7 @@ REQUIRES
     "mining_job"
     "stratum"
     "stratum_v2"
+    "stratum_local"
     "yyjson"
 
 PRIV_REQUIRES

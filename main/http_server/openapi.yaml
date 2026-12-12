@@ -48,8 +48,14 @@ components:
       properties:
         stratumProtocol:
           type: string
-          enum: [SV1, SV2]
+          enum: [SV1, SV2, SL]
           description: Stratum protocol
+        graffiti:
+          type: string
+          description: Optional custom graffiti text for Stratum Local mining
+        payoutAddress:
+          type: string
+          description: Optional payout Bitcoin address for Stratum Local mining
         stratumURL:
           type: string
           description: Stratum server URL
@@ -444,7 +450,7 @@ components:
           description: Warn on the dashboard when the payout share of the coinbase reward is low, while mining on the fallback pool
         fallbackStratumProtocol:
           type: string
-          enum: [SV1, SV2]
+          enum: [SV1, SV2, SL]
           description: Configured fallback stratum protocol
         fallbackStratumV2AuthorityPubkey:
           type: string
@@ -453,6 +459,12 @@ components:
           type: string
           enum: [standard, extended]
           description: Configured fallback SV2 channel type
+        fallbackGraffiti:
+          type: string
+          description: Custom graffiti for fallback stratum pool
+        fallbackPayoutAddress:
+          type: string
+          description: Payout address for fallback stratum pool
         fanrpm:
           type: number
           description: Current fan speed in RPM
@@ -659,7 +671,7 @@ components:
           description: Primary stratum server port
         stratumProtocol:
           type: string
-          enum: [SV1, SV2]
+          enum: [SV1, SV2, SL]
           description: Configured stratum protocol
         stratumV2AuthorityPubkey:
           type: string
@@ -668,6 +680,12 @@ components:
           type: string
           enum: [standard, extended]
           description: Configured SV2 channel type
+        graffiti:
+          type: string
+          description: Custom graffiti for primary stratum pool
+        payoutAddress:
+          type: string
+          description: Payout address for primary stratum pool
         stratumSuggestedDifficulty:
           type: number
           description: Pool suggested difficulty
@@ -991,7 +1009,7 @@ components:
         stratumProtocol:
           type: string
           description: Stratum protocol
-          enum: [SV1, SV2]
+          enum: [SV1, SV2, SL]
           examples:
             - "SV1"
         stratumV2ChannelType:
@@ -1008,6 +1026,12 @@ components:
           examples:
             - ""
             - "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72"
+        graffiti:
+          type: string
+          description: Custom graffiti for primary stratum pool
+        payoutAddress:
+          type: string
+          description: Payout address for primary stratum pool
         fallbackStratumPort:
           type: integer
           description: Port number for fallback stratum server
@@ -1018,7 +1042,7 @@ components:
         fallbackStratumProtocol:
           type: string
           description: Fallback stratum protocol
-          enum: [SV1, SV2]
+          enum: [SV1, SV2, SL]
           examples:
             - "SV1"
         fallbackStratumV2ChannelType:
@@ -1034,6 +1058,12 @@ components:
           maxLength: 52
           examples:
             - ""
+        fallbackGraffiti:
+          type: string
+          description: Custom graffiti for fallback stratum pool
+        fallbackPayoutAddress:
+          type: string
+          description: Payout address for fallback stratum pool
         ssid:
           type: string
           description: WiFi network SSID

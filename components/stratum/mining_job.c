@@ -16,6 +16,7 @@ bool mining_build_asic_job(const miner_job_t *source, uint64_t extranonce2,
         .nbits = source->nbits,
         .pool_id = source->pool_id,
         .source_type = source->type,
+        .unallocated_reward_sats = source->unallocated_reward_sats,
     };
     memcpy(job.pool_target, source->pool_target, sizeof(job.pool_target));
     memcpy(job.prev_hash, source->prev_hash, sizeof(job.prev_hash));

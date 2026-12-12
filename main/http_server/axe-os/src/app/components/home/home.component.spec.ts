@@ -787,4 +787,60 @@ describe('HomeComponent', () => {
       expect(component.getMinForLabel(undefined)).toBeUndefined();
     });
   });
+
+  describe('Pool protocol mode display', () => {
+    it('should set activePoolProtocol to Stratum Local when protocol is SL', () => {
+      mockLiveDataService.info$.next({
+        ...mockSystemInfo,
+        stratumProtocol: 'SL',
+        isUsingFallbackStratum: 0
+      });
+      fixture.detectChanges();
+      expect(component.activePoolProtocol).toBe('Stratum Local');
+    });
+
+    it('should set activePoolProtocol to SV1 when protocol is SV1', () => {
+      mockLiveDataService.info$.next({
+        ...mockSystemInfo,
+        stratumProtocol: 'SV1',
+        isUsingFallbackStratum: 0
+      });
+      fixture.detectChanges();
+      expect(component.activePoolProtocol).toBe('SV1');
+    });
+
+    it('should set activePoolProtocol to SV2 Standard Channel when protocol is SV2 standard', () => {
+      mockLiveDataService.info$.next({
+        ...mockSystemInfo,
+        stratumProtocol: 'SV2',
+        stratumV2ChannelType: 'standard',
+        isUsingFallbackStratum: 0
+      });
+      fixture.detectChanges();
+      expect(component.activePoolProtocol).toBe('SV2 Standard Channel');
+    });
+
+    it('should set activePoolProtocol to SV2 Extended Channel when protocol is SV2 extended', () => {
+      mockLiveDataService.info$.next({
+        ...mockSystemInfo,
+        stratumProtocol: 'SV2',
+        stratumV2ChannelType: 'extended',
+        isUsingFallbackStratum: 0
+      });
+      fixture.detectChanges();
+      expect(component.activePoolProtocol).toBe('SV2 Extended Channel');
+    });
+
+    it('should set activePoolProtocol from fallbackStratumProtocol when using fallback pool', () => {
+      mockLiveDataService.info$.next({
+        ...mockSystemInfo,
+        stratumProtocol: 'SV1',
+        fallbackStratumProtocol: 'SL',
+        isUsingFallbackStratum: 1
+      });
+      fixture.detectChanges();
+      expect(component.activePoolProtocol).toBe('Stratum Local');
+    });
+  });
 });
+

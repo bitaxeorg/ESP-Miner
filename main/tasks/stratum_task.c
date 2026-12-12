@@ -3,11 +3,10 @@
 #include "esp_psram.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_timer.h"
 #include "global_state.h"
 #include "stratum_task.h"
 #include "stratum_driver.h"
-#include "stratum_v1_client.h"
-#include "stratum_v2_client.h"
 #include "connect.h"
 #include "system.h"
 #include <string.h>
@@ -27,8 +26,10 @@ void stratum_abort_pool(uint16_t pool_idx)
     s_should_reconnect[pool_idx] = true;
     const stratum_driver_t *v1 = stratum_get_driver(STRATUM_PROTOCOL_V1);
     const stratum_driver_t *v2 = stratum_get_driver(STRATUM_PROTOCOL_V2);
+    const stratum_driver_t *local = stratum_get_driver(STRATUM_PROTOCOL_LOCAL);
     if (v1 && v1->abort_connection) v1->abort_connection(pool_idx);
     if (v2 && v2->abort_connection) v2->abort_connection(pool_idx);
+    if (local && local->abort_connection) local->abort_connection(pool_idx);
     if (s_fallback_task_handle && s_global_state && pool_idx == s_global_state->SYSTEM_MODULE.secondary_pool_index) {
         xTaskNotifyGive(s_fallback_task_handle);
     }
@@ -159,6 +160,24 @@ void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx)
 
     if (pool_idx == sec_idx && was_unavailable && s_fallback_task_handle) {
         xTaskNotifyGive(s_fallback_task_handle);
+    }
+}
+
+void stratum_notify_pool_payout_updated(GlobalState *gs, uint16_t pool_idx)
+{
+    if (!gs || pool_idx >= MAX_POOLS) return;
+
+    uint16_t active_idx = gs->SYSTEM_MODULE.is_using_fallback
+        ? gs->SYSTEM_MODULE.secondary_pool_index
+        : gs->SYSTEM_MODULE.primary_pool_index;
+
+    if (pool_idx == active_idx) {
+        const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[pool_idx];
+        const stratum_driver_t *driver = stratum_get_driver(pool->protocol);
+        if (driver && driver->apply_payout_update && driver->apply_payout_update(gs, pool_idx)) {
+            return;
+        }
+        stratum_notify_pool_modified(gs, pool_idx);
     }
 }
 

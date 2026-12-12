@@ -118,7 +118,9 @@ export class SystemApiService {
             stratumInsecure: 1,
             stratumV2ChannelType: "extended" as const,
             stratumV2AuthorityPubkey: "",
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            graffiti: "",
+            payoutAddress: ""
           },
           {
             id: 1,
@@ -136,7 +138,9 @@ export class SystemApiService {
             stratumInsecure: 1,
             stratumV2ChannelType: "extended" as const,
             stratumV2AuthorityPubkey: "",
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            graffiti: "",
+            payoutAddress: ""
           }
         ],
         stratumProtocol: "SV1" as const,
@@ -149,6 +153,8 @@ export class SystemApiService {
         stratumCert: "",
         stratumV2AuthorityPubkey: "",
         stratumV2ChannelType: "extended" as const,
+        graffiti: "",
+        payoutAddress: "",
         stratumDecodeCoinbase: true,
         stratumShareWarning: true,
         fallbackStratumProtocol: "SV1" as const,
@@ -163,6 +169,8 @@ export class SystemApiService {
         fallbackStratumShareWarning: true,
         fallbackStratumV2AuthorityPubkey: "",
         fallbackStratumV2ChannelType: "extended" as const,
+        fallbackGraffiti: "",
+        fallbackPayoutAddress: "",
         poolDifficulty: 1000,
         asicDifficulty: 256,
         responseTime: 10,
