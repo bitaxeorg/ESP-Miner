@@ -57,7 +57,14 @@
           <app-checkbox name="autofanspeed" formControlName="autofanspeed" inputId="autofanspeed" [binary]="true"></app-checkbox>
         </div>
       </div>
-      @if (form.controls['autofanspeed'].value) {
+      <div class="flex flex-col md:flex-row md:items-center mb-4 gap-2">
+        <label for="autoFrequency" class="w-full md:w-2/12 font-medium cursor-pointer select-none">Automatic Frequency</label>
+        <div class="w-full md:w-10/12 flex items-center gap-2">
+          <app-checkbox name="autoFrequency" formControlName="autoFrequency" inputId="autoFrequency" [binary]="true"></app-checkbox>
+          <small class="text-sm text-secondary">Lower the frequency when the chips stay above the target temperature{{ form.controls['autofanspeed'].value ? ' with the fan at full speed' : '' }}, and return to the frequency above once they cool down.</small>
+        </div>
+      </div>
+      @if (usesTempTarget) {
         <div class="flex flex-col md:flex-row md:items-center mb-4 gap-2">
           <label class="hidden md:flex w-full md:w-2/12 font-medium">Target Temperature</label>
           <div class="w-full md:w-10/12">
@@ -67,6 +74,8 @@
             <app-slider [min]="35" [max]="66" formControlName="temptarget"></app-slider>
           </div>
         </div>
+      }
+      @if (form.controls['autofanspeed'].value) {
         <div class="flex flex-col md:flex-row md:items-center mb-4 gap-2">
           <label class="hidden md:flex w-full md:w-2/12 font-medium">Minimum Fan Speed</label>
           <div class="w-full md:w-10/12">

@@ -188,6 +188,8 @@ export class SystemApiService {
         autofanspeed: 1,
         isPSRAMAvailable: 1,
         overclockEnabled: 1,
+        autoFrequency: 0,
+        autoFrequencyState: "off",
         useCustomWWW: 0 as const,
         otaButtonRequired: 1 as const,
         otaUnlockRemaining: 0,
