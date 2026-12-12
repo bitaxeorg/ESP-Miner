@@ -61,21 +61,33 @@ Available API endpoints:
 * `/api/system/info` Get system information
 * `/api/system/asic` Get ASIC settings information
 * `/api/system/statistics` Get system statistics (data logging should be activated)
-* `/api/system/statistics/dashboard` Get system statistics for dashboard
 * `/api/system/scoreboard` Get top 20 highest difficulty shares
 * `/api/system/wifi/scan` Scan for available Wi-Fi networks
 * `/api/system/logs` Download system logs
+* `/api/system/firmware/checksum` Get the SHA-256 of the running firmware
 
 **POST**
 
 * `/api/system/restart` Restart the system
 * `/api/system/identify` Identify the device
+* `/api/system/pause` Pause mining
+* `/api/system/resume` Resume mining
+* `/api/system/boot` Set the next boot partition
+* `/api/system/blockFound/dismiss` Dismiss the block found notification
 * `/api/system/OTA` Update system firmware
 * `/api/system/OTAWWW` Update AxeOS
 
 **PATCH**
 
 * `/api/system` Update system settings
+
+**PUT**
+
+* `/api/system/pools/{id}` Configure a stratum pool slot
+
+**DELETE**
+
+* `/api/system/pools/{id}` Remove a stratum pool slot (primary and fallback slots cannot be deleted)
 
 **WEBSOCKETS**
 
@@ -93,9 +105,6 @@ curl http://YOUR-BITAXE-IP/api/system/asic
 
 # Get system statistics
 curl http://YOUR-BITAXE-IP/api/system/statistics
-
-# Get dashboard statistics
-curl http://YOUR-BITAXE-IP/api/system/statistics/dashboard
 
 # Get available Wi-Fi networks
 curl http://YOUR-BITAXE-IP/api/system/wifi/scan
@@ -129,10 +138,11 @@ curl -X POST \
      http://YOUR-BITAXE-IP/api/system/OTAWWW
 
 
-# Update system settings
+# Update system settings (manual fan speed). `fanspeed` in GET /api/system/info is
+# the live percentage and is not a PATCH field; use manualFanSpeed (0-100).
 curl -X PATCH http://YOUR-BITAXE-IP/api/system \
      -H "Content-Type: application/json" \
-     -d '{"fanspeed": "desired_speed_value"}'
+     -d '{"autofanspeed": 0, "manualFanSpeed": 80}'
 
 # Configure a Stratum V1 Pool (Slot Index 0)
 curl -X PUT http://YOUR-BITAXE-IP/api/system/pools/0 \
@@ -234,6 +244,8 @@ If multiple devices attempt to use the same hostname, ESP-Miner automatically re
 - **Enhanced Cross-Platform Compatibility**: Improved support across different network environments and discovery protocols
 
 ## Administration
+
+Firmware uploads, custom web UI uploads, and activation of installed firmware require a brief press of the physical BOOT button by default. This unlocks updates for 120 seconds; uploads that start during this window can finish after it expires. AxeOS displays the remaining time on the Update page. To allow unattended remote updates, press BOOT and disable **Require a button press for updates** on that page (`otaButtonRequired: 0` via `PATCH /api/system`). This opt-out is saved in NVS as `otabtnreq`. Enabling protection locks updates immediately, and protected devices start locked after every restart. Locked requests return HTTP 403. Holding BOOT still toggles the Wi-Fi access point.
 
 The firmware hosts a small web server on port 80 for administrative purposes. Once the Bitaxe device is connected to the local network, the admin web front end may be accessed via a web browser connected to the same network at `http://<IP>`, replacing `IP` with the LAN IP address of the Bitaxe device, or `http://bitaxe`, provided your network supports mDNS configuration.
 
@@ -351,7 +363,7 @@ bitaxetool --config ./configs/config-xxx.csv --firmware ./esp-miner-merged.bin
 
 where xxx is the config file for your hardware version. You can see the list of available config files in the `configs` directory.
 
-A custom board version is also possible with `configs/config-custom.csv`. A custom board needs to be based on an existing `devicemodel` and `asicmodel`.
+A custom board version is also possible with `configs/config-custom.csv`. An omitted or empty `boardmodel` falls back to `boardversion`; setting `boardmodel` explicitly to a supported board selects its hardware definition (pin layout and peripherals), while `boardversion` supplies the display name (for example, `boardmodel=601` with `boardversion=myCustom601`). Without a matching `boardmodel`, no default pin layout (such as I2C or BAP pins) is loaded unless overridden via Kconfig, and the board must specify an existing `devicemodel` and `asicmodel`.
 
 **Notes:** 
   - If you are developing within a dev container, you will need to run the bitaxetool command from outside the container. Otherwise, you will get an error about the device not being found.

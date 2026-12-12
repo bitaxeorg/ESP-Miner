@@ -165,7 +165,9 @@ void coinbase_decode_address_from_scriptpubkey(const uint8_t *script, size_t scr
 // array holds, so keep the user's own output and the largest ones and aggregate the rest.
 // Zero-value outputs (OP_RETURN / witness commitment) are never evicted; they are dropped
 // instead of aggregated because they are not payout recipients.
-static void coinbase_store_output(mining_notification_result_t *result, const char *address,
+static void coinbase_store_output(mining_notification_result_t *result,
+                                  const uint8_t *script_ptr, size_t script_len,
+                                  const char *bech32_hrp, bool is_testnet,
                                   uint64_t value_satoshis, bool is_user_output) {
     int idx = result->output_count;
 
@@ -196,7 +198,10 @@ static void coinbase_store_output(mining_notification_result_t *result, const ch
         result->output_count++;
     }
 
-    snprintf(result->outputs[idx].address, sizeof(result->outputs[idx].address), "%s", address);
+    coinbase_decode_address_from_scriptpubkey(script_ptr, script_len,
+                                              result->outputs[idx].address,
+                                              sizeof(result->outputs[idx].address),
+                                              bech32_hrp, is_testnet);
     result->outputs[idx].value_satoshis = value_satoshis;
     result->outputs[idx].is_user_output = is_user_output;
 }
@@ -525,10 +530,8 @@ static esp_err_t parse_coinbase_suffix(const miner_job_t *job,
                 result->user_value_satoshis += value_satoshis;
             }
 
-            char output_address[MAX_ADDRESS_STRING_LEN];
-            coinbase_decode_address_from_scriptpubkey(script_ptr, script_len, output_address, MAX_ADDRESS_STRING_LEN, bech32_hrp, is_testnet);
-
-            coinbase_store_output(result, output_address, value_satoshis, is_user_output);
+            coinbase_store_output(result, script_ptr, (size_t)script_len,
+                                  bech32_hrp, is_testnet, value_satoshis, is_user_output);
         }
 
         offset += script_len;
@@ -577,6 +580,27 @@ const char *coinbase_payout_status_to_string(coinbase_payout_status_t status) {
     }
 }
 
+static esp_err_t decode_bip34_height(const uint8_t *data, int data_len, int *offset, uint32_t *block_height) {
+    if (!data || !offset || !block_height || *offset < 0 || *offset >= data_len) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t opcode = data[(*offset)++];
+    if (opcode >= OP_1 && opcode <= OP_16) {
+        *block_height = (uint32_t)(opcode - OP_1 + 1);
+        return ESP_OK;
+    }
+
+    if (opcode == 0 || opcode > 4 || data_len - *offset < opcode) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *block_height = 0;
+    memcpy(block_height, data + *offset, opcode);
+    *offset += opcode;
+    return ESP_OK;
+}
+
 esp_err_t coinbase_process_miner_job(const miner_job_t *job,
                                      const char *user_address,
                                      bool decode_coinbase_tx,
@@ -614,21 +638,19 @@ esp_err_t coinbase_process_miner_job(const miner_job_t *job,
 
     uint64_t scriptsig_len = coinbase_decode_varint(job->coinbase_prefix, coinbase_1_len, &coinbase_1_offset);
 
-    if (scriptsig_len == 0 || scriptsig_len > INT_MAX || coinbase_1_len < coinbase_1_offset + 1) return ESP_ERR_INVALID_ARG;
-    
-    uint8_t block_height_len = job->coinbase_prefix[coinbase_1_offset++];
+    if (scriptsig_len == 0 || scriptsig_len > INT_MAX) return ESP_ERR_INVALID_ARG;
 
-    if (block_height_len == 0 || block_height_len > 4 || coinbase_1_len < coinbase_1_offset + block_height_len) return ESP_ERR_INVALID_ARG;
-
-    result->block_height = 0;
-    memcpy(&result->block_height, job->coinbase_prefix + coinbase_1_offset, block_height_len);
-    coinbase_1_offset += block_height_len;
+    int height_start = coinbase_1_offset;
+    if (decode_bip34_height(job->coinbase_prefix, coinbase_1_len, &coinbase_1_offset, &result->block_height) != ESP_OK) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    int height_bytes = coinbase_1_offset - height_start;
 
     // Detect BIP-110 signaling: check if bit 4 (0x00000010) is set in version
     result->bip110_signaling = decode_coinbase_tx && result->block_height < BIP110_SIGNAL_EXPIRY_BLOCK && (job->version & (1U << BIP110_SIGNAL_BIT)) != 0;
 
     // Calculate remaining scriptsig length (excluding block height part)
-    int scriptsig_length = (int)scriptsig_len - 1 - block_height_len;
+    int scriptsig_length = (int)scriptsig_len - height_bytes;
     size_t extranonce1_len = job->extranonce1_len;
     size_t extranonce2_len = job->extranonce2_len;
     
@@ -675,7 +697,7 @@ esp_err_t coinbase_process_miner_job(const miner_job_t *job,
     }
 
     // 3. Calculate offset in coinbase_2 where scriptSig ends and nSequence/outputs begin
-    int raw_scriptsig_remainder = ((int)scriptsig_len - 1 - block_height_len) - (coinbase_1_len - coinbase_1_offset);
+    int raw_scriptsig_remainder = ((int)scriptsig_len - height_bytes) - (coinbase_1_len - coinbase_1_offset);
     int coinbase_2_offset = 0;
     if (raw_scriptsig_remainder > 0) {
         int remainder_in_coinbase_2 = raw_scriptsig_remainder - (extranonce1_len + extranonce2_len);

@@ -779,6 +779,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         x: {
           type: 'time',
           time: {
+            tooltipFormat: 'yyyy-MM-dd HH:mm:ss',
             displayFormats: {
               millisecond: 'HH:mm:ss',
               second: 'HH:mm:ss',

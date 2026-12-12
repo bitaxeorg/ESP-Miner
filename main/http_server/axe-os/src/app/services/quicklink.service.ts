@@ -34,6 +34,7 @@ export class QuicklinkService {
       { search: 'parasite.wtf', url: `https://parasite.space/user/${user}` },
       { search: 'sololuck.io', url: `https://sololuck.io/users/${user}` },
       { search: 'solo.nexuspool.io', url: `https://nexuspool.io/users/${user}` },
+      { search: 'warppool.org', url: `https://pool.warppool.org/users/${user}` },
       { regex: /^(.{0,2}solo|stratum)\.ckpool\.org$/, url: `https://stats.ckpool.org/users/${user}` },
       { search: 'atlaspool.io', url: `https://atlaspool.io/dashboard.html?wallet=${user}` },
       { regex: /^(eu\.|tinyminer\.)?m45core\.com$/, url: `https://$1m45core.com/user/${user}` },
