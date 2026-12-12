@@ -16,6 +16,8 @@ import { EditComponent } from '../edit/edit.component';
 import { DateAgoPipe } from '../../pipes/date-ago.pipe';
 import { HashSuffixPipe } from '../../pipes/hash-suffix.pipe';
 import { DiffSuffixPipe } from '../../pipes/diff-suffix.pipe';
+import { CheckboxComponent } from '../checkbox/checkbox.component';
+import { RestartConfirmationService } from '../../services/restart-confirmation.service';
 
 const SWARM_DATA = 'SWARM_DATA';
 const SWARM_VERSION = 'SWARM_VERSION';
@@ -66,7 +68,7 @@ type SwarmDevice = {
   selector: 'app-swarm',
   templateUrl: './swarm.component.html',
   styleUrls: ['./swarm.component.scss'],
-  imports: [FormsModule, TooltipDirective, ReactiveFormsModule, SliderComponent, ModalComponent, EditComponent, DecimalPipe, DateAgoPipe, HashSuffixPipe, DiffSuffixPipe]
+  imports: [FormsModule, TooltipDirective, ReactiveFormsModule, SliderComponent, ModalComponent, EditComponent, CheckboxComponent, DecimalPipe, DateAgoPipe, HashSuffixPipe, DiffSuffixPipe]
 })
 export class SwarmComponent implements OnInit, OnDestroy {
 
@@ -144,6 +146,7 @@ export class SwarmComponent implements OnInit, OnDestroy {
     private toastr: ToastrService,
     private localStorageService: LocalStorageService,
     public layoutService: LayoutService,
+    public restartConfirmation: RestartConfirmationService,
     private systemService: SystemApiService,
     private httpClient: HttpClient
   ) {
@@ -483,7 +486,7 @@ private isIpAddress(value: string): boolean {
   }
 
   public postAction(device: any, action: string) {
-    if (action === 'restart' && !confirm('Are you sure you want to restart the device?')) {
+    if (action === 'restart' && !this.restartConfirmation.confirmRestart()) {
       return;
     }
     this.httpClient.post(`http://${device.connectionAddress}/api/system/${action}`, {}, { responseType: 'text' }).pipe(

@@ -13,6 +13,7 @@ import { TooltipDirective } from '../directives/tooltip.directive';
 import { WifiIconComponent } from '../components/wifi-icon/wifi-icon.component';
 import { CheckboxComponent } from '../components/checkbox/checkbox.component';
 import { FormsModule } from '@angular/forms';
+import { RestartConfirmationService } from '../services/restart-confirmation.service';
 
 @Component({
   selector: 'app-topbar',
@@ -39,6 +40,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     private liveDataService: LiveDataService,
     private toastr: ToastrService,
     private sensitiveData: SensitiveData,
+    private restartConfirmation: RestartConfirmationService,
     public dashboardEdit: DashboardEditService,
     private cdr: ChangeDetectorRef,
   ) {
@@ -146,7 +148,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
   }
 
   public restart() {
-    if (confirm('Are you sure you want to restart the device?')) {
+    if (this.restartConfirmation.confirmRestart()) {
       this.systemService.restart().subscribe({
         next: () => this.toastr.success('Device restarted'),
         error: () => this.toastr.error('Restart failed')

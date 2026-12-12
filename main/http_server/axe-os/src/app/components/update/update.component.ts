@@ -14,6 +14,7 @@ import { CheckboxComponent } from '../checkbox/checkbox.component';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
+import { RestartConfirmationService } from '../../services/restart-confirmation.service';
 
 const IGNORE_RELEASE_CHECK_WARNING = 'IGNORE_RELEASE_CHECK_WARNING';
 
@@ -64,6 +65,7 @@ export class UpdateComponent {
     private toastrService: ToastrService,
     private githubUpdateService: GithubUpdateService,
     private localStorageService: LocalStorageService,
+    private restartConfirmation: RestartConfirmationService,
   ) {
     this.latestRelease$ = this.githubUpdateService.getReleases().pipe(map(releases => {
       return (releases as any)[0];
@@ -333,7 +335,7 @@ export class UpdateComponent {
   }
 
   public restart(): void {
-    if (confirm('Are you sure you want to restart the device?')) {
+    if (this.restartConfirmation.confirmRestart()) {
       this.systemService.restart().subscribe({
         next: () => {
           this.toastrService.success('Restart command sent.');

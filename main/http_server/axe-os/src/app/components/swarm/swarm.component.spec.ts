@@ -17,6 +17,8 @@ import { DiffSuffixPipe } from 'src/app/pipes/diff-suffix.pipe';
 import { DateAgoPipe } from 'src/app/pipes/date-ago.pipe';
 import { AddressPipe } from 'src/app/pipes/address.pipe';
 import { SatsPipe } from 'src/app/pipes/sats.pipe';
+import { LocalStorageService } from 'src/app/local-storage.service';
+import { RestartConfirmationService } from 'src/app/services/restart-confirmation.service';
 
 describe('SwarmComponent', () => {
   let component: SwarmComponent;
@@ -24,6 +26,7 @@ describe('SwarmComponent', () => {
   let httpClient: HttpClient;
 
   beforeEach(() => {
+    localStorage.removeItem('SKIP_RESTART_CONFIRMATION');
     TestBed.configureTestingModule({
       imports: [
         ReactiveFormsModule,
@@ -59,8 +62,35 @@ describe('SwarmComponent', () => {
     fixture.detectChanges();
   });
 
+  afterEach(() => {
+    localStorage.removeItem('SKIP_RESTART_CONFIRMATION');
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('confirms restarts by default and does not send a cancelled restart', () => {
+    const confirm = spyOn(window, 'confirm').and.returnValue(false);
+    const post = spyOn(httpClient, 'post');
+    component.postAction({ connectionAddress: '192.168.1.2' }, 'restart');
+    expect(confirm).toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('persists the opt-out and skips confirmation for swarm restarts', () => {
+    const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#skipRestartConfirmation');
+    const confirm = spyOn(window, 'confirm');
+    const post = spyOn(httpClient, 'post').and.returnValue(of('Restarting'));
+    spyOn(component, 'refreshList');
+    checkbox.click();
+    fixture.detectChanges();
+    expect(new RestartConfirmationService(TestBed.inject(LocalStorageService)).skipConfirmation).toBeTrue();
+    component.postAction({ connectionAddress: '192.168.1.2' }, 'restart');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalled();
+    checkbox.click();
+    expect(component.restartConfirmation.skipConfirmation).toBeFalse();
   });
 
   it('should identify non-hashing devices and calculate totals correctly', () => {
