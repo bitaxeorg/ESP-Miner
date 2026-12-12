@@ -34,3 +34,21 @@ TEST_CASE("stratum_socket resolves IP literals without DNS", "[stratum_socket]")
         TEST_ASSERT_NULL(strchr(info.host_ip, '['));
     }
 }
+
+TEST_CASE("stratum_socket uses a unique local source only for unique local pools", "[stratum_socket]")
+{
+    struct in6_addr global_pool = {0};
+    struct in6_addr ula_pool = {0};
+    inet_pton(AF_INET6, "2001:db8::1", &global_pool);
+    inet_pton(AF_INET6, "fd12:3456:789a::1", &ula_pool);
+
+    // Unique local address only, IPv4-only Internet
+    TEST_ASSERT_FALSE(stratum_socket_ipv6_source_for(&global_pool, false, true));
+    TEST_ASSERT_TRUE(stratum_socket_ipv6_source_for(&ula_pool, false, true));
+
+    // Global address
+    TEST_ASSERT_TRUE(stratum_socket_ipv6_source_for(&global_pool, true, false));
+    TEST_ASSERT_TRUE(stratum_socket_ipv6_source_for(&global_pool, true, true));
+    TEST_ASSERT_TRUE(stratum_socket_ipv6_source_for(&ula_pool, true, true));
+    TEST_ASSERT_FALSE(stratum_socket_ipv6_source_for(&ula_pool, true, false));
+}

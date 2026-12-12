@@ -153,7 +153,7 @@ void stratum_v1_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     }
 }
 
-esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, int addr_family)
+esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
     if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
@@ -203,7 +203,9 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, int addr_
     pthread_mutex_unlock(&s_v1_conn_mutex);
 
     stratum_connection_info_t conn_info;
-    if (stratum_socket_resolve(stratum_url, port, addr_family, &conn_info) != ESP_OK) {
+    if (addr) {
+        conn_info = *addr;
+    } else if (stratum_socket_resolve(stratum_url, port, AF_UNSPEC, &conn_info) != ESP_OK) {
         ESP_LOGE(TAG, "Address resolution failed for %s", stratum_url);
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
         stratum_v1_close_connection(GLOBAL_STATE, pool_idx);

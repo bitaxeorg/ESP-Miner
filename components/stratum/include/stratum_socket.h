@@ -22,7 +22,8 @@ typedef struct {
 
 esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_family, stratum_connection_info_t *conn_info);
 bool stratum_socket_is_ip_literal(const char *hostname);
-bool stratum_socket_has_routable_ipv6(void);
+bool stratum_socket_ipv6_source_for(const struct in6_addr *dest, bool has_global, bool has_unique_local);
+void stratum_socket_ipv6_sources(bool *has_global, bool *has_unique_local);
 
 // Apply the common pool-socket options (timeouts, TCP_NODELAY, keepalive) used
 // by both the SV1 and SV2 stratum tasks.

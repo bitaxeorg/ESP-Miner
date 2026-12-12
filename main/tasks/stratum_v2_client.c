@@ -464,7 +464,7 @@ static void stratum_v2_handle_set_extranonce_prefix(sv2_conn_t *conn,
     }
 }
 
-esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, int addr_family)
+esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
     if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
@@ -527,7 +527,9 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, int addr_
     }
 
     stratum_connection_info_t conn_info;
-    if (stratum_socket_resolve(stratum_url, port, addr_family, &conn_info) != ESP_OK) {
+    if (addr) {
+        conn_info = *addr;
+    } else if (stratum_socket_resolve(stratum_url, port, AF_UNSPEC, &conn_info) != ESP_OK) {
         ESP_LOGE(TAG, "Address resolution failed for %s", stratum_url);
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
         esp_transport_close(transport);

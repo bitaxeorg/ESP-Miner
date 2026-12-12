@@ -112,29 +112,36 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
 
     s_should_reconnect[pool_idx] = false;
 
-    // Prefer IPv6 for hostnames that have an AAAA record when the device has a
-    // routable IPv6 address. IP literals, IPv4-only networks and pools where
-    // IPv4 recently worked after IPv6 failed keep the default resolution order.
-    stratum_connection_info_t ipv6_info;
-    if (stratum_socket_is_ip_literal(pool->url) || !stratum_socket_has_routable_ipv6() ||
+    // Prefer IPv6 for hostnames that have an AAAA record the device can reach.
+    // IP literals, IPv4-only networks and pools where IPv4 recently worked after
+    // IPv6 failed keep the default resolution order.
+    bool has_global, has_unique_local;
+    stratum_socket_ipv6_sources(&has_global, &has_unique_local);
+    stratum_connection_info_t addr;
+    if (stratum_socket_is_ip_literal(pool->url) || !(has_global || has_unique_local) ||
         esp_timer_get_time() < s_ipv6_retry_after_us[pool_idx] ||
-        stratum_socket_resolve(pool->url, pool->port, AF_INET6, &ipv6_info) != ESP_OK) {
-        return driver->run(gs, pool_idx, AF_UNSPEC);
+        stratum_socket_resolve(pool->url, pool->port, AF_INET6, &addr) != ESP_OK ||
+        !stratum_socket_ipv6_source_for(&((struct sockaddr_in6 *)&addr.dest_addr)->sin6_addr,
+                                        has_global, has_unique_local)) {
+        return driver->run(gs, pool_idx, NULL);
     }
 
     uint64_t work_before = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received;
-    esp_err_t err = driver->run(gs, pool_idx, AF_INET6);
+    esp_err_t err = driver->run(gs, pool_idx, &addr);
     bool had_work = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received > work_before;
-    if (err == ESP_OK || err == ESP_ERR_INVALID_STATE || had_work || stratum_reconnect_requested()) {
+    if (err != ESP_FAIL || had_work || stratum_reconnect_requested()) {
         return err;
     }
 
     // IPv6 failed before the pool sent work: try IPv4 for the same host. If
     // that works, skip IPv6 for a while so a broken route is not retried on
     // every reconnect.
+    if (stratum_socket_resolve(pool->url, pool->port, AF_INET, &addr) != ESP_OK) {
+        return err;
+    }
     ESP_LOGW(TAG, "Pool %u (%s) gave no work over IPv6, trying IPv4", pool_idx, pool->url);
     s_ipv6_retry_after_us[pool_idx] = esp_timer_get_time() + IPV6_RETRY_INTERVAL_US;
-    err = driver->run(gs, pool_idx, AF_INET);
+    err = driver->run(gs, pool_idx, &addr);
     if (gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received <= work_before) {
         s_ipv6_retry_after_us[pool_idx] = 0;
     }

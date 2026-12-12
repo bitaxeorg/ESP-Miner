@@ -60,22 +60,33 @@ bool stratum_socket_is_ip_literal(const char *hostname)
     return ipaddr_aton(strip_brackets(hostname, buf, sizeof(buf)), &addr) != 0;
 }
 
-bool stratum_socket_has_routable_ipv6(void)
+// A unique local source only reaches unique local destinations, the same rule
+// RFC 6724 address selection applies, so a ULA-only LAN keeps using IPv4 for
+// pools on the Internet.
+bool stratum_socket_ipv6_source_for(const struct in6_addr *dest, bool has_global, bool has_unique_local)
 {
+    if ((dest->s6_addr[0] & 0xfe) == 0xfc) {
+        return has_unique_local;
+    }
+    return has_global;
+}
+
+void stratum_socket_ipv6_sources(bool *has_global, bool *has_unique_local)
+{
+    *has_global = false;
+    *has_unique_local = false;
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (!netif) {
-        return false;
+        return;
     }
 
     esp_ip6_addr_t addrs[LWIP_IPV6_NUM_ADDRESSES];
     int count = esp_netif_get_all_preferred_ip6(netif, addrs);
     for (int i = 0; i < count; i++) {
         esp_ip6_addr_type_t type = esp_netif_ip6_get_addr_type(&addrs[i]);
-        if (type == ESP_IP6_ADDR_IS_GLOBAL || type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL) {
-            return true;
-        }
+        *has_global |= (type == ESP_IP6_ADDR_IS_GLOBAL);
+        *has_unique_local |= (type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL);
     }
-    return false;
 }
 
 esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_family, stratum_connection_info_t *conn_info)
