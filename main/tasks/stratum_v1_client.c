@@ -203,15 +203,7 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
     s_v1_conns[pool_idx] = conn;
     pthread_mutex_unlock(&s_v1_conn_mutex);
 
-    stratum_connection_info_t conn_info;
-    if (addr) {
-        conn_info = *addr;
-    } else if (stratum_socket_resolve(stratum_url, port, AF_UNSPEC, &conn_info) != ESP_OK) {
-        ESP_LOGE(TAG, "Address resolution failed for %s", stratum_url);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
-        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
-        return ESP_FAIL;
-    }
+    stratum_connection_info_t conn_info = *addr;
 
     bool bare_ipv6 = strchr(stratum_url, ':') && stratum_url[0] != '[';
     ESP_LOGI(TAG, "Connecting to: stratum+tcp://%s%s%s:%d (%s)", bare_ipv6 ? "[" : "", stratum_url, bare_ipv6 ? "]" : "", port, conn_info.host_ip);

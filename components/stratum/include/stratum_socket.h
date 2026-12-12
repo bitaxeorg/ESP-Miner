@@ -21,12 +21,16 @@ typedef struct {
 } stratum_connection_info_t;
 
 esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_family, stratum_connection_info_t *conn_info);
-bool stratum_socket_is_ip_literal(const char *hostname);
+// Resolve a pool address for a new session. A hostname resolves to IPv6 when
+// try_ipv6 is set, it has an AAAA record and the device has a source address
+// that can reach it, otherwise to IPv4 (or IPv6 if the host has no A record).
+// IP literals resolve as given. ipv6_preferred reports whether IPv6 was chosen
+// over IPv4 for a hostname, so the caller knows an IPv4 retry is possible.
+esp_err_t stratum_socket_resolve_preferred(const char *hostname, uint16_t port, bool try_ipv6,
+                                          stratum_connection_info_t *conn_info, bool *ipv6_preferred);
 // Returns hostname without the brackets of an "[IPv6 literal]", using buf as
 // storage. Anything else is returned unchanged.
 const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len);
-bool stratum_socket_ipv6_source_for(const struct in6_addr *dest, bool has_global, bool has_unique_local);
-void stratum_socket_ipv6_sources(bool *has_global, bool *has_unique_local);
 
 // Apply the common pool-socket options (timeouts, TCP_NODELAY, keepalive) used
 // by both the SV1 and SV2 stratum tasks.

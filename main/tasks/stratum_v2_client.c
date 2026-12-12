@@ -559,16 +559,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
         goto cleanup;
     }
 
-    stratum_connection_info_t conn_info;
-    if (addr) {
-        conn_info = *addr;
-    } else if (stratum_socket_resolve(stratum_url, port, AF_UNSPEC, &conn_info) != ESP_OK) {
-        ESP_LOGE(TAG, "Address resolution failed for %s", stratum_url);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
-        goto cleanup;
-    }
+    stratum_connection_info_t conn_info = *addr;
 
     int64_t connect_start_us = esp_timer_get_time();
 

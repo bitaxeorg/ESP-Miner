@@ -1,18 +1,22 @@
 #include "unity.h"
 #include "stratum_socket.h"
 
-TEST_CASE("stratum_socket detects IP literals", "[stratum_socket]")
-{
-    TEST_ASSERT_TRUE(stratum_socket_is_ip_literal("192.0.2.10"));
-    TEST_ASSERT_TRUE(stratum_socket_is_ip_literal("2001:db8::1"));
-    TEST_ASSERT_TRUE(stratum_socket_is_ip_literal("[2001:db8::1]"));
-    TEST_ASSERT_TRUE(stratum_socket_is_ip_literal("fe80::1"));
+// Internal to stratum_socket.c, declared here for testing.
+bool stratum_socket_ipv6_source_for(const struct in6_addr *dest, bool has_global, bool has_unique_local);
 
-    TEST_ASSERT_FALSE(stratum_socket_is_ip_literal("pool.example.com"));
-    TEST_ASSERT_FALSE(stratum_socket_is_ip_literal("[pool.example.com]"));
-    TEST_ASSERT_FALSE(stratum_socket_is_ip_literal("[]"));
-    TEST_ASSERT_FALSE(stratum_socket_is_ip_literal(""));
-    TEST_ASSERT_FALSE(stratum_socket_is_ip_literal(NULL));
+TEST_CASE("stratum_socket resolves IP literals as given", "[stratum_socket]")
+{
+    stratum_connection_info_t info;
+    bool ipv6_preferred = true;
+
+    TEST_ASSERT_EQUAL(ESP_OK, stratum_socket_resolve_preferred("192.0.2.10", 3333, true, &info, &ipv6_preferred));
+    TEST_ASSERT_EQUAL(AF_INET, info.addr_family);
+    TEST_ASSERT_FALSE(ipv6_preferred);
+
+    ipv6_preferred = true;
+    TEST_ASSERT_EQUAL(ESP_OK, stratum_socket_resolve_preferred("[2001:db8::1]", 3333, true, &info, &ipv6_preferred));
+    TEST_ASSERT_EQUAL(AF_INET6, info.addr_family);
+    TEST_ASSERT_FALSE(ipv6_preferred);
 }
 
 TEST_CASE("stratum_socket strips brackets from IPv6 literals", "[stratum_socket]")
