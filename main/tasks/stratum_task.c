@@ -115,14 +115,28 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
     // Prefer IPv6 for hostnames that have an AAAA record the device can reach.
     // IP literals, IPv4-only networks and pools where IPv4 recently worked after
     // IPv6 failed keep the default resolution order.
+    if (stratum_socket_is_ip_literal(pool->url)) {
+        return driver->run(gs, pool_idx, NULL);
+    }
+
     bool has_global, has_unique_local;
     stratum_socket_ipv6_sources(&has_global, &has_unique_local);
     stratum_connection_info_t addr;
-    if (stratum_socket_is_ip_literal(pool->url) || !(has_global || has_unique_local) ||
+    if (!(has_global || has_unique_local) ||
         esp_timer_get_time() < s_ipv6_retry_after_us[pool_idx] ||
         stratum_socket_resolve(pool->url, pool->port, AF_INET6, &addr) != ESP_OK ||
         !stratum_socket_ipv6_source_for(&((struct sockaddr_in6 *)&addr.dest_addr)->sin6_addr,
                                         has_global, has_unique_local)) {
+        // Ask for IPv4 explicitly. The default lookup returns a cached AAAA
+        // record when no A record is cached.
+        esp_err_t res = stratum_socket_resolve(pool->url, pool->port, AF_INET, &addr);
+        if (res == ESP_OK) {
+            return driver->run(gs, pool_idx, &addr);
+        }
+        if (res == ESP_ERR_TIMEOUT) {
+            stratum_set_pool_error(gs, pool_idx, "Pool unreachable");
+            return ESP_FAIL;
+        }
         return driver->run(gs, pool_idx, NULL);
     }
 
