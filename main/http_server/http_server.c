@@ -29,6 +29,7 @@
 #include "yyjson_utils.h"
 #include "global_state.h"
 #include "nvs_config.h"
+#include "ota_security.h"
 #include "system.h"
 #include "firmware_checksum.h"
 #include "connect.h"
@@ -43,6 +44,7 @@
 #include "websocket.h"
 #include "websocket_log.h"
 #include "websocket_api.h"
+#include "ota_api.h"
 #include "system_api_json.h"
 #include "log_buffer.h"
 #include "utils.h"
@@ -112,10 +114,10 @@ static esp_err_t GET_wifi_scan(httpd_req_t *req)
     // Give some time for the connected flag to take effect
     vTaskDelay(100 / portTICK_PERIOD_MS);
     
-    wifi_ap_record_simple_t ap_records[20];
+    wifi_ap_record_simple_t ap_records[WIFI_SCAN_MAX_AP_COUNT];
     uint16_t ap_count = 0;
 
-    esp_err_t err = wifi_scan(ap_records, &ap_count);
+    esp_err_t err = wifi_scan(ap_records, sizeof(ap_records) / sizeof(ap_records[0]), &ap_count);
     if (err != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "WiFi scan failed");
         return ESP_OK;
@@ -255,15 +257,64 @@ static bool is_local_network_hostname(const char *host_str) {
         ".localhost"    // RFC 6761
     };
 
+    // A trailing dot is legal DNS syntax (pool.local.), ignore it for the suffix match
     size_t host_len = strlen(host_str);
+    if (host_str[host_len - 1] == '.') {
+        host_len--;
+    }
+
     for (size_t i = 0; i < sizeof(local_suffixes) / sizeof(local_suffixes[0]); i++) {
         size_t suffix_len = strlen(local_suffixes[i]);
-        if (host_len > suffix_len && strcasecmp(host_str + host_len - suffix_len, local_suffixes[i]) == 0) {
+        if (host_len > suffix_len && strncasecmp(host_str + host_len - suffix_len, local_suffixes[i], suffix_len) == 0) {
             return true;
         }
     }
 
     return false;
+}
+
+// A host on the user's own network: private, loopback or link-local address, or a local-only name
+bool is_local_network_host(const char *host)
+{
+    if (host == NULL) {
+        return false;
+    }
+
+    // Strip brackets from an IPv6 literal like [fe80::1]
+    char unbracketed[INET6_ADDRSTRLEN];
+    size_t len = strlen(host);
+    if (len > 2 && host[0] == '[' && host[len - 1] == ']' && len - 2 < sizeof(unbracketed)) {
+        memcpy(unbracketed, host + 1, len - 2);
+        unbracketed[len - 2] = '\0';
+        host = unbracketed;
+    }
+
+    struct in_addr addr;
+    bool is_ipv4 = inet_pton(AF_INET, host, &addr) == 1;
+
+    struct in6_addr addr6;
+    if (!is_ipv4 && inet_pton(AF_INET6, host, &addr6) == 1) {
+        static const uint8_t loopback[16] = { [15] = 1 };
+        static const uint8_t v4_mapped[12] = { [10] = 0xFF, [11] = 0xFF };
+        const uint8_t *b = (const uint8_t *)&addr6;
+        if (memcmp(b, v4_mapped, sizeof(v4_mapped)) != 0) {
+            return memcmp(b, loopback, sizeof(loopback)) == 0 ||
+                   (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || // fe80::/10 link-local
+                   (b[0] & 0xFE) == 0xFC;                     // fc00::/7 unique local
+        }
+        // IPv4-mapped (::ffff:192.168.1.1) follows the IPv4 rules
+        memcpy(&addr.s_addr, b + 12, sizeof(addr.s_addr));
+        is_ipv4 = true;
+    }
+
+    if (is_ipv4) {
+        uint32_t ip = ntohl(addr.s_addr);
+        return ip_in_private_range(addr.s_addr) == ESP_OK ||
+               (ip >> 24) == 127 ||    // 127.0.0.0/8 loopback
+               (ip >> 16) == 0xA9FE;   // 169.254.0.0/16 link-local
+    }
+
+    return is_local_network_hostname(host);
 }
 
 esp_err_t is_network_allowed(httpd_req_t * req)
@@ -735,8 +786,11 @@ static bool validate_pool_json(const cJSON *pool_item, int i) {
     return true;
 }
 
-static bool update_pool_nvs(const cJSON *pool_item, int i, GlobalState *GLOBAL_STATE)
+static void update_pool_nvs(const cJSON *pool_item, int i, GlobalState *GLOBAL_STATE, bool *reconnect_required)
 {
+    if (reconnect_required) {
+        *reconnect_required = false;
+    }
     cJSON *p_obj = cJSON_CreateObject();
     
     char *old_json_str = nvs_config_get_string_indexed(NVS_CONFIG_POOL, i);
@@ -792,9 +846,8 @@ static bool update_pool_nvs(const cJSON *pool_item, int i, GlobalState *GLOBAL_S
     if (old_json_str) free(old_json_str);
 
     if (modified) {
-        SYSTEM_load_pool_from_nvs(GLOBAL_STATE, i);
+        SYSTEM_load_pool_from_nvs(GLOBAL_STATE, i, reconnect_required);
     }
-    return modified;
 }
 
 bool check_settings_and_update(const cJSON * const root, char **redirect_url, GlobalState * GLOBAL_STATE)
@@ -927,6 +980,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
             Settings *setting = nvs_config_get_settings(key);
             if (!setting || !setting->rest_name) continue;
             if (key == NVS_CONFIG_POOL) continue;
+            if (key == NVS_CONFIG_DISPLAY && GLOBAL_STATE->DEVICE_CONFIG.pins.i80 != NULL) continue;
 
             cJSON * item = cJSON_GetObjectItem(root, setting->rest_name);
             if (!item) continue;
@@ -958,16 +1012,22 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 case TYPE_U64:
                     nvs_config_set_u64(key, (uint64_t)item->valuedouble);
                     break;
-                case TYPE_BOOL:
-                    nvs_config_set_bool(key, item->valueint != 0 || cJSON_IsTrue(item));
+                case TYPE_BOOL: {
+                    bool enable = cJSON_IsTrue(item) || (cJSON_IsNumber(item) && item->valueint != 0);
+                    if (key == NVS_CONFIG_OTA_BUTTON_REQUIRED && enable &&
+                        !nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED)) {
+                        ota_security_lock();
+                    }
+                    nvs_config_set_bool(key, enable);
                     break;
+                }
                 case TYPE_FLOAT:
                     nvs_config_set_float(key, (float)item->valuedouble);
                     break;
             }
         }
 
-        bool modified_pools[MAX_POOLS] = {false};
+        bool pool_reconnect_required[MAX_POOLS] = {false};
         // Save pools array to NVS
         if (pools_item && cJSON_IsArray(pools_item)) {
             int size = cJSON_GetArraySize(pools_item);
@@ -977,36 +1037,33 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 if (id_item && cJSON_IsNumber(id_item)) {
                     int idx = id_item->valueint;
                     if (idx >= 0 && idx < MAX_POOLS) {
-                        if (update_pool_nvs(pool_item, idx, GLOBAL_STATE)) {
-                            modified_pools[idx] = true;
-                        }
+                        update_pool_nvs(pool_item, idx, GLOBAL_STATE, &pool_reconnect_required[idx]);
                     }
                 }
             }
         }
 
         cJSON *use_fallback_item = cJSON_GetObjectItem(root, "useFallbackStratum");
-        bool pool_selection_changed = (cJSON_GetObjectItem(root, "primaryPoolIndex") != NULL) ||
-                                      (cJSON_GetObjectItem(root, "secondaryPoolIndex") != NULL) ||
-                                      (use_fallback_item != NULL);
-        if (pools_item != NULL || pool_selection_changed) {
-            GLOBAL_STATE->SYSTEM_MODULE.primary_pool_error[0] = '\0';
+        if (pools_item != NULL || use_fallback_item != NULL) {
+            bool old_use_fallback = GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum;
+
             SYSTEM_reload_pool_config(GLOBAL_STATE);
 
-            if (use_fallback_item) {
-                GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback = GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum;
-            } else if (cJSON_GetObjectItem(root, "primaryPoolIndex") != NULL && !GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum) {
-                GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback = false;
-            }
-
-            for (int i = 0; i < MAX_POOLS; i++) {
-                if (modified_pools[i]) {
-                    stratum_notify_pool_modified(GLOBAL_STATE, i);
-                }
-            }
+            bool pool_selection_changed = (GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum != old_use_fallback) ||
+                                          (use_fallback_item != NULL);
 
             if (pool_selection_changed) {
+                uint16_t sec_idx = GLOBAL_STATE->SYSTEM_MODULE.secondary_pool_index;
+                GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback =
+                    GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum &&
+                    stratum_is_pool_configured(GLOBAL_STATE, sec_idx);
                 stratum_notify_pool_selection_changed(GLOBAL_STATE);
+            } else {
+                for (int i = 0; i < MAX_POOLS; i++) {
+                    if (pool_reconnect_required[i]) {
+                        stratum_notify_pool_modified(GLOBAL_STATE, i);
+                    }
+                }
             }
         }
     }
@@ -1063,6 +1120,16 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
     free(buf);
     if (root == NULL) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+        return ESP_OK;
+    }
+
+    cJSON *ota_button_item = cJSON_GetObjectItem(root, "otaButtonRequired");
+    bool ota_button_required = cJSON_IsTrue(ota_button_item) ||
+                               (cJSON_IsNumber(ota_button_item) && ota_button_item->valueint != 0);
+    if (ota_button_item && (cJSON_IsBool(ota_button_item) || cJSON_IsNumber(ota_button_item)) &&
+        !ota_button_required && !ota_security_is_update_allowed()) {
+        cJSON_Delete(root);
+        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button before disabling OTA protection");
         return ESP_OK;
     }
 
@@ -1237,11 +1304,14 @@ static esp_err_t PUT_system_pool(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid pool configuration payload");
     }
 
-    update_pool_nvs(root, idx, GLOBAL_STATE);
+    bool reconnect_required = false;
+    update_pool_nvs(root, idx, GLOBAL_STATE, &reconnect_required);
     cJSON_Delete(root);
 
     SYSTEM_reload_pool_config(GLOBAL_STATE);
-    stratum_notify_pool_modified(GLOBAL_STATE, idx);
+    if (reconnect_required) {
+        stratum_notify_pool_modified(GLOBAL_STATE, idx);
+    }
 
     cJSON *resp = cJSON_CreateObject();
     cJSON_AddStringToObject(resp, "message", "Pool updated successfully");
@@ -1266,9 +1336,7 @@ static esp_err_t DELETE_system_pool(httpd_req_t *req)
     }
 
     // Check if the index is selected as primary or fallback
-    uint16_t prim = nvs_config_get_u16(NVS_CONFIG_PRIMARY_POOL_INDEX);
-    uint16_t sec = nvs_config_get_u16(NVS_CONFIG_SECONDARY_POOL_INDEX);
-    if (idx == prim || idx == sec) {
+    if (idx == 0 || idx == 1) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Cannot delete a pool that is currently selected as primary or fallback");
     }
 
@@ -1276,7 +1344,7 @@ static esp_err_t DELETE_system_pool(httpd_req_t *req)
     nvs_config_set_string_indexed(NVS_CONFIG_POOL, idx, "");
 
     // Reload in global state memory
-    SYSTEM_load_pool_from_nvs(GLOBAL_STATE, idx);
+    SYSTEM_load_pool_from_nvs(GLOBAL_STATE, idx, NULL);
     SYSTEM_reload_pool_config(GLOBAL_STATE);
 
     cJSON *resp = cJSON_CreateObject();
@@ -1379,6 +1447,12 @@ static esp_err_t GET_system_info(httpd_req_t *req)
 
 static esp_err_t POST_system_boot(httpd_req_t *req)
 {
+    if (!ota_security_is_update_allowed()) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        HTTP_send_json_error(req, "403 Forbidden", "Press the BOOT button to unlock firmware activation for 120 seconds");
+        return ESP_FAIL;
+    }
+
     int total_len = req->content_len;
     if (total_len <= 0 || total_len > MAX_REST_PAYLOAD_SIZE) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Content length invalid or too large");
@@ -1631,169 +1705,6 @@ static esp_err_t GET_scoreboard(httpd_req_t * req)
     cJSON_Delete(root);
 
     return res;
-}
-
-esp_err_t POST_WWW_update(httpd_req_t * req)
-{
-    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
-
-    wifi_mode_t mode;
-    esp_wifi_get_mode(&mode);
-    if (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA)
-    {
-        HTTP_send_json_error(req, "500 Internal Server Error", "Not allowed in AP mode");
-        return ESP_OK;
-    }
-
-    GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = true;
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_filename, 20, "www.bin");
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Starting...");
-
-    char buf[1000];
-    int remaining = req->content_len;
-
-    const esp_partition_t * www_partition =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
-    if (www_partition == NULL) {
-        HTTP_send_json_error(req, "500 Internal Server Error", "WWW partition not found");
-        return ESP_OK;
-    }
-
-    // Don't attempt to write more than what can be stored in the partition
-    if (remaining > www_partition->size) {
-        HTTP_send_json_error(req, "400 Bad Request", "File provided is too large for device");
-        return ESP_OK;
-    }
-
-    // Erase the entire www partition before writing, in chunks to prevent WDT timeout
-    size_t erase_size = 65536; // 64KB chunks
-    for (size_t offset = 0; offset < www_partition->size; offset += erase_size) {
-        size_t size_to_erase = MIN(erase_size, www_partition->size - offset);
-        ESP_ERROR_CHECK(esp_partition_erase_range(www_partition, offset, size_to_erase));
-        vTaskDelay(10 / portTICK_PERIOD_MS);
-    }
-
-    int chunks = 0;
-    while (remaining > 0) {
-        int recv_len = httpd_req_recv(req, buf, MIN(remaining, sizeof(buf)));
-
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        } else if (recv_len <= 0) {
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Protocol Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Protocol Error");
-            return ESP_FAIL;
-        }
-
-        if (esp_partition_write(www_partition, www_partition->size - remaining, (const void *) buf, recv_len) != ESP_OK) {
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Write Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Write Error");
-            return ESP_FAIL;
-        }
-
-
-        uint8_t percentage = 100 - ((remaining * 100 / req->content_len));
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Working (%d%%)", percentage);
-
-        remaining -= recv_len;
-
-        chunks++;
-        if (chunks % 16 == 0) {
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-        }
-    }
-    httpd_resp_set_type(req, "text/plain");
-    httpd_resp_sendstr(req, "WWW update complete, rebooting now!\n");
-    nvs_config_set_bool(NVS_CONFIG_USE_CUSTOM_WWW, true);
-
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Rebooting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
-    GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = false;
-    esp_restart();
-
-    return ESP_OK;
-}
-
-/*
- * Handle OTA file upload
- */
-esp_err_t POST_OTA_update(httpd_req_t * req)
-{
-    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
-
-    wifi_mode_t mode;
-    esp_wifi_get_mode(&mode);
-    if (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA)
-    {
-        HTTP_send_json_error(req, "500 Internal Server Error", "Not allowed in AP mode");
-        return ESP_OK;
-    }
-    
-    GLOBAL_STATE->SYSTEM_MODULE.is_firmware_update = true;
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_filename, 20, "esp-miner.bin");
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Starting...");
-
-    char buf[1000];
-    esp_ota_handle_t ota_handle;
-    int remaining = req->content_len;
-
-    const esp_partition_t * ota_partition = esp_ota_get_next_update_partition(NULL);
-    ESP_ERROR_CHECK(esp_ota_begin(ota_partition, OTA_SIZE_UNKNOWN, &ota_handle));
-
-    int chunks = 0;
-    while (remaining > 0) {
-        int recv_len = httpd_req_recv(req, buf, MIN(remaining, sizeof(buf)));
-
-        // Timeout Error: Just retry
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-
-            // Serious Error: Abort OTA
-        } else if (recv_len <= 0) {
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Protocol Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Protocol Error");
-            return ESP_FAIL;
-        }
-
-        // Successful Upload: Flash firmware chunk
-        if (esp_ota_write(ota_handle, (const void *) buf, recv_len) != ESP_OK) {
-            esp_ota_abort(ota_handle);
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Write Error");
-            HTTP_send_json_error(req, "500 Internal Server Error", "Write Error");
-            return ESP_FAIL;
-        }
-
-        uint8_t percentage = 100 - ((remaining * 100 / req->content_len));
-
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Working (%d%%)", percentage);
-
-        remaining -= recv_len;
-
-        chunks++;
-        if (chunks % 16 == 0) {
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-        }
-    }
-
-    // Validate and switch to new OTA image and reboot
-    if (esp_ota_end(ota_handle) != ESP_OK || esp_ota_set_boot_partition(ota_partition) != ESP_OK) {
-        snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Validation Error");
-        HTTP_send_json_error(req, "500 Internal Server Error", "Validation / Activation Error");
-        return ESP_OK;
-    }
-
-    snprintf(GLOBAL_STATE->SYSTEM_MODULE.firmware_update_status, 20, "Rebooting...");
-
-    // Reset custom WWW so the newly flashed firmware defaults to its matching embedded Web UI
-    SYSTEM_reset_custom_www();
-
-    httpd_resp_set_type(req, "text/plain");
-    httpd_resp_sendstr(req, "Firmware update complete, rebooting now!\n");
-    ESP_LOGI(TAG, "Restarting System because of Firmware update complete");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
-    esp_restart();
-
-    return ESP_OK;
 }
 
 // HTTP Error (404) Handler - Redirects all requests to the root page

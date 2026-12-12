@@ -7,6 +7,14 @@ permissions:
   contents: read
 
 jobs:
+  ca-bundle-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+      - name: Check pinned CA bundle and compromised certificate chains
+        run: python3 tools/test_ca_bundle.py
+
   build-and-test:
     runs-on: ubuntu-latest
     steps:
@@ -21,10 +29,13 @@ jobs:
           name: event-file
           path: ${{ github.event_path }}
 
+      - name: Test Stratum coinbase pool simulator
+        run: python3 -m unittest discover -s tools -p 'test_stratum_coinbase_test.py' -v
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v6.0.2
+          esp_idf_version: v6.1
           target: esp32s3
           command: GITHUB_ACTIONS="true" idf.py build
           path: 'test-ci'

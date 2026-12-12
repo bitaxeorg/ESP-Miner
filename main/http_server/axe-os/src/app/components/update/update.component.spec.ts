@@ -8,18 +8,23 @@ import { ProgressbarComponent } from '../progressbar/progressbar.component';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { provideToastr } from 'ngx-toastr';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
-import { of, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
+import { LiveDataService } from 'src/app/services/live-data.service';
+import { SystemInfo } from 'src/app/generated/models';
 import { SystemApiService } from 'src/app/services/system.service';
 import { GithubRelease, GithubUpdateService } from 'src/app/services/github-update.service';
 
 describe('UpdateComponent', () => {
   let component: UpdateComponent;
   let fixture: ComponentFixture<UpdateComponent>;
+  let info: BehaviorSubject<SystemInfo>;
 
   beforeEach(() => {
+    info = new BehaviorSubject<SystemInfo>({ version: 'test', otaButtonRequired: 1, otaUnlockRemaining: 0 } as SystemInfo);
     TestBed.configureTestingModule({
       imports: [CheckboxComponent, ProgressbarComponent, FormsModule, UpdateComponent, ModalComponent],
-      providers: [provideHttpClient(), provideToastr()]
+      providers: [provideHttpClient(), provideToastr(),
+        { provide: LiveDataService, useValue: { info$: info.asObservable(), connected$: of(false) } }]
     });
     fixture = TestBed.createComponent(UpdateComponent);
     component = fixture.componentInstance;
@@ -28,6 +33,167 @@ describe('UpdateComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  describe('OTA protection', () => {
+    it('blocks firmware and custom web UI uploads while locked', () => {
+      info.next({ ...info.value, useCustomWWW: 1 });
+      fixture.detectChanges();
+      const service = TestBed.inject(SystemApiService);
+      const firmware = spyOn(service, 'performOTAUpdate');
+      const website = spyOn(service, 'performWWWOTAUpdate');
+      component.otaUpdate(new File(['firmware'], 'esp-miner.bin'));
+      component.otaWWWUpdate(new File(['website'], 'www.bin'));
+      expect(firmware).not.toHaveBeenCalled();
+      expect(website).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.querySelector('input[type="file"]').disabled).toBeTrue();
+      expect(fixture.nativeElement.querySelector('#otaButtonRequired').disabled).toBeTrue();
+      const protection = spyOn(service, 'updateSystem');
+      fixture.nativeElement.querySelector('label[for="otaButtonRequired"]').click();
+      expect(protection).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.querySelector('#otaButtonRequired').checked).toBeTrue();
+      const browse: HTMLButtonElement = fixture.nativeElement.querySelector('button[aria-label="Browse firmware"]');
+      const fileInput: HTMLInputElement = fixture.nativeElement.querySelector('input[type="file"]');
+      const openPicker = spyOn(fileInput, 'click');
+      expect(browse.disabled).toBeTrue();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Browse custom web UI"]').disabled).toBeTrue();
+      browse.click();
+      expect(openPicker).not.toHaveBeenCalled();
+    });
+
+    it('unlocks controls on a button press and relocks when the window expires', () => {
+      info.next({ ...info.value, useCustomWWW: 1, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      expect(component.otaLocked).toBeFalse();
+      expect(fixture.nativeElement.textContent).toContain('Updates are unlocked for 120 seconds');
+      expect(fixture.nativeElement.querySelector('input[type="file"]').disabled).toBeFalse();
+      expect(fixture.nativeElement.querySelector('#otaButtonRequired').disabled).toBeFalse();
+      const browse: HTMLButtonElement = fixture.nativeElement.querySelector('button[aria-label="Browse firmware"]');
+      const fileInput: HTMLInputElement = fixture.nativeElement.querySelector('input[type="file"]');
+      const openPicker = spyOn(fileInput, 'click');
+      expect(browse.disabled).toBeFalse();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Browse custom web UI"]').disabled).toBeFalse();
+      browse.click();
+      expect(openPicker).toHaveBeenCalledTimes(1);
+      info.next({ ...info.value, otaUnlockRemaining: 0 });
+      fixture.detectChanges();
+      expect(component.otaLocked).toBeTrue();
+      expect(fixture.nativeElement.querySelector('input[type="file"]').disabled).toBeTrue();
+      expect(browse.disabled).toBeTrue();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Browse custom web UI"]').disabled).toBeTrue();
+    });
+
+    it('allows remote uploads when button protection is disabled', () => {
+      info.next({ ...info.value, otaButtonRequired: 0 });
+      const upload = spyOn(TestBed.inject(SystemApiService), 'performOTAUpdate').and.returnValue(of());
+      component.otaUpdate(new File(['firmware'], 'esp-miner.bin'));
+      expect(upload).toHaveBeenCalled();
+      expect(component.otaLocked).toBeFalse();
+    });
+
+    it('does not activate installed firmware while locked', () => {
+      const activate = spyOn(TestBed.inject(SystemApiService), 'switchBootPartition');
+      component.switchPartition('factory');
+      expect(activate).not.toHaveBeenCalled();
+    });
+
+    it('shows the backend error if the unlock expires before an upload starts', () => {
+      info.next({ ...info.value, otaUnlockRemaining: 1 });
+      spyOn(TestBed.inject(SystemApiService), 'performOTAUpdate').and.returnValue(
+        throwError(() => new HttpErrorResponse({ status: 403, error: { message: 'Press the BOOT button to unlock OTA for 120 seconds' } }))
+      );
+      component.otaUpdate(new File(['firmware'], 'esp-miner.bin'));
+      expect(component.updateStatus).toBe('error');
+      expect(component.updateMessage).toContain('Press the BOOT button');
+    });
+
+    it('preserves the displayed protection setting when disabling is rejected', () => {
+      const response = new Subject<any>();
+      const update = spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(response);
+      info.next({ ...info.value, otaUnlockRemaining: 1 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      checkbox.checked = false;
+      checkbox.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(update).toHaveBeenCalledWith('', { otaButtonRequired: 0 });
+      response.error(new HttpErrorResponse({ status: 403 }));
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+    });
+
+    it('keeps the shared checkbox selected value on success before live data refreshes', () => {
+      const response = new Subject<any>();
+      const update = spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(response);
+      info.next({ ...info.value, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      expect(checkbox.closest('app-checkbox')).not.toBeNull();
+      checkbox.click();
+      fixture.detectChanges();
+      expect(update).toHaveBeenCalledOnceWith('', { otaButtonRequired: 0 });
+      expect(checkbox.checked).toBeFalse();
+      expect(checkbox.disabled).toBeTrue();
+      checkbox.click();
+      expect(update).toHaveBeenCalledTimes(1);
+      response.next({});
+      response.complete();
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+      expect(checkbox.disabled).toBeFalse();
+      info.next({ ...info.value, otaUnlockRemaining: 119 });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+      expect(checkbox.disabled).toBeFalse();
+      info.next({ ...info.value, otaButtonRequired: 0 });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+    });
+
+    it('restores the checkbox after a failed request and respects an expired unlock', () => {
+      const response = new Subject<any>();
+      spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(response);
+      info.next({ ...info.value, otaUnlockRemaining: 1 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      checkbox.click();
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeFalse();
+      info.next({ ...info.value, otaUnlockRemaining: 0 });
+      response.error(new HttpErrorResponse({ status: 403 }));
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(checkbox.disabled).toBeTrue();
+    });
+
+    it('immediately locks uploads when protection is enabled successfully', () => {
+      spyOn(TestBed.inject(SystemApiService), 'updateSystem').and.returnValue(of({} as any));
+      info.next({ ...info.value, otaButtonRequired: 0 });
+      fixture.detectChanges();
+      const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#otaButtonRequired');
+      checkbox.click();
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(checkbox.disabled).toBeTrue();
+      expect(component.otaLocked).toBeTrue();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Browse firmware"]').disabled).toBeTrue();
+      info.next({ ...info.value });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(checkbox.disabled).toBeTrue();
+      expect(component.otaLocked).toBeTrue();
+      info.next({ ...info.value, otaButtonRequired: 1, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      expect(component.otaLocked).toBeTrue();
+      info.next({ ...info.value, otaButtonRequired: 1, otaUnlockRemaining: 0 });
+      fixture.detectChanges();
+      expect(checkbox.checked).toBeTrue();
+      expect(component.otaLocked).toBeTrue();
+      info.next({ ...info.value, otaUnlockRemaining: 120 });
+      fixture.detectChanges();
+      expect(component.otaLocked).toBeFalse();
+      expect(checkbox.disabled).toBeFalse();
+    });
   });
 
   describe('getHttpErrorMessage', () => {
