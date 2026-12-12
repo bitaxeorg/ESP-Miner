@@ -1,6 +1,7 @@
 #include <sys/time.h>
 #include <limits.h>
 #include <inttypes.h>
+#include <stdio.h>
 
 #include "global_state.h"
 #include "esp_log.h"
@@ -10,6 +11,7 @@
 #include "esp_timer.h"
 
 #include "asic.h"
+#include "asic_common.h"
 #include "create_jobs_task.h"
 #include "system.h"
 #include "utils.h"
@@ -23,6 +25,7 @@ typedef struct {
     miner_job_t *current_work;
     uint64_t extranonce_2;
     uint32_t current_version_mask;
+    uint32_t effective_hw_mask;
     uint32_t sw_versions_rolled;
     uint64_t last_send_time_us;
     uint64_t last_cycle_time_us;
@@ -111,6 +114,50 @@ static void advance_work_cursor(job_scheduler_state_t *job_scheduler_state,
     }
 }
 
+static void clear_mining_fault(GlobalState *GLOBAL_STATE)
+{
+    GLOBAL_STATE->SYSTEM_MODULE.mining_fault = false;
+    GLOBAL_STATE->SYSTEM_MODULE.mining_fault_msg[0] = '\0';
+}
+
+static void apply_work_version_mask(GlobalState *GLOBAL_STATE, job_scheduler_state_t *sched)
+{
+    uint32_t pool_mask = sched->current_work->version_mask;
+    uint32_t hw_mask = 0;
+    bool degraded = asic_resolve_version_mask(
+        pool_mask,
+        GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask,
+        GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count,
+        GLOBAL_STATE->DEVICE_CONFIG.family.asic.core_count,
+        GLOBAL_STATE->DEVICE_CONFIG.family.asic.packet_midstates,
+        &hw_mask);
+    sched->effective_hw_mask = hw_mask;
+
+    bool mask_changed = (pool_mask != sched->current_version_mask);
+    if (mask_changed) {
+        ESP_LOGI(TAG, "Set chip version rolls %i (mask %08" PRIx32 ", hw %08" PRIx32 ")",
+                 (int)(hw_mask >> 13), pool_mask, hw_mask);
+        ASIC_set_version_mask(GLOBAL_STATE, pool_mask);
+        sched->current_version_mask = pool_mask;
+    }
+
+    if (!degraded) {
+        clear_mining_fault(GLOBAL_STATE);
+        return;
+    }
+
+    const char *asic_name = GLOBAL_STATE->DEVICE_CONFIG.family.asic.name ? GLOBAL_STATE->DEVICE_CONFIG.family.asic.name : "ASIC";
+    if (!GLOBAL_STATE->SYSTEM_MODULE.mining_fault || mask_changed) {
+        ESP_LOGW(TAG, "Pool version mask %08" PRIx32 " (effective hw %08" PRIx32 ") is too narrow or fragmented for %s; ASIC will produce duplicate work",
+                 pool_mask, hw_mask, asic_name);
+        snprintf(GLOBAL_STATE->SYSTEM_MODULE.mining_fault_msg,
+                 sizeof(GLOBAL_STATE->SYSTEM_MODULE.mining_fault_msg),
+                 "Pool version mask %08" PRIx32 " is too narrow or fragmented for %s",
+                 pool_mask, asic_name);
+    }
+    GLOBAL_STATE->SYSTEM_MODULE.mining_fault = true;
+}
+
 void create_jobs_task(void *pvParameters)
 {
     GlobalState *GLOBAL_STATE = (GlobalState *)pvParameters;
@@ -139,9 +186,11 @@ void create_jobs_task(void *pvParameters)
 
         if (!GLOBAL_STATE->ASIC_initalized) {
             job_scheduler_state.current_version_mask = 0;
+            job_scheduler_state.effective_hw_mask = 0;
             job_scheduler_state.current_work_sent = false;
             job_scheduler_state.exhausted = false;
             job_scheduler_state.last_send_time_us = 0;
+            clear_mining_fault(GLOBAL_STATE);
         }
 
         if (notified == pdTRUE) {
@@ -152,6 +201,7 @@ void create_jobs_task(void *pvParameters)
                 job_scheduler_state.current_work_decoded = false;
                 job_scheduler_state.exhausted = false;
                 job_scheduler_state.last_send_time_us = 0;
+                clear_mining_fault(GLOBAL_STATE);
                 continue;
             }
 
@@ -203,12 +253,7 @@ void create_jobs_task(void *pvParameters)
         }
 
         if (!job_scheduler_state.current_work_sent && GLOBAL_STATE->ASIC_initalized) {
-            if (job_scheduler_state.current_work->version_mask != job_scheduler_state.current_version_mask) {
-                uint32_t hw_mask = job_scheduler_state.current_work->version_mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
-                ESP_LOGI(TAG, "Set chip version rolls %i", (int)(hw_mask >> 13));
-                ASIC_set_version_mask(GLOBAL_STATE, job_scheduler_state.current_work->version_mask);
-                job_scheduler_state.current_version_mask = job_scheduler_state.current_work->version_mask;
-            }
+            apply_work_version_mask(GLOBAL_STATE, &job_scheduler_state);
         }
 
         int64_t work_start_us = !job_scheduler_state.current_work_decoded ? esp_timer_get_time() : 0;
@@ -254,7 +299,7 @@ void create_jobs_task(void *pvParameters)
             job_scheduler_state.current_work_sent = true;
 
             advance_work_cursor(&job_scheduler_state,
-                                GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask,
+                                job_scheduler_state.effective_hw_mask,
                                 GLOBAL_STATE->DEVICE_CONFIG.family.asic.packet_midstates,
                                 built);
         }

@@ -126,6 +126,9 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     if (g->SYSTEM_MODULE.hardware_fault) {
         yyjson_mut_obj_add_strcpy(doc, root, "hardware_fault", g->SYSTEM_MODULE.hardware_fault_msg);
     }
+    if (g->SYSTEM_MODULE.mining_fault) {
+        yyjson_mut_obj_add_strcpy(doc, root, "mining_fault", g->SYSTEM_MODULE.mining_fault_msg);
+    }
 }
 
 static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, GlobalState *g) {
