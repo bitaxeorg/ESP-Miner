@@ -360,7 +360,8 @@ void stratum_task(void *pvParameters)
                         GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback = false;
                         ESP_LOGW(TAG, "Preferred fallback exhausted retries, mining on primary and probing every %d seconds",
                                  RECOVERY_PROBE_INTERVAL_MS / 1000);
-                        if (s_primary_task_handle) {
+                        // Hand over to primary now unless it already failed too, so both pools wait out the probe interval
+                        if (s_primary_task_handle && !GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable) {
                             xTaskNotifyGive(s_primary_task_handle);
                         }
                         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RECOVERY_PROBE_INTERVAL_MS));
