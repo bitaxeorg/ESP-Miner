@@ -21,6 +21,17 @@ static TaskHandle_t s_fallback_task_handle = NULL;
 static GlobalState *s_global_state = NULL;
 static volatile bool s_should_reconnect[MAX_POOLS] = {false};
 
+// A preferred fallback that ran out of retries keeps its pool error while primary mines.
+// Its task probes it every 30 seconds and takes back over once it receives work.
+static bool preferred_fallback_exhausted(const GlobalState *gs)
+{
+    uint16_t sec_idx = gs->SYSTEM_MODULE.secondary_pool_index;
+    return gs->SYSTEM_MODULE.use_fallback_stratum &&
+           !gs->SYSTEM_MODULE.is_using_fallback &&
+           sec_idx < MAX_POOLS &&
+           gs->SYSTEM_MODULE.pool_sessions[sec_idx].pool_error[0] != '\0';
+}
+
 void stratum_abort_pool(uint16_t pool_idx)
 {
     if (pool_idx >= MAX_POOLS) return;
@@ -72,7 +83,7 @@ bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
 {
     if (!gs) return false;
     if (pool_idx == gs->SYSTEM_MODULE.primary_pool_index &&
-        !gs->SYSTEM_MODULE.use_fallback_stratum) {
+        (!gs->SYSTEM_MODULE.use_fallback_stratum || preferred_fallback_exhausted(gs))) {
         if (gs->SYSTEM_MODULE.is_using_fallback) {
             ESP_LOGI(TAG, "Primary pool %u received work! Switching from fallback.", pool_idx);
             uint16_t sec_idx = gs->SYSTEM_MODULE.secondary_pool_index;
@@ -83,6 +94,15 @@ bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
         gs->SYSTEM_MODULE.pools_unavailable = false;
         POOL_set_error(gs, pool_idx, NULL);
         return true;
+    }
+    if (pool_idx == gs->SYSTEM_MODULE.secondary_pool_index &&
+        gs->SYSTEM_MODULE.use_fallback_stratum &&
+        !gs->SYSTEM_MODULE.is_using_fallback) {
+        ESP_LOGI(TAG, "Preferred fallback pool %u received work! Switching from primary.", pool_idx);
+        uint16_t prim_idx = gs->SYSTEM_MODULE.primary_pool_index;
+        stratum_abort_pool(prim_idx);
+        POOL_reset_session(gs, prim_idx);
+        gs->SYSTEM_MODULE.is_using_fallback = true;
     }
     if (pool_idx == gs->SYSTEM_MODULE.secondary_pool_index &&
         gs->SYSTEM_MODULE.is_using_fallback) {
@@ -125,6 +145,7 @@ static void start_fallback_if_needed(GlobalState *gs)
         ESP_LOGI(TAG, "Starting stratum_task for fallback pool %u (%s)", sec_idx, pool->url);
         if (xTaskCreateWithCaps(stratum_task, "stratum_fb", 16384, (void *)gs, 16, &s_fallback_task_handle, caps) != pdPASS) {
             ESP_LOGE(TAG, "Failed to start fallback stratum task");
+            POOL_set_error(gs, sec_idx, "Internal error");
             gs->SYSTEM_MODULE.is_using_fallback = false;
             gs->SYSTEM_MODULE.pools_unavailable = true;
         }
@@ -139,12 +160,20 @@ void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx)
     uint16_t prim_idx = gs->SYSTEM_MODULE.primary_pool_index;
     uint16_t sec_idx = gs->SYSTEM_MODULE.secondary_pool_index;
 
+    // Editing either pool retries an exhausted preferred fallback right away
+    bool retry_preferred_fallback = (pool_idx == prim_idx || pool_idx == sec_idx) &&
+                                    preferred_fallback_exhausted(gs);
+    if (retry_preferred_fallback) {
+        POOL_clear_status(gs, sec_idx);
+        stratum_abort_pool(prim_idx);
+        stratum_abort_pool(sec_idx);
+    }
     POOL_clear_status(gs, pool_idx);
     gs->SYSTEM_MODULE.pools_unavailable = false;
 
     stratum_abort_pool(pool_idx);
 
-    bool wake_primary = false;
+    bool wake_primary = retry_preferred_fallback;
     if (pool_idx == prim_idx && !gs->SYSTEM_MODULE.use_fallback_stratum &&
         (gs->SYSTEM_MODULE.is_using_fallback || was_unavailable)) {
         wake_primary = true;
@@ -213,11 +242,13 @@ void stratum_task(void *pvParameters)
             continue;
         }
 
-        // If force fallback is toggled on, Primary steps down and sleeps
-        if (is_primary && GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum) {
+        // Prefer fallback until it exhausts its retries
+        if (is_primary && GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum &&
+            !preferred_fallback_exhausted(GLOBAL_STATE)) {
             uint16_t prim_idx = GLOBAL_STATE->SYSTEM_MODULE.primary_pool_index;
             uint16_t sec_idx = GLOBAL_STATE->SYSTEM_MODULE.secondary_pool_index;
             stratum_abort_pool(prim_idx);
+            retry_attempts = 0;
             if (stratum_is_pool_configured(GLOBAL_STATE, sec_idx)) {
                 if (!GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
                     POOL_reset_session(GLOBAL_STATE, prim_idx);
@@ -259,6 +290,22 @@ void stratum_task(void *pvParameters)
             break;
         }
 
+        // If the preferred fallback was probing while primary mines and got no work, sleep before next probe.
+        // A probe that was aborted (pause, pool edit) retries right away and keeps the current pool error.
+        if (!is_primary && GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum &&
+            !GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback &&
+            GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].work_received == work_before) {
+            if (err != ESP_OK) {
+                if (GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].pool_error[0] == '\0') {
+                    POOL_set_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
+                }
+                ESP_LOGI(TAG, "Preferred fallback pool %u probe failed, waiting %d seconds...",
+                         pool_idx, RECOVERY_PROBE_INTERVAL_MS / 1000);
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RECOVERY_PROBE_INTERVAL_MS));
+            }
+            continue;
+        }
+
         // If primary was probing while fallback is active and failed to recover, sleep before next probe
         if (err != ESP_OK && is_primary && GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
             start_fallback_if_needed(GLOBAL_STATE);
@@ -282,11 +329,19 @@ void stratum_task(void *pvParameters)
                 retry_attempts = 0;
 
                 if (is_primary) {
+                    bool fallback_probing = preferred_fallback_exhausted(GLOBAL_STATE);
+                    if (fallback_probing) {
+                        GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable = true;
+                    }
                     POOL_set_error(GLOBAL_STATE, pool_idx, GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].pool_connection_info);
                     uint16_t sec_idx = GLOBAL_STATE->SYSTEM_MODULE.secondary_pool_index;
                     if (stratum_is_pool_configured(GLOBAL_STATE, sec_idx)) {
                         GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback = true;
                         start_fallback_if_needed(GLOBAL_STATE);
+                        // Wake a probing fallback so it takes over now instead of at its next probe
+                        if (fallback_probing && s_fallback_task_handle) {
+                            xTaskNotifyGive(s_fallback_task_handle);
+                        }
                     } else {
                         GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback = false;
                         GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable = true;
@@ -296,6 +351,21 @@ void stratum_task(void *pvParameters)
                     ESP_LOGI(TAG, "Primary waiting %d seconds before retry...", RECOVERY_PROBE_INTERVAL_MS / 1000);
                     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RECOVERY_PROBE_INTERVAL_MS));
                 } else {
+                    if (GLOBAL_STATE->SYSTEM_MODULE.use_fallback_stratum) {
+                        PoolSession *session = &GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx];
+                        char err[sizeof(session->pool_error)];
+                        strlcpy(err, session->pool_error[0] ? session->pool_error : "Pool unreachable", sizeof(err));
+                        POOL_reset_session(GLOBAL_STATE, pool_idx);
+                        POOL_set_error(GLOBAL_STATE, pool_idx, err);
+                        GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback = false;
+                        ESP_LOGW(TAG, "Preferred fallback exhausted retries, mining on primary and probing every %d seconds",
+                                 RECOVERY_PROBE_INTERVAL_MS / 1000);
+                        if (s_primary_task_handle) {
+                            xTaskNotifyGive(s_primary_task_handle);
+                        }
+                        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RECOVERY_PROBE_INTERVAL_MS));
+                        continue;
+                    }
                     GLOBAL_STATE->SYSTEM_MODULE.pools_unavailable = true;
                     ESP_LOGW(TAG, "Both primary and fallback pools unavailable");
                     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RECOVERY_PROBE_INTERVAL_MS));
@@ -309,7 +379,7 @@ void stratum_task(void *pvParameters)
     if (!is_primary) {
         ESP_LOGI(TAG, "Fallback stratum task exiting");
         s_fallback_task_handle = NULL;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
     }
 }
 
