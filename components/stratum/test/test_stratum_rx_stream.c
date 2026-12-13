@@ -526,3 +526,93 @@ TEST_CASE("stratum_rx_stream handles unclosed large coinb2 quote without losing 
 
     free(payload);
 }
+
+typedef struct {
+    const char *chunks[4];
+    int chunk_count;
+    int read_calls;
+    int timeouts_before_chunk;
+    int timeout_count;
+} stream_timeout_mock_t;
+
+static int stream_timeout_mock_read(esp_transport_handle_t transport, char *buffer,
+                                    int len, int timeout_ms)
+{
+    (void)timeout_ms;
+    stream_timeout_mock_t *mock =
+        (stream_timeout_mock_t *)esp_transport_get_context_data(transport);
+    mock->read_calls++;
+    if (mock->timeout_count < mock->timeouts_before_chunk) {
+        mock->timeout_count++;
+        return 0;
+    }
+    if (mock->chunk_count == 0) {
+        return 0;
+    }
+    const char *chunk = mock->chunks[0];
+    for (int i = 1; i < mock->chunk_count; i++) {
+        mock->chunks[i - 1] = mock->chunks[i];
+    }
+    mock->chunk_count--;
+    mock->timeout_count = 0;
+    size_t n = strlen(chunk);
+    if ((int)n > len) n = (size_t)len;
+    memcpy(buffer, chunk, n);
+    return (int)n;
+}
+
+static esp_transport_handle_t create_stream_timeout_mock_transport(stream_timeout_mock_t *mock)
+{
+    esp_transport_handle_t transport = esp_transport_init();
+    if (transport == NULL ||
+        esp_transport_set_context_data(transport, mock) != ESP_OK ||
+        esp_transport_set_func(transport, NULL, stream_timeout_mock_read, NULL,
+                               NULL, NULL, NULL, NULL) != ESP_OK) {
+        esp_transport_destroy(transport);
+        return NULL;
+    }
+    return transport;
+}
+
+TEST_CASE("stratum_rx_stream times out on idle transport", "[stratum][rx_stream]")
+{
+    stream_timeout_mock_t mock = {0};
+    esp_transport_handle_t transport = create_stream_timeout_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    stream.recv_timeout_ms = 12000;
+
+    const char *line_buf = NULL;
+    size_t line_len = 0;
+    TEST_ASSERT_FALSE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_EQUAL_INT(3, mock.read_calls);
+
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+}
+
+TEST_CASE("stratum_rx_stream resets idle timer on data", "[stratum][rx_stream]")
+{
+    stream_timeout_mock_t mock = {
+        .chunks = {"{\"id\":1,", "\"result\":true}\n"},
+        .chunk_count = 2,
+        .timeouts_before_chunk = 2,
+    };
+    esp_transport_handle_t transport = create_stream_timeout_mock_transport(&mock);
+    TEST_ASSERT_NOT_NULL(transport);
+
+    stratum_rx_stream_t stream = {0};
+    TEST_ASSERT_TRUE(stratum_rx_stream_init(&stream));
+    stream.recv_timeout_ms = 15000;
+
+    const char *line_buf = NULL;
+    size_t line_len = 0;
+    TEST_ASSERT_TRUE(stratum_rx_stream_read_line(&stream, transport, &line_buf, &line_len, NULL));
+    TEST_ASSERT_EQUAL_STRING("{\"id\":1,\"result\":true}", line_buf);
+
+    stratum_rx_stream_consume_line(&stream, line_len);
+    stratum_rx_stream_free(&stream);
+    esp_transport_destroy(transport);
+}

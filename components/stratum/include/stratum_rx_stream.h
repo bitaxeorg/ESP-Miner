@@ -6,6 +6,9 @@
 #include <stdint.h>
 #include "esp_transport.h"
 
+#define STRATUM_V1_SETUP_RECV_TIMEOUT_MS (30 * 1000)
+#define STRATUM_V1_RECV_TIMEOUT_MS (60 * 3 * 1000)
+
 typedef struct {
     char *json_rpc_buffer;
     char *rx_read_buffer;
@@ -15,6 +18,7 @@ typedef struct {
     size_t suffix_len;
     bool suffix_valid;
     int64_t line_start_us;
+    int recv_timeout_ms;
 } stratum_rx_stream_t;
 
 bool stratum_rx_stream_init(stratum_rx_stream_t *stream);

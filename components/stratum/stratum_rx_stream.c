@@ -408,6 +408,8 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
     rx_line_state_t line = {0};
 
     int nbytes;
+    int max_idle_ms = (stream->recv_timeout_ms > 0) ? stream->recv_timeout_ms : STRATUM_V1_RECV_TIMEOUT_MS;
+    int idle_ms = 0;
 
     char *newline_pos = memchr(stream->json_rpc_buffer, '\n', stream->json_rpc_buffer_len);
     while (newline_pos == NULL) {
@@ -422,9 +424,10 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
         size_t receive_capacity =
             (STRATUM_V1_MAX_JSON_LINE_SIZE + 1U) - stream->json_rpc_buffer_len;
         size_t receive_size = MIN((size_t)RX_READ_BUFFER_SIZE, receive_capacity);
+        int read_timeout_ms = MIN(TRANSPORT_TIMEOUT_MS, max_idle_ms - idle_ms);
 
         nbytes = esp_transport_read(transport, stream->rx_read_buffer, receive_size,
-                                    TRANSPORT_TIMEOUT_MS);
+                                    read_timeout_ms);
         if (nbytes < 0) {
             const char *err_str;
             switch (nbytes) {
@@ -445,6 +448,16 @@ bool stratum_rx_stream_read_line(stratum_rx_stream_t *stream,
             reset_json_rpc_buffer(stream);
             return false;
         }
+        if (nbytes == 0) {
+            idle_ms += read_timeout_ms;
+            if (idle_ms >= max_idle_ms) {
+                ESP_LOGE(TAG, "Error: transport read timed out after %d ms", idle_ms);
+                reset_json_rpc_buffer(stream);
+                return false;
+            }
+            continue;
+        }
+        idle_ms = 0;
         if (nbytes > 0) {
             if (stream->line_start_us == 0) {
                 stream->line_start_us = esp_timer_get_time();
