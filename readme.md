@@ -247,7 +247,7 @@ If multiple devices attempt to use the same hostname, ESP-Miner automatically re
 
 If an administration password is set on the device (`axeosPassword` in settings), authentication is required for all state-changing endpoints (POST, PATCH, PUT, DELETE). If read-only authentication is also enabled (`authReadRequired` set to true), GET endpoints and WebSockets will also require authentication.
 
-Authentication uses standard HTTP Basic Authentication. The username is ignored (so you can pass any username or leave it empty, and use the configured password).
+Authentication uses standard HTTP Basic Authentication. The username is ignored (so you can pass any username or leave it empty, and use the configured password). If you forget your password, hold the physical BOOT button to enable the device's Wi-Fi access point (AP mode), which bypasses authentication for recovery.
 
 #### API examples with authentication:
 

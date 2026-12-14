@@ -376,10 +376,12 @@ components:
         - otaUnlockRemaining
       properties:
         authEnabled:
-          type: number
+          type: integer
+          enum: [0, 1]
           description: Whether authentication is enabled on the device (0=no, 1=yes)
         authReadRequired:
-          type: number
+          type: integer
+          enum: [0, 1]
           description: Whether read-only endpoints require authentication (0=no, 1=yes)
         otaButtonRequired:
           type: integer

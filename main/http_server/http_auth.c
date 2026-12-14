@@ -105,6 +105,9 @@ esp_err_t http_auth_validate(httpd_req_t *req)
         return ESP_OK;
     }
     if (status == AUTH_CHECK_ERROR) {
+        if (req->content_len > 0) {
+            httpd_resp_set_hdr(req, "Connection", "close");
+        }
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Authentication check failed");
         return ESP_FAIL;
     }
@@ -128,6 +131,9 @@ esp_err_t http_auth_validate(httpd_req_t *req)
     if (!is_xhr) {
         httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Requires password\"");
     }
+    if (req->content_len > 0) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+    }
 
     httpd_resp_set_type(req, "text/plain");
 
@@ -146,6 +152,9 @@ esp_err_t http_auth_websocket_validate(httpd_req_t *req)
         return ESP_OK;
     }
     if (status == AUTH_CHECK_ERROR) {
+        if (req->content_len > 0) {
+            httpd_resp_set_hdr(req, "Connection", "close");
+        }
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Authentication check failed");
         return ESP_FAIL;
     }

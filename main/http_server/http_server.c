@@ -497,7 +497,7 @@ static esp_err_t rest_api_wrapper(httpd_req_t * req)
     }
 
     if (http_auth_validate(req) != ESP_OK) {
-        return ESP_OK;
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     esp_err_t (*handler)(httpd_req_t *) = (esp_err_t (*)(httpd_req_t *))req->user_ctx;
@@ -529,7 +529,7 @@ static esp_err_t rest_recovery_handler(httpd_req_t * req)
     }
 
     if (http_auth_validate(req) != ESP_OK) {
-        return ESP_OK;
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     extern const unsigned char recovery_page_start[] asm("_binary_recovery_page_html_start");
@@ -674,7 +674,7 @@ static esp_err_t serve_embedded_file(httpd_req_t * req)
 static esp_err_t web_ui_get_handler(httpd_req_t * req)
 {
     if (http_auth_validate(req) != ESP_OK) {
-        return ESP_OK;
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
@@ -1749,7 +1749,7 @@ static esp_err_t GET_scoreboard(httpd_req_t * req)
 esp_err_t http_404_error_handler(httpd_req_t * req, httpd_err_code_t err)
 {
     if (http_auth_validate(req) != ESP_OK) {
-        return ESP_OK;
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     // Set status
