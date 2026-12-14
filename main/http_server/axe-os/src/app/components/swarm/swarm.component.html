@@ -274,6 +274,7 @@
                   { label: 'Power', name: 'power' },
                   { label: 'Temp', name: 'temp' },
                   { label: 'Pool Diff', name: 'poolDifficulty' },
+                  { label: 'Firmware', name: 'projectName' },
                   { label: 'Version', name: 'version' },
                   ]; track field) {
                   <th class="text-secondary font-medium py-3 px-2">
@@ -353,12 +354,13 @@
                     }
                   </td>
                   <td class="py-3 px-2 text-sm">{{axe.poolDifficulty}}</td>
+                  <td class="py-3 px-2 text-sm">{{axe.projectName || '--'}}</td>
                   <td class="py-3 px-2 text-sm">{{axe.version}}</td>
                   <td class="py-3 px-2">
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        class="btn btn-secondary p-2 text-xs cursor-pointer"
+                        class="btn btn-secondary action-btn text-xs cursor-pointer"
                         appTooltip="Edit"
                         tooltipPosition="top"
                         (click)="edit(axe)">
@@ -366,7 +368,7 @@
                       </button>
                       <button
                         type="button"
-                        class="btn btn-secondary p-2 text-xs cursor-pointer"
+                        class="btn btn-secondary action-btn text-xs cursor-pointer"
                         [appTooltip]="axe.miningPaused ? 'Resume Mining' : 'Pause Mining'"
                         tooltipPosition="top"
                         (click)="postAction(axe, axe.miningPaused ? 'resume' : 'pause')">
@@ -374,7 +376,7 @@
                       </button>
                       <button
                         type="button"
-                        class="btn btn-secondary p-2 text-xs cursor-pointer"
+                        class="btn btn-secondary action-btn text-xs cursor-pointer"
                         appTooltip="Restart"
                         tooltipPosition="top"
                         (click)="postAction(axe, 'restart')">
@@ -382,7 +384,7 @@
                       </button>
                       <button
                         type="button"
-                        class="btn btn-secondary p-2 text-xs cursor-pointer"
+                        class="btn btn-secondary action-btn text-xs cursor-pointer"
                         appTooltip="Identify"
                         tooltipPosition="top"
                         (click)="postAction(axe, 'identify')">
@@ -390,7 +392,7 @@
                       </button>
                       <button
                         type="button"
-                        class="btn btn-secondary p-2 text-xs cursor-pointer hover:bg-red-500 hover:text-white"
+                        class="btn btn-secondary action-btn text-xs cursor-pointer hover:bg-red-500 hover:text-white"
                         appTooltip="Remove"
                         tooltipPosition="top"
                         (click)="remove(axe)">

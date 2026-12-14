@@ -249,4 +249,59 @@ describe('SwarmComponent', () => {
       expect(successSpy).not.toHaveBeenCalled();
     });
   });
+
+  it('should render Firmware column before Version and square action buttons in table view', () => {
+    component.gridView = false;
+    component.swarm = [
+      {
+        address: '192.168.1.100',
+        connectionAddress: '192.168.1.100',
+        ASICModel: 'BM1366',
+        deviceModel: 'Ultra',
+        swarmColor: 'purple',
+        asicCount: 1,
+        hashRate: 500e9,
+        sharesAccepted: 100,
+        sharesRejected: 1,
+        bestDiff: 1000,
+        bestSessionDiff: 500,
+        power: 15,
+        temp: 55,
+        projectName: 'esp-miner',
+        version: 'v2.13.0',
+        uptimeSeconds: 3600,
+        poolDifficulty: 1000
+      },
+      {
+        address: '192.168.1.101',
+        connectionAddress: '192.168.1.101',
+        ASICModel: 'BM1366',
+        deviceModel: 'Ultra',
+        swarmColor: 'purple',
+        asicCount: 1,
+        hashRate: 500e9,
+        sharesAccepted: 100,
+        sharesRejected: 1,
+        bestDiff: 1000,
+        bestSessionDiff: 500,
+        power: 15,
+        temp: 55,
+        version: 'v2.12.0',
+        uptimeSeconds: 3600,
+        poolDifficulty: 1000
+      }
+    ];
+    fixture.detectChanges();
+
+    const headers = Array.from<HTMLTableCellElement>(fixture.nativeElement.querySelectorAll('table thead th')).map(th => th.textContent?.trim());
+    const firmwareIdx = headers.indexOf('Firmware');
+    const versionIdx = headers.indexOf('Version');
+    expect(firmwareIdx).toBeGreaterThan(-1);
+    expect(firmwareIdx).toBeLessThan(versionIdx);
+
+    const rows = fixture.nativeElement.querySelectorAll('table tbody tr');
+    expect(rows[0].querySelectorAll('td')[firmwareIdx].textContent.trim()).toBe('esp-miner');
+    expect(rows[1].querySelectorAll('td')[firmwareIdx].textContent.trim()).toBe('--');
+    expect(rows[0].querySelectorAll('button.action-btn').length).toBe(5);
+  });
 });

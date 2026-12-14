@@ -40,6 +40,7 @@ typedef struct PoolConfig
 
 typedef struct {
     const esp_partition_t *part;
+    char projectName[32];
     char version[32];
     char compileDate[16];
     char compileTime[16];
