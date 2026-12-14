@@ -659,17 +659,20 @@ char *nvs_config_get_string_indexed(NvsConfigKey key, int index)
     return result;
 }
 
-void nvs_config_set_string(NvsConfigKey key, const char *value)
+bool nvs_config_set_string(NvsConfigKey key, const char *value)
 {
     Settings *setting = nvs_config_get_settings(key);
-    if (!setting || setting->type != TYPE_STR || !value) return;
+    if (!setting || setting->type != TYPE_STR || !value) return false;
 
     const char *final_val = value;
     char hashed_hex[65] = {0};
 
     if (key == NVS_CONFIG_AXEOS_PASSWORD && strlen(value) > 0) {
         unsigned char hash[32];
-        sha256_bin((const uint8_t *)value, strlen(value), hash);
+        if (!sha256_bin((const uint8_t *)value, strlen(value), hash)) {
+            ESP_LOGE(TAG, "Failed to hash AxeOS password; retaining existing credentials");
+            return false;
+        }
         bin2hex(hash, 32, hashed_hex, sizeof(hashed_hex));
         final_val = hashed_hex;
     }
@@ -680,7 +683,7 @@ void nvs_config_set_string(NvsConfigKey key, const char *value)
     if (setting->value[0].str && strcmp(setting->value[0].str, final_val) == 0 && setting->is_set) {
         xSemaphoreGive(nvs_cache_mutex);
         xSemaphoreGive(nvs_update_mutex);
-        return;
+        return true;
     }
     xSemaphoreGive(nvs_cache_mutex);
 
@@ -688,7 +691,7 @@ void nvs_config_set_string(NvsConfigKey key, const char *value)
     if (!new_str) {
         ESP_LOGE(TAG, "Failed to allocate memory for string cache update");
         xSemaphoreGive(nvs_update_mutex);
-        return;
+        return false;
     }
 
     char *queue_str = strdup(final_val);
@@ -696,7 +699,7 @@ void nvs_config_set_string(NvsConfigKey key, const char *value)
         ESP_LOGE(TAG, "Failed to allocate memory for string queue update");
         free(new_str);
         xSemaphoreGive(nvs_update_mutex);
-        return;
+        return false;
     }
 
     xSemaphoreTake(nvs_cache_mutex, portMAX_DELAY);
@@ -710,6 +713,7 @@ void nvs_config_set_string(NvsConfigKey key, const char *value)
     xQueueSend(nvs_save_queue, &update, portMAX_DELAY);
 
     xSemaphoreGive(nvs_update_mutex);
+    return true;
 }
 
 void nvs_config_set_string_indexed(NvsConfigKey key, int index, const char *value)

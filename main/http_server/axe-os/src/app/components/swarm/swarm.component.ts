@@ -1,4 +1,5 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
+import { REQUEST_TIMEOUT_MS } from 'src/app/services/auth.interceptor';
 import { isFrequencyLow } from 'src/app/utils/common-functions';
 import { Component, OnDestroy, OnInit, ViewChild, HostListener } from '@angular/core';
 import { AbstractControl, FormBuilder, FormGroup, Validators, FormControl, ValidationErrors, FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -486,10 +487,16 @@ private isIpAddress(value: string): boolean {
     if (action === 'restart' && !confirm('Are you sure you want to restart the device?')) {
       return;
     }
-    this.httpClient.post(`http://${device.connectionAddress}/api/system/${action}`, {}, { responseType: 'text' }).pipe(
-      timeout(800),
+    this.httpClient.post(`http://${device.connectionAddress}/api/system/${action}`, {}, {
+      responseType: 'text',
+      context: new HttpContext().set(REQUEST_TIMEOUT_MS, 800)
+    }).pipe(
       catchError(error => {
-        if ((action === 'restart' || action === 'identify') && (error.status === 200 || error.status === 0 || error.name === 'HttpErrorResponse' || error.statusText === 'Unknown Error')) {
+        if (error.status === 401) {
+          this.toastr.error('Password required', `Device at ${this.getDeviceDisplayName(device)}`);
+          return of(null);
+        }
+        if ((action === 'restart' || action === 'identify') && (error.status === 200 || error.status === 0)) {
           if (action === 'restart') {
             return of('System will restart shortly');
           } else {

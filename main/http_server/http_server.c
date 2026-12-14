@@ -898,7 +898,11 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 } else {
                     const size_t str_value_len = strlen(item->valuestring);
                     if ((str_value_len < setting->min) || (str_value_len > setting->max)) {
-                        ESP_LOGW(TAG, "Value '%s' for '%s' is out of length (%d-%d)", item->valuestring, setting->rest_name, setting->min, setting->max);
+                        if (key == NVS_CONFIG_AXEOS_PASSWORD || key == NVS_CONFIG_WIFI_PASS) {
+                            ESP_LOGW(TAG, "Value for '%s' is out of length (%d-%d)", setting->rest_name, setting->min, setting->max);
+                        } else {
+                            ESP_LOGW(TAG, "Value '%s' for '%s' is out of length (%d-%d)", item->valuestring, setting->rest_name, setting->min, setting->max);
+                        }
                         result = false;
                     }
                 }
@@ -988,6 +992,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
     }
 
     if (result) {
+        bool auth_settings_changed = false;
         // update NVS (if result is okay) and clean up    
         for (NvsConfigKey key = 0; key < NVS_CONFIG_COUNT; key++) {
             Settings *setting = nvs_config_get_settings(key);
@@ -1006,9 +1011,12 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                         char normalized_hostname[64];
                         strlcpy(normalized_hostname, item->valuestring, sizeof(normalized_hostname));
                         normalize_hostname(normalized_hostname, sizeof(normalized_hostname));
-                        nvs_config_set_string(key, normalized_hostname);
-                        update_mdns_hostname(normalized_hostname, GLOBAL_STATE);
-                        ESP_LOGI(TAG, "Updated hostname to: %s", normalized_hostname);
+                        if (!nvs_config_set_string(key, normalized_hostname)) {
+                            result = false;
+                        } else {
+                            update_mdns_hostname(normalized_hostname, GLOBAL_STATE);
+                            ESP_LOGI(TAG, "Updated hostname to: %s", normalized_hostname);
+                        }
                     }
                     else if ((key == NVS_CONFIG_AXEOS_PASSWORD || key == NVS_CONFIG_WIFI_PASS) &&
                              strcmp(item->valuestring, "*****") == 0)
@@ -1017,7 +1025,11 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                     }
                     else
                     {
-                        nvs_config_set_string(key, item->valuestring);
+                        if (!nvs_config_set_string(key, item->valuestring)) {
+                            result = false;
+                        } else if (key == NVS_CONFIG_AXEOS_PASSWORD) {
+                            auth_settings_changed = true;
+                        }
                     }
 
                     break;
@@ -1036,6 +1048,10 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                         !nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED)) {
                         ota_security_lock();
                     }
+                    if (key == NVS_CONFIG_AUTH_READ_REQUIRED &&
+                        enable != nvs_config_get_bool(NVS_CONFIG_AUTH_READ_REQUIRED)) {
+                        auth_settings_changed = true;
+                    }
                     nvs_config_set_bool(key, enable);
                     break;
                 }
@@ -1043,6 +1059,10 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                     nvs_config_set_float(key, (float)item->valuedouble);
                     break;
             }
+        }
+
+        if (auth_settings_changed) {
+            websocket_close_all_clients();
         }
 
         bool pool_reconnect_required[MAX_POOLS] = {false};

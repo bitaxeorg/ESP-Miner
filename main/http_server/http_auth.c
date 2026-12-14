@@ -11,34 +11,49 @@
 
 static const char *TAG = "http_auth";
 
-static bool is_auth_required(httpd_req_t *req)
+typedef enum {
+    AUTH_CHECK_NOT_REQUIRED,
+    AUTH_CHECK_REQUIRED,
+    AUTH_CHECK_ERROR
+} auth_check_status_t;
+
+static auth_check_status_t check_auth_required(httpd_req_t *req, char **stored_hash_out)
 {
-    // 1. If no password is set, auth is disabled globally
+    *stored_hash_out = NULL;
+
+    // 1. Fetch configured password hash once; fail closed on lookup/allocation failure
     char *password = nvs_config_get_string(NVS_CONFIG_AXEOS_PASSWORD);
-    if (!password || strlen(password) == 0) {
-        if (password) free(password);
-        return false;
+    if (!password) {
+        ESP_LOGE(TAG, "Failed to retrieve auth password hash from NVS");
+        return AUTH_CHECK_ERROR;
     }
-    free(password);
+    if (password[0] == '\0') {
+        free(password);
+        return AUTH_CHECK_NOT_REQUIRED;
+    }
 
     // 2. AP Mode enabled via physical button proves ownership and bypasses all auth (grandma-proof)
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
     if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button) {
-        return false;
+        free(password);
+        return AUTH_CHECK_NOT_REQUIRED;
     }
 
     // 3. For OPTIONS requests (CORS preflight), bypass auth
     if (req->method == HTTP_OPTIONS) {
-        return false;
+        free(password);
+        return AUTH_CHECK_NOT_REQUIRED;
     }
 
     // 4. For GET requests, check if read-only auth is optionally enabled
-    if (req->method == HTTP_GET) {
-        return nvs_config_get_bool(NVS_CONFIG_AUTH_READ_REQUIRED);
+    if (req->method == HTTP_GET && !nvs_config_get_bool(NVS_CONFIG_AUTH_READ_REQUIRED)) {
+        free(password);
+        return AUTH_CHECK_NOT_REQUIRED;
     }
 
-    // 5. All other methods (POST, PATCH, PUT, DELETE) require auth
-    return true;
+    // 5. All other requests require auth; caller frees stored_hash_out
+    *stored_hash_out = password;
+    return AUTH_CHECK_REQUIRED;
 }
 
 static bool ct_hash_equals(const char *a, const char *b)
@@ -54,23 +69,16 @@ static bool ct_hash_equals(const char *a, const char *b)
 }
 
 // TODO(security): Passwords are stored as unsalted SHA-256 in NVS and passed via HTTP Basic / WS query param on LAN HTTP.
-static esp_err_t check_creds(const char *encoded_creds)
+static esp_err_t check_creds(const char *encoded_creds, const char *stored_hash)
 {
-    if (!encoded_creds || strlen(encoded_creds) == 0) {
+    if (!encoded_creds || encoded_creds[0] == '\0' || !stored_hash) {
         return ESP_FAIL;
-    }
-
-    char *stored_hash = nvs_config_get_string(NVS_CONFIG_AXEOS_PASSWORD);
-    if (!stored_hash || strlen(stored_hash) == 0) {
-        free(stored_hash);
-        return ESP_OK; // No password set
     }
 
     unsigned char decoded[256] = {0};
     size_t decoded_len = 0;
     if (mbedtls_base64_decode(decoded, sizeof(decoded) - 1, &decoded_len,
                               (const unsigned char *)encoded_creds, strlen(encoded_creds)) != 0) {
-        free(stored_hash);
         return ESP_FAIL;
     }
     decoded[decoded_len] = '\0';
@@ -79,30 +87,38 @@ static esp_err_t check_creds(const char *encoded_creds)
     const char *password = colon ? (colon + 1) : (const char *)decoded;
 
     unsigned char hash[32];
-    sha256_bin((const uint8_t *)password, strlen(password), hash);
+    if (!sha256_bin((const uint8_t *)password, strlen(password), hash)) {
+        ESP_LOGE(TAG, "Failed to compute SHA-256 for submitted credentials");
+        return ESP_FAIL;
+    }
     char hashed_hex[65];
     bin2hex(hash, 32, hashed_hex, sizeof(hashed_hex));
 
-    esp_err_t auth_result = ct_hash_equals(hashed_hex, stored_hash) ? ESP_OK : ESP_FAIL;
-
-    free(stored_hash);
-    return auth_result;
+    return ct_hash_equals(hashed_hex, stored_hash) ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t http_auth_validate(httpd_req_t *req)
 {
-    if (!is_auth_required(req)) {
+    char *stored_hash = NULL;
+    auth_check_status_t status = check_auth_required(req, &stored_hash);
+    if (status == AUTH_CHECK_NOT_REQUIRED) {
         return ESP_OK;
+    }
+    if (status == AUTH_CHECK_ERROR) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Authentication check failed");
+        return ESP_FAIL;
     }
 
     char auth_header[256] = {0};
     if (httpd_req_get_hdr_value_str(req, "Authorization", auth_header, sizeof(auth_header)) == ESP_OK) {
         if (strncmp(auth_header, "Basic ", 6) == 0) {
-            if (check_creds(auth_header + 6) == ESP_OK) {
+            if (check_creds(auth_header + 6, stored_hash) == ESP_OK) {
+                free(stored_hash);
                 return ESP_OK;
             }
         }
     }
+    free(stored_hash);
 
     // Omit WWW-Authenticate for XHR requests from Axe-OS so the browser's native
     // Basic Auth popup does not conflict with the Web UI's login modal.
@@ -124,15 +140,22 @@ esp_err_t http_auth_validate(httpd_req_t *req)
 
 esp_err_t http_auth_websocket_validate(httpd_req_t *req)
 {
-    if (!is_auth_required(req)) {
+    char *stored_hash = NULL;
+    auth_check_status_t status = check_auth_required(req, &stored_hash);
+    if (status == AUTH_CHECK_NOT_REQUIRED) {
         return ESP_OK;
+    }
+    if (status == AUTH_CHECK_ERROR) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Authentication check failed");
+        return ESP_FAIL;
     }
 
     // 1. Check HTTP Authorization header (automatically sent by browsers after Basic Auth)
     char auth_header[256] = {0};
     if (httpd_req_get_hdr_value_str(req, "Authorization", auth_header, sizeof(auth_header)) == ESP_OK) {
         if (strncmp(auth_header, "Basic ", 6) == 0) {
-            if (check_creds(auth_header + 6) == ESP_OK) {
+            if (check_creds(auth_header + 6, stored_hash) == ESP_OK) {
+                free(stored_hash);
                 return ESP_OK;
             }
         }
@@ -146,15 +169,17 @@ esp_err_t http_auth_websocket_validate(httpd_req_t *req)
             if (httpd_req_get_url_query_str(req, query_buf, query_len) == ESP_OK) {
                 char auth_val_enc[256] = {0};
                 if (httpd_query_key_value(query_buf, "auth", auth_val_enc, sizeof(auth_val_enc)) == ESP_OK) {
-                    if (check_creds(auth_val_enc) == ESP_OK) {
+                    if (check_creds(auth_val_enc, stored_hash) == ESP_OK) {
                         free(query_buf);
+                        free(stored_hash);
                         return ESP_OK;
                     }
                     if (strchr(auth_val_enc, '%') != NULL) {
                         char auth_val[256] = {0};
                         url_decode(auth_val, auth_val_enc);
-                        if (check_creds(auth_val) == ESP_OK) {
+                        if (check_creds(auth_val, stored_hash) == ESP_OK) {
                             free(query_buf);
+                            free(stored_hash);
                             return ESP_OK;
                         }
                     }
@@ -164,7 +189,9 @@ esp_err_t http_auth_websocket_validate(httpd_req_t *req)
         }
     }
 
+    free(stored_hash);
     ESP_LOGW(TAG, "WebSocket connection rejected: unauthorized");
-    return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+    httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+    return ESP_FAIL;
 }
 

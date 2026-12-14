@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { Component, Input, OnInit } from '@angular/core';
-import { FormBuilder, FormGroup, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { AbstractControl, FormBuilder, FormGroup, ValidationErrors, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ToastrService } from 'ngx-toastr';
 import { finalize } from 'rxjs/operators';
 import { BehaviorSubject, Observable } from 'rxjs';
@@ -56,8 +56,25 @@ export class NetworkEditComponent implements OnInit {
           ssid: [info.ssid, [Validators.required]],
           wifiPass: ['*****'],
           useNTP: [info.useNTP],
-          axeosPassword: [this.authEnabled ? '*****' : ''],
-          authReadRequired: [info.authReadRequired === 1]
+          axeosPassword: [this.authEnabled ? '*****' : '', [this.axeosPasswordValidator]],
+          authReadRequired: [{ value: this.authEnabled && info.authReadRequired === 1, disabled: !this.authEnabled }]
+        });
+        this.form.get('axeosPassword')?.valueChanges.subscribe((value: string | null) => {
+          const readControl = this.form.get('authReadRequired');
+          if (!readControl) return;
+          const hasPassword = (value ?? '').length > 0;
+          if (hasPassword) {
+            if (readControl.disabled) {
+              readControl.enable({ emitEvent: false });
+            }
+          } else {
+            if (readControl.value) {
+              readControl.setValue(false, { emitEvent: false });
+            }
+            if (readControl.enabled) {
+              readControl.disable({ emitEvent: false });
+            }
+          }
         });
         this.formSubject.next(this.form);
       });
@@ -82,6 +99,9 @@ export class NetworkEditComponent implements OnInit {
       delete form.axeosPassword;
     }
     const submittedPassword: string | undefined = form.axeosPassword;
+    if (submittedPassword === '') {
+      form.authReadRequired = false;
+    }
 
     // Trim SSID to remove any leading/trailing whitespace
     if (form.ssid) {
@@ -222,6 +242,21 @@ export class NetworkEditComponent implements OnInit {
         }
       });
   }
+
+  private axeosPasswordValidator = (control: AbstractControl): ValidationErrors | null => {
+    const value = control.value ?? '';
+    if (typeof value !== 'string' || value.length === 0) {
+      return null;
+    }
+    if (control.dirty && value === '*****') {
+      return { reservedPlaceholder: true };
+    }
+    const byteLength = new TextEncoder().encode(value).length;
+    if (byteLength > 64) {
+      return { maxBytes: { max: 64, actual: byteLength } };
+    }
+    return null;
+  };
 
   get noRestartFields(): string[] {
     return [

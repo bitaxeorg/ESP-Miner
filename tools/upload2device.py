@@ -79,11 +79,17 @@ def _iter_ips(args: argparse.Namespace) -> Iterable[str]:
                     yield ip
 
 
+def _make_auth(password: str | None) -> tuple[bytes, bytes] | None:
+    if not password:
+        return None
+    return (b"admin", password.encode("utf-8"))
+
+
 def _upload_binary(ip: str, bin_path: pathlib.Path, endpoint: str, password: str | None = None) -> bool:
     """Upload *bin_path* to *ip* at *endpoint*. Return True on HTTP 200."""
     url = f"http://{ip}{endpoint}"
     try:
-        auth = ("admin", password) if password else None
+        auth = _make_auth(password)
         with open(bin_path, "rb") as f:
             resp = requests.post(url, data=f, headers=_HEADERS, timeout=120, auth=auth)
         if resp.status_code == 200:
@@ -103,7 +109,7 @@ def _upload_binary(ip: str, bin_path: pathlib.Path, endpoint: str, password: str
 def _verify_auth(ip: str, password: str | None = None) -> bool:
     """Send a lightweight PATCH request to verify authentication before uploading large binaries."""
     url = f"http://{ip}/api/system"
-    auth = ("admin", password) if password else None
+    auth = _make_auth(password)
     try:
         resp = requests.patch(url, json={}, timeout=10, auth=auth)
         if resp.status_code == 401:
@@ -223,6 +229,9 @@ def main(argv: List[str] | None = None) -> None:
         sys.exit(1)
 
     password = args.password or os.environ.get("AXEOS_PASSWORD")
+    if password is not None and len(password.encode("utf-8")) > 64:
+        print("Error: Password must be at most 64 UTF-8 bytes.", file=sys.stderr)
+        sys.exit(1)
 
     overall_success = True
     for ip in ips:

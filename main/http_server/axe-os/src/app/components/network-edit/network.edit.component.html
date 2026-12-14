@@ -63,7 +63,7 @@
         <label for="axeosPassword" class="w-full md:w-2/12 font-medium">
           <tooltip-text-icon
             text="AxeOS Password"
-            tooltip="Protect configuration changes with a password. Clear the field and save to disable authentication"
+            tooltip="Protect configuration changes with a password (max 64 bytes). Leave username empty if prompted by your browser. Clear the field and save to disable authentication"
           />
         </label>
         <div class="w-full md:w-10/12">
@@ -81,11 +81,22 @@
               </span>
             }
           </div>
+          @if (form.get('axeosPassword')?.hasError('maxBytes')) {
+            <small class="text-red-500 block mt-1">
+              Password must be at most 64 bytes ({{ form.get('axeosPassword')?.getError('maxBytes').actual }} bytes entered).
+            </small>
+          }
+          @if (form.get('axeosPassword')?.hasError('reservedPlaceholder')) {
+            <small class="text-red-500 block mt-1">
+              "*****" is reserved as a masked placeholder and cannot be used as a password.
+            </small>
+          }
         </div>
       </div>
 
       <div class="flex flex-col md:flex-row md:items-center mb-4 gap-2">
-        <label for="authReadRequired" class="w-full md:w-2/12 font-medium cursor-pointer select-none">Require Auth for Read-Only</label>
+        <label for="authReadRequired" class="w-full md:w-2/12 font-medium cursor-pointer select-none"
+          [class.opacity-50]="form.get('authReadRequired')?.disabled">Require Auth for Read-Only</label>
         <div class="w-full md:w-10/12 flex items-center">
           <app-checkbox name="authReadRequired" formControlName="authReadRequired" inputId="authReadRequired" [binary]="true"></app-checkbox>
         </div>
