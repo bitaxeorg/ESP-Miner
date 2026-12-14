@@ -205,10 +205,11 @@
     <table class="w-full">
       <thead>
         <tr>
-          <th class="text-secondary font-medium pb-2 text-left w-1/4">Partition</th>
-          <th class="text-secondary font-medium pb-2 text-left w-1/4">Version</th>
-          <th class="text-secondary font-medium pb-2 text-left w-1/4">Build time</th>
-          <th class="text-secondary font-medium pb-2 text-left w-1/4">Space</th>
+          <th class="text-secondary font-medium pb-2 text-left w-1/5">Partition</th>
+          <th class="text-secondary font-medium pb-2 text-left w-1/5">Firmware</th>
+          <th class="text-secondary font-medium pb-2 text-left w-1/5">Version</th>
+          <th class="text-secondary font-medium pb-2 text-left w-1/5">Build time</th>
+          <th class="text-secondary font-medium pb-2 text-left w-1/5">Space</th>
           <th class="text-secondary font-medium pb-2 text-left">Actions</th>
         </tr>
       </thead>
@@ -221,6 +222,9 @@
               @if (partition.isCurrent) {
                 <span class="ml-2 px-2 py-0.5 text-xs font-semibold rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">Active</span>
               }
+            </td>
+            <td class="font-mono">
+              {{ partition.projectName || 'N/A' }}
             </td>
             <td class="font-mono">
               {{ partition.version || 'N/A' }}

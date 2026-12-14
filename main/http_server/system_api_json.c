@@ -4,6 +4,7 @@
 #include "esp_partition.h"
 #include "esp_wifi.h"
 #include "esp_ota_ops.h"
+#include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "global_state.h"
@@ -132,6 +133,8 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     if (!doc || !root || !g) return;
 
     // Versions
+    const esp_app_desc_t *app_desc = esp_app_get_description();
+    yyjson_mut_obj_add_str(doc, root, "projectName", (app_desc && app_desc->project_name[0] != '\0') ? app_desc->project_name : "Unknown");
     yyjson_mut_obj_add_str(doc, root, "version", g->SYSTEM_MODULE.version ? g->SYSTEM_MODULE.version : "Unknown");
     yyjson_mut_obj_add_str(doc, root, "axeOSVersion", g->SYSTEM_MODULE.axeOSVersion ? g->SYSTEM_MODULE.axeOSVersion : "Unknown");
     yyjson_mut_obj_add_str(doc, root, "idfVersion", esp_get_idf_version());
@@ -346,6 +349,7 @@ static void system_api_add_partitions(yyjson_mut_doc *doc, yyjson_mut_val *root,
         yyjson_mut_obj_add_bool(doc, p_obj, "isFactory", cp->part->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY);
 
         if (cp->version[0] != '\0') {
+            yyjson_mut_obj_add_strcpy(doc, p_obj, "projectName", cp->projectName);
             yyjson_mut_obj_add_strcpy(doc, p_obj, "version", cp->version);
             yyjson_mut_obj_add_strcpy(doc, p_obj, "compileDate", cp->compileDate);
             yyjson_mut_obj_add_strcpy(doc, p_obj, "compileTime", cp->compileTime);
@@ -355,6 +359,7 @@ static void system_api_add_partitions(yyjson_mut_doc *doc, yyjson_mut_val *root,
                 yyjson_mut_obj_add_null(doc, p_obj, "usagePercent");
             }
         } else {
+            yyjson_mut_obj_add_null(doc, p_obj, "projectName");
             yyjson_mut_obj_add_null(doc, p_obj, "version");
             yyjson_mut_obj_add_null(doc, p_obj, "compileDate");
             yyjson_mut_obj_add_null(doc, p_obj, "compileTime");

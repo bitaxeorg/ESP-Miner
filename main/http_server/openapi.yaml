@@ -211,6 +211,10 @@ components:
         label:
           type: string
           description: Partition label (e.g., ota_0, ota_1, factory)
+        projectName:
+          type: string
+          nullable: true
+          description: Project/firmware name on this partition (e.g., esp-miner)
         version:
           type: string
           nullable: true
@@ -348,6 +352,7 @@ components:
         - temp2
         - uptimeSeconds
         - useNTP
+        - projectName
         - version
         - axeOSVersion
         - voltage
@@ -701,6 +706,9 @@ components:
         useFallbackStratum:
           type: integer
           description: Whether fallback stratum is selected as primary preference (0=no, 1=yes)
+        projectName:
+          type: string
+          description: Project/firmware name of the running image (e.g., esp-miner)
         version:
           type: string
           description: Firmware version
