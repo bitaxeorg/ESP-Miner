@@ -543,6 +543,7 @@ private isIpAddress(value: string): boolean {
       vrTemp: 0,
       bestDiff: 0,
       bestSessionDiff: 0,
+      projectName: existingDevice?.['projectName'] || '',
       version: '',
       uptimeSeconds: 0,
       poolDifficulty: 0,
@@ -598,7 +599,7 @@ private isIpAddress(value: string): boolean {
       let comparison = 0;
       const aVal = a[this.selectedSort.sortField];
       const bVal = b[this.selectedSort.sortField];
-      const fieldType = typeof aVal;
+      const fieldType = typeof (aVal ?? bVal);
 
       if (this.selectedSort.sortField === 'address') {
         const aValue = aVal || '';
@@ -750,6 +751,8 @@ private isIpAddress(value: string): boolean {
       { label: 'Temp', value: { sortField: 'temp', sortDirection: 'asc' } },
       { label: 'Pool Diff', value: { sortField: 'poolDifficulty', sortDirection: 'desc' } },
       { label: 'Pool Diff', value: { sortField: 'poolDifficulty', sortDirection: 'asc' } },
+      { label: 'Firmware', value: { sortField: 'projectName', sortDirection: 'desc' } },
+      { label: 'Firmware', value: { sortField: 'projectName', sortDirection: 'asc' } },
       { label: 'Version', value: { sortField: 'version', sortDirection: 'desc' } },
       { label: 'Version', value: { sortField: 'version', sortDirection: 'asc' } },
     ];
@@ -771,6 +774,7 @@ return this.swarm.filter(axe =>
       this.getDeviceDisplayName(axe).toLowerCase().includes(filter) ||
       (axe.ASICModel || '').toLowerCase().includes(filter) ||
       (axe.deviceModel || '').toLowerCase().includes(filter) ||
+      (axe['projectName'] || '').toLowerCase().includes(filter) ||
       (axe.address || '').toLowerCase().includes(filter)
     );
   }
