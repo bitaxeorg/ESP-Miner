@@ -521,7 +521,17 @@ esp_err_t nvs_config_init(void)
                                 break;
                             }
                             free(buf);
+                        } else {
+                            ret = ESP_ERR_NO_MEM;
                         }
+                    }
+
+                    if (key == NVS_CONFIG_AXEOS_PASSWORD &&
+                        ret != ESP_ERR_NVS_NOT_FOUND &&
+                        !(ret == ESP_OK && len <= 1)) {
+                        ESP_LOGE(TAG, "Failed to load AxeOS password from NVS: %s", esp_err_to_name(ret));
+                        setting->value[idx].str = NULL;
+                        break;
                     }
 
                     const char *def = setting->default_value.str ? setting->default_value.str : "";

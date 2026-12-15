@@ -67,13 +67,8 @@ export class NetworkEditComponent implements OnInit {
             if (readControl.disabled) {
               readControl.enable({ emitEvent: false });
             }
-          } else {
-            if (readControl.value) {
-              readControl.setValue(false, { emitEvent: false });
-            }
-            if (readControl.enabled) {
-              readControl.disable({ emitEvent: false });
-            }
+          } else if (readControl.enabled) {
+            readControl.disable({ emitEvent: false });
           }
         });
         this.formSubject.next(this.form);
@@ -117,10 +112,14 @@ export class NetworkEditComponent implements OnInit {
              if (submittedPassword.length > 0) {
                this.authEnabled = true;
                this.authService.setCredentials(targetHost, this.authService.encodeBasicToken(submittedPassword));
-               this.form.patchValue({ axeosPassword: '*****' }, { emitEvent: false });
+               const passControl = this.form.get('axeosPassword');
+               passControl?.markAsPristine();
+               passControl?.setValue('*****', { emitEvent: false });
+               passControl?.updateValueAndValidity({ emitEvent: false });
              } else {
                this.authEnabled = false;
                this.authService.clearCredentials(targetHost);
+               this.form.get('authReadRequired')?.setValue(false, { emitEvent: false });
              }
              this.showAxeosPassword = false;
            }
