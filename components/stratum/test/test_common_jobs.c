@@ -43,7 +43,7 @@ TEST_CASE("standard jobs copy header fields and submission metadata",
         .type = JOB_TYPE_SV2_STANDARD, .job_id = "standard",
         .version = 0x20000004, .version_mask = 0x1fffe000,
         .ntime = 0x64658bd8, .nbits = 0x1705dd01,
-        .pool_id = 255, .extranonce2_len = 255,
+        .pool_id = 255, .target_id = 42, .extranonce2_len = 255,
     };
     diff_to_target(16.0, source.pool_target);
     memset(source.prev_hash, 0x5a, sizeof(source.prev_hash));
@@ -57,6 +57,7 @@ TEST_CASE("standard jobs copy header fields and submission metadata",
     TEST_ASSERT_EQUAL_UINT32(0, job.starting_nonce);
     TEST_ASSERT_EQUAL_MEMORY(source.pool_target, job.pool_target, 32);
     TEST_ASSERT_EQUAL_UINT8(255, job.pool_id);
+    TEST_ASSERT_EQUAL_UINT8(42, job.target_id);
     TEST_ASSERT_EQUAL(JOB_TYPE_SV2_STANDARD, job.source_type);
     TEST_ASSERT_EQUAL_STRING("", job.extranonce2);
     TEST_ASSERT_EQUAL_MEMORY(source.prev_hash, job.prev_hash, 32);

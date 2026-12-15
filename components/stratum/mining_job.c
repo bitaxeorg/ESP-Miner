@@ -15,6 +15,7 @@ bool mining_build_asic_job(const miner_job_t *source, uint64_t extranonce2,
         .ntime = source->ntime,
         .nbits = source->nbits,
         .pool_id = source->pool_id,
+        .target_id = source->target_id,
         .source_type = source->type,
         .unallocated_reward_sats = source->unallocated_reward_sats,
     };
