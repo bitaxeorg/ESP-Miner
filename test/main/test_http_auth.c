@@ -202,6 +202,11 @@ TEST_CASE("NVS lookup failure fails closed with 500", "[http_auth]")
     TEST_ASSERT_EQUAL(ESP_FAIL, http_auth_validate(&req));
     TEST_ASSERT_EQUAL(HTTPD_500_INTERNAL_SERVER_ERROR, s_last_err_code);
     TEST_ASSERT_EQUAL_STRING("close", s_last_conn_hdr);
+
+    /* Physical button AP mode still allows recovery even when NVS lookup fails */
+    s_global_state.SYSTEM_MODULE.ap_enabled = true;
+    s_global_state.SYSTEM_MODULE.ap_enabled_by_button = true;
+    TEST_ASSERT_EQUAL(ESP_OK, http_auth_validate(&req));
 }
 
 TEST_CASE("Configured password enforces Basic Auth and XHR/Connection headers", "[http_auth]")

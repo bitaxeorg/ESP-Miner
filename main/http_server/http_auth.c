@@ -21,26 +21,24 @@ static auth_check_status_t check_auth_required(httpd_req_t *req, char **stored_h
 {
     *stored_hash_out = NULL;
 
-    // 1. Fetch configured password hash once; fail closed on lookup/allocation failure
+    // 1. AP Mode enabled via physical button proves ownership and bypasses all auth (grandma-proof)
+    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
+    if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button) {
+        return AUTH_CHECK_NOT_REQUIRED;
+    }
+
+    // 2. For OPTIONS requests (CORS preflight), bypass auth
+    if (req->method == HTTP_OPTIONS) {
+        return AUTH_CHECK_NOT_REQUIRED;
+    }
+
+    // 3. Fetch configured password hash once; fail closed on lookup/allocation failure
     char *password = nvs_config_get_string(NVS_CONFIG_AXEOS_PASSWORD);
     if (!password) {
         ESP_LOGE(TAG, "Failed to retrieve auth password hash from NVS");
         return AUTH_CHECK_ERROR;
     }
     if (password[0] == '\0') {
-        free(password);
-        return AUTH_CHECK_NOT_REQUIRED;
-    }
-
-    // 2. AP Mode enabled via physical button proves ownership and bypasses all auth (grandma-proof)
-    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
-    if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button) {
-        free(password);
-        return AUTH_CHECK_NOT_REQUIRED;
-    }
-
-    // 3. For OPTIONS requests (CORS preflight), bypass auth
-    if (req->method == HTTP_OPTIONS) {
         free(password);
         return AUTH_CHECK_NOT_REQUIRED;
     }
