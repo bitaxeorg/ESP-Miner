@@ -453,9 +453,7 @@ static void event_handler(void * arg, esp_event_base_t event_base, int32_t event
 
             ESP_LOGI(TAG, "Could not connect to '%.*s' [rssi %d]: reason %d", event->ssid_len, event->ssid, event->rssi, event->reason);
             if (clients_connected_to_ap > 0) {
-                ESP_LOGI(TAG, "Client(s) connected to AP, not retrying...");
-                snprintf(GLOBAL_STATE->SYSTEM_MODULE.wifi_status, sizeof(GLOBAL_STATE->SYSTEM_MODULE.wifi_status), "Config AP connected!");
-                return;
+                ESP_LOGI(TAG, "%d client(s) on the config AP; retrying anyway", clients_connected_to_ap);
             }
 
             GLOBAL_STATE->SYSTEM_MODULE.is_connected = false;
