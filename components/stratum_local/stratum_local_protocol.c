@@ -49,7 +49,17 @@ static bool read_compact_size(const uint8_t *buf, size_t len, size_t *offset, ui
 static bool validate_template_vouts(const uint8_t *vouts, size_t vouts_len,
                                     uint16_t vout_count, uint64_t *out_sum_sats)
 {
-    if (!vouts || vouts_len == 0 || vout_count == 0 || !out_sum_sats) {
+    if (!out_sum_sats) {
+        return false;
+    }
+    if (vout_count == 0) {
+        if (vouts_len != 0) {
+            return false;
+        }
+        *out_sum_sats = 0;
+        return true;
+    }
+    if (!vouts || vouts_len == 0) {
         return false;
     }
 
@@ -276,9 +286,8 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
     }
 
     // Pointer section (6 pointers at ptr_base .. ptr_base + 5)
-    // ptr 0: scriptSigHead (Data, mandatory non-empty per Appendix B.1)
-    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &job->scriptsig_head, &job->scriptsig_head_len) ||
-        job->scriptsig_head_len == 0) {
+    // ptr 0: scriptSigHead (Data; may be empty on pre-BIP 34 networks)
+    if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 0, &job->scriptsig_head, &job->scriptsig_head_len)) {
         log_decode_failure("MiningJob (scriptSigHead)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -295,7 +304,7 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // ptr 3: templateVouts (Data, mandatory non-empty and reward-balanced per Section 4.3 / Appendix B.1)
+    // ptr 3: templateVouts (Data; may be empty when templateVoutCount == 0, e.g. pre-SegWit Open Mode)
     if (!capnp_resolve_data_ptr(words, total_words, ptr_base + 3, &job->template_vouts, &job->template_vouts_len)) {
         log_decode_failure("MiningJob (templateVouts)", payload, payload_len);
         return ESP_ERR_INVALID_SIZE;
@@ -308,9 +317,8 @@ esp_err_t stratum_local_decode_job(const uint8_t *payload, size_t payload_len,
         return ESP_ERR_INVALID_SIZE;
     }
     if (job->unallocated_sats > job->total_sats ||
-        template_sats_sum > job->total_sats ||
-        job->unallocated_sats + template_sats_sum != job->total_sats) {
-        log_decode_failure("MiningJob (reward balance mismatch)", payload, payload_len);
+        template_sats_sum > job->total_sats - job->unallocated_sats) {
+        log_decode_failure("MiningJob (reward balance overflow)", payload, payload_len);
         return ESP_ERR_INVALID_RESPONSE;
     }
 

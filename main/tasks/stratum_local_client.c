@@ -392,6 +392,10 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         return ESP_OK;
     }
     size_t total_outs = payout_count + job.template_vout_count;
+    if (total_outs == 0) {
+        ESP_LOGE(TAG, "MiningJob has template_vout_count == 0 and no miner payout output; dropping job");
+        return ESP_OK;
+    }
     size_t delta_compact_size = compact_size_len(total_outs) - compact_size_len(job.template_vout_count);
     size_t added_wu = (miner_en_len + graffiti_len + (payout_count ? payout_len : 0) + delta_compact_size) * BIP141_WITNESS_SCALE_FACTOR;
 
