@@ -76,9 +76,9 @@ bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
         if (gs->SYSTEM_MODULE.is_using_fallback) {
             ESP_LOGI(TAG, "Primary pool %u received work! Switching from fallback.", pool_idx);
             uint16_t sec_idx = gs->SYSTEM_MODULE.secondary_pool_index;
-            stratum_abort_pool(sec_idx);
             POOL_reset_session(gs, sec_idx);
             gs->SYSTEM_MODULE.is_using_fallback = false;
+            stratum_abort_pool(sec_idx);
         }
         gs->SYSTEM_MODULE.pools_unavailable = false;
         POOL_set_error(gs, pool_idx, NULL);
