@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <math.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include "asic_common.h"
 #include "asic_internal.h"
@@ -263,6 +264,34 @@ void get_difficulty_mask(uint8_t difficulty_power, uint8_t *job_difficulty_mask)
     job_difficulty_mask[3] = _reverse_bits((mask >> 16) & 0xFF);
     job_difficulty_mask[4] = _reverse_bits((mask >>  8) & 0xFF);
     job_difficulty_mask[5] = _reverse_bits( mask        & 0xFF);
+}
+
+float calculate_expected_hashrate_ghs(float frequency_mhz, size_t asic_count, size_t small_cores, float hashes_per_clock)
+{
+    if (hashes_per_clock <= 0.0f) {
+        hashes_per_clock = 1.0f;
+    }
+    return frequency_mhz * small_cores * asic_count * hashes_per_clock / 1000.0f;
+}
+
+void ASIC_publish_hardware_fault(atomic_bool *hardware_fault, char *fault_msg, size_t fault_msg_size,
+                                 const char **asic_status, const char *reason)
+{
+    static pthread_mutex_t fault_lock = PTHREAD_MUTEX_INITIALIZER;
+    if (hardware_fault == NULL || fault_msg == NULL || fault_msg_size == 0) {
+        return;
+    }
+    pthread_mutex_lock(&fault_lock);
+    if (!*hardware_fault) {
+        snprintf(fault_msg, fault_msg_size, "%s", reason != NULL ? reason : "ASIC hardware fault");
+        if (asic_status != NULL) {
+            *asic_status = fault_msg;
+        }
+        *hardware_fault = true;
+    } else if (asic_status != NULL && *asic_status == NULL) {
+        *asic_status = fault_msg;
+    }
+    pthread_mutex_unlock(&fault_lock);
 }
 
 uint8_t calculate_effective_asic_difficulty(double expected_ghs)
