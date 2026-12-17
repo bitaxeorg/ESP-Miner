@@ -1,0 +1,39 @@
+name: Upload Factory Images to R2
+
+on:
+  release:
+    types: [released]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download factory images from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p factory-images
+          gh release download "${{ github.event.release.tag_name }}" \
+            --repo "${{ github.repository }}" \
+            --pattern "esp-miner-factory-*.bin" \
+            --dir factory-images
+
+      - name: Install rclone
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - name: Upload to Cloudflare R2 using rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          rclone copy factory-images \
+            "r2:esp-miner/${{ github.event.release.tag_name }}" \
+            --s3-acl public-read --s3-no-check-bucket
