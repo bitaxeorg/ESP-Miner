@@ -6,12 +6,10 @@ Releases are driven by pushing a `vX.Y.Z*` tag after committing the release note
 
 Create `doc/release-notes/vX.Y.Z.md` named after the **target stable version**, even for betas and release candidates (for example, `v2.16.0rc0`, `v2.16.0rc1`, and `v2.16.0` all use `doc/release-notes/v2.16.0.md`).
 
-You can seed a draft from GitHub's auto-generated notes:
+You can seed a draft from GitHub's auto-generated notes with `Co-authored-by:` credits (and any first-time co-authors) resolved automatically:
 
 ```bash
-gh api repos/bitaxeorg/ESP-Miner/releases/generate-notes \
-  -f tag_name=v2.16.0 -f previous_tag_name=v2.15.0 --jq .body \
-  > doc/release-notes/v2.16.0.md
+python3 tools/generate_release_notes.py v2.16.0 --previous v2.15.0 -o doc/release-notes/v2.16.0.md
 ```
 
 Edit the file to:
