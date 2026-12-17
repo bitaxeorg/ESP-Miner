@@ -107,7 +107,7 @@ static lv_obj_t *identify_image;
 
 static float current_hashrate;
 static float current_power;
-static uint64_t current_difficulty;
+static double current_difficulty;
 static float current_chip_temp;
 static uint32_t current_uptime_seconds;
 

@@ -38,6 +38,7 @@
 #define FALLBACK_KEY_FANSPEED "fanspeed"            // Since v2.11.0 (https://github.com/bitaxeorg/ESP-Miner/pull/1331)
 #define FALLBACK_KEY_PRIMARY_POOL_INDEX "prim_idx"  // Since v2.16.0 (https://github.com/bitaxeorg/ESP-Miner/pull/2062)
 #define FALLBACK_KEY_SECONDARY_POOL_INDEX "sec_idx"
+#define FALLBACK_KEY_BEST_DIFF "bestdiff"
 
 typedef struct {
     NvsConfigKey key;
@@ -86,7 +87,7 @@ static Settings settings[NVS_CONFIG_COUNT] = {
 
     [NVS_CONFIG_STATISTICS_FREQUENCY]                  = {.nvs_key_name = "statsFrequency",  .type = TYPE_U16,                                                                          .rest_name = "statsFrequency",                     .min = 0,  .max = UINT16_MAX},
 
-    [NVS_CONFIG_BEST_DIFF]                             = {.nvs_key_name = "bestdiff",        .type = TYPE_U64},
+    [NVS_CONFIG_BEST_DIFF]                             = {.nvs_key_name = "bestdiff_d",      .type = TYPE_DOUBLE},
     [NVS_CONFIG_SELF_TEST]                             = {.nvs_key_name = "selftest",        .type = TYPE_BOOL},
     [NVS_CONFIG_SWARM]                                 = {.nvs_key_name = "swarmconfig",     .type = TYPE_STR},
     [NVS_CONFIG_THEME_SCHEME]                          = {.nvs_key_name = "themescheme",     .type = TYPE_STR,   .default_value = {.str = DEFAULT_THEME}},
@@ -376,6 +377,19 @@ static void nvs_config_init_fallback(NvsConfigKey key, Settings * setting)
             }
         }
     }
+    if (key == NVS_CONFIG_BEST_DIFF) {
+        if (nvs_find_key(handle, setting->nvs_key_name, NULL) == ESP_ERR_NVS_NOT_FOUND) {
+            uint64_t val = 0;
+            if (nvs_get_u64(handle, FALLBACK_KEY_BEST_DIFF, &val) == ESP_OK && val > 0) {
+                ESP_LOGI(TAG, "Migrating NVS config %s to %s (%llu)", FALLBACK_KEY_BEST_DIFF, setting->nvs_key_name, (unsigned long long) val);
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%.17g", (double) val);
+                if (nvs_set_str(handle, setting->nvs_key_name, buf) == ESP_OK) {
+                    nvs_commit(handle);
+                }
+            }
+        }
+    }
     if (key == NVS_CONFIG_THEME_COLOR) {
         if (nvs_find_key(handle, setting->nvs_key_name, NULL) == ESP_ERR_NVS_NOT_FOUND) {
             size_t len = 0;
@@ -412,6 +426,15 @@ static void nvs_config_apply_fallback(const ConfigUpdate *update)
     if (update->key == NVS_CONFIG_MANUAL_FAN_SPEED && update->type == TYPE_U16) {
         nvs_set_u16(handle, FALLBACK_KEY_FANSPEED, update->value.u16);
     }
+    if (update->key == NVS_CONFIG_BEST_DIFF && update->type == TYPE_DOUBLE) {
+        uint64_t legacy_val = 0;
+        if (update->value.d >= (double) UINT64_MAX) {
+            legacy_val = UINT64_MAX;
+        } else if (update->value.d > 0.0) {
+            legacy_val = (uint64_t) update->value.d;
+        }
+        nvs_set_u64(handle, FALLBACK_KEY_BEST_DIFF, legacy_val);
+    }
 }
 
 static void nvs_task(void *pvParameters)
@@ -443,6 +466,10 @@ static void nvs_task(void *pvParameters)
                         break;
                     case TYPE_FLOAT:
                         snprintf(nvs_str_buf, sizeof(nvs_str_buf), "%f", update.value.f);
+                        ret = nvs_set_str(handle, key, nvs_str_buf);
+                        break;
+                    case TYPE_DOUBLE:
+                        snprintf(nvs_str_buf, sizeof(nvs_str_buf), "%.17g", update.value.d);
                         ret = nvs_set_str(handle, key, nvs_str_buf);
                         break;
                     case TYPE_BOOL:
@@ -587,6 +614,25 @@ esp_err_t nvs_config_init(void)
                         }
                     } else {
                         setting->value[idx].f = setting->default_value.f;
+                    }
+                    break;
+                }
+                case TYPE_DOUBLE: {
+                    char buf[32];
+                    size_t len = sizeof(buf);
+                    esp_err_t ret = nvs_get_str(handle, nvs_key, buf, &len);
+                    if (ret == ESP_OK) {
+                        char *end;
+                        double parsed = strtod(buf, &end);
+                        if (end != buf && *end == '\0' && isfinite(parsed)) {
+                            setting->value[idx].d = parsed;
+                            setting->is_set = true;
+                        } else {
+                            ESP_LOGW(TAG, "Corrupt double in NVS for %s ('%s'), using default", setting->nvs_key_name, buf);
+                            setting->value[idx].d = setting->default_value.d;
+                        }
+                    } else {
+                        setting->value[idx].d = setting->default_value.d;
                     }
                     break;
                 }
@@ -925,6 +971,46 @@ void nvs_config_set_float(NvsConfigKey key, float value)
     xSemaphoreGive(nvs_cache_mutex);
 
     ConfigUpdate update = { .key = key, .type = TYPE_FLOAT, .value.f = value };
+    xQueueSend(nvs_save_queue, &update, portMAX_DELAY);
+
+    xSemaphoreGive(nvs_update_mutex);
+}
+
+double nvs_config_get_double(NvsConfigKey key)
+{
+    Settings *setting = nvs_config_get_settings(key);
+    if (!setting) {
+        ESP_LOGE(TAG, "Invalid key %d", key);
+        return 0.0;
+    }
+    if (setting->type != TYPE_DOUBLE) {
+        ESP_LOGE(TAG, "Wrong type for %s (double)", setting->nvs_key_name);
+        return 0.0;
+    }
+    xSemaphoreTake(nvs_cache_mutex, portMAX_DELAY);
+    double result = setting->value[0].d;
+    xSemaphoreGive(nvs_cache_mutex);
+    return result;
+}
+
+void nvs_config_set_double(NvsConfigKey key, double value)
+{
+    Settings *setting = nvs_config_get_settings(key);
+    if (!setting || setting->type != TYPE_DOUBLE || !isfinite(value)) return;
+
+    xSemaphoreTake(nvs_update_mutex, portMAX_DELAY);
+
+    xSemaphoreTake(nvs_cache_mutex, portMAX_DELAY);
+    if (setting->value[0].d == value && setting->is_set) {
+        xSemaphoreGive(nvs_cache_mutex);
+        xSemaphoreGive(nvs_update_mutex);
+        return;
+    }
+    setting->value[0].d = value;
+    setting->is_set = true;
+    xSemaphoreGive(nvs_cache_mutex);
+
+    ConfigUpdate update = { .key = key, .type = TYPE_DOUBLE, .value.d = value };
     xQueueSend(nvs_save_queue, &update, portMAX_DELAY);
 
     xSemaphoreGive(nvs_update_mutex);

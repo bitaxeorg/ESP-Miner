@@ -179,58 +179,35 @@ void prettyHex(unsigned char *buf, int len)
     printf("%02X]", buf[len - 1]);
 }
 
-/* Convert a uint64_t value into a truncated string for displaying with its
- * associated suitable for Mega, Giga etc. Buf array needs to be long enough */
-void suffixString(uint64_t val, char * buf, size_t bufsiz, int sigdigits)
+/* Convert a double value into a truncated string for displaying with its
+ * associated SI suffix (kilo, Mega, Giga, etc.). Buf array needs to be long enough */
+void suffixString(double val, char * buf, size_t bufsiz, int sigdigits)
 {
-    const double dkilo = 1000.0;
-    const uint64_t kilo = 1000ull;
-    const uint64_t mega = 1000000ull;
-    const uint64_t giga = 1000000000ull;
-    const uint64_t tera = 1000000000000ull;
-    const uint64_t peta = 1000000000000000ull;
-    const uint64_t exa = 1000000000000000000ull;
-    char suffix[2] = "";
-    bool decimal = true;
-    double dval;
+    static const char * const suffixes[] = {"", "k", "M", "G", "T", "P", "E", "Z", "Y", "R", "Q"};
+    const size_t max_suffix = sizeof(suffixes) / sizeof(suffixes[0]) - 1;
+    size_t idx = 0;
+    double dval = (!isfinite(val) || val < 0.0) ? 0.0 : val;
 
-    if (val >= exa) {
-        val /= peta;
-        dval = (double) val / dkilo;
-        strcpy(suffix, "E");
-    } else if (val >= peta) {
-        val /= tera;
-        dval = (double) val / dkilo;
-        strcpy(suffix, "P");
-    } else if (val >= tera) {
-        val /= giga;
-        dval = (double) val / dkilo;
-        strcpy(suffix, "T");
-    } else if (val >= giga) {
-        val /= mega;
-        dval = (double) val / dkilo;
-        strcpy(suffix, "G");
-    } else if (val >= mega) {
-        val /= kilo;
-        dval = (double) val / dkilo;
-        strcpy(suffix, "M");
-    } else if (val >= kilo) {
-        dval = (double) val / dkilo;
-        strcpy(suffix, "k");
-    } else {
-        dval = val;
-        decimal = false;
+    while (dval >= 1000.0 && idx < max_suffix) {
+        dval /= 1000.0;
+        idx++;
     }
+
+    bool decimal = (idx > 0);
+    const char * suffix = suffixes[idx];
 
     if (!sigdigits) {
         if (decimal)
             snprintf(buf, bufsiz, "%.2f%s", dval, suffix);
         else
-            snprintf(buf, bufsiz, "%d%s", (unsigned int) dval, suffix);
+            snprintf(buf, bufsiz, "%u%s", (unsigned int) dval, suffix);
     } else {
         /* Always show sigdigits + 1, padded on right with zeroes
          * followed by suffix */
-        int ndigits = sigdigits - 1 - (dval > 0.0 ? floor(log10(dval)) : 0);
+        int ndigits = sigdigits - 1 - (dval > 0.0 ? (int) floor(log10(dval)) : 0);
+        if (ndigits < 0) {
+            ndigits = 0;
+        }
 
         snprintf(buf, bufsiz, "%*.*f%s", sigdigits + 1, ndigits, dval, suffix);
     }

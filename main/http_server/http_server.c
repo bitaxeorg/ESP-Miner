@@ -929,7 +929,8 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 }
                 break;
             }
-            case TYPE_FLOAT: {
+            case TYPE_FLOAT:
+            case TYPE_DOUBLE: {
                 if (!cJSON_IsNumber(item)) {
                     ESP_LOGW(TAG, "Invalid type for '%s', expected number", setting->rest_name);                            
                     result = false;
@@ -1057,6 +1058,9 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 }
                 case TYPE_FLOAT:
                     nvs_config_set_float(key, (float)item->valuedouble);
+                    break;
+                case TYPE_DOUBLE:
+                    nvs_config_set_double(key, item->valuedouble);
                     break;
             }
         }
