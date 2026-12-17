@@ -5,11 +5,8 @@
 #include "unity.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_heap_caps.h"
-#include "esp_psram.h"
 #include "esp_timer.h"
 #include "global_state.h"
-#include "connect.h"
 #include "pool.h"
 #include "stratum_socket.h"
 #include "stratum_driver.h"
@@ -19,7 +16,6 @@
 static GlobalState s_test_gs;
 static int s_dummy_transport_a;
 static int s_dummy_transport_b;
-static int s_fake_primary_task;
 
 static int64_t s_now_us;
 static int s_open_count;
@@ -92,51 +88,6 @@ static void reset_stratum_task_test_state(void)
 static int64_t test_esp_timer_get_time(void)
 {
     return s_now_us;
-}
-
-static TaskHandle_t test_xTaskGetCurrentTaskHandle(void)
-{
-    return (TaskHandle_t)&s_fake_primary_task;
-}
-
-static BaseType_t test_xTaskNotifyGive(TaskHandle_t handle)
-{
-    (void)handle;
-    return pdPASS;
-}
-
-static uint32_t test_ulTaskNotifyTake(BaseType_t clear, TickType_t wait)
-{
-    (void)clear;
-    (void)wait;
-    return 0;
-}
-
-static void test_vTaskDelay(TickType_t ticks)
-{
-    (void)ticks;
-}
-
-static void test_vTaskDelete(TaskHandle_t handle)
-{
-    (void)handle;
-}
-
-static bool test_esp_psram_is_initialized(void)
-{
-    return false;
-}
-
-static BaseType_t test_xTaskCreateWithCaps(TaskFunction_t fn, const char *name, uint32_t stack,
-                                           void *arg, UBaseType_t prio, TaskHandle_t *out, UBaseType_t caps)
-{
-    (void)fn; (void)name; (void)stack; (void)arg; (void)prio; (void)out; (void)caps;
-    return pdFAIL;
-}
-
-static bool test_wifi_is_connected(void)
-{
-    return true;
 }
 
 static void test_POOL_set_error(GlobalState *gs, uint16_t pool_idx, const char *err)
@@ -275,17 +226,6 @@ static const stratum_driver_t s_fake_plain_driver = {
 };
 
 #define esp_timer_get_time                test_esp_timer_get_time
-#define xTaskGetCurrentTaskHandle         test_xTaskGetCurrentTaskHandle
-#undef xTaskNotifyGive
-#define xTaskNotifyGive                   test_xTaskNotifyGive
-#undef ulTaskNotifyTake
-#define ulTaskNotifyTake                  test_ulTaskNotifyTake
-#define vTaskDelay                        test_vTaskDelay
-#define vTaskDelete                       test_vTaskDelete
-#define esp_psram_is_initialized          test_esp_psram_is_initialized
-#undef xTaskCreateWithCaps
-#define xTaskCreateWithCaps               test_xTaskCreateWithCaps
-#define wifi_is_connected                 test_wifi_is_connected
 #define POOL_set_error                    test_POOL_set_error
 #define POOL_reset_session                test_POOL_reset_session
 #define POOL_clear_status                 test_POOL_clear_status
@@ -298,14 +238,6 @@ static const stratum_driver_t s_fake_plain_driver = {
 #define stratum_get_driver_for_job        test_stratum_get_driver_for_job
 #include "../../main/tasks/stratum_task.c"
 #undef esp_timer_get_time
-#undef xTaskGetCurrentTaskHandle
-#undef xTaskNotifyGive
-#undef ulTaskNotifyTake
-#undef vTaskDelay
-#undef vTaskDelete
-#undef esp_psram_is_initialized
-#undef xTaskCreateWithCaps
-#undef wifi_is_connected
 #undef POOL_set_error
 #undef POOL_reset_session
 #undef POOL_clear_status
@@ -320,7 +252,7 @@ static const stratum_driver_t s_fake_plain_driver = {
 static void init_task_globals(void)
 {
     s_global_state = &s_test_gs;
-    s_primary_task_handle = (TaskHandle_t)&s_fake_primary_task;
+    s_primary_task_handle = xTaskGetCurrentTaskHandle();
     s_fallback_task_handle = NULL;
     memset((void *)s_should_reconnect, 0, sizeof(s_should_reconnect));
     memset(s_ipv6_retry_after_us, 0, sizeof(s_ipv6_retry_after_us));
