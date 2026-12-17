@@ -117,8 +117,10 @@ void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 
 void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
 {
-    uint32_t hw_mask = mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
-    switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
+    const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
+    uint32_t hw_mask = 0;
+    asic_resolve_version_mask(mask, asic->hw_version_mask, asic->small_core_count, asic->core_count, asic->packet_midstates, &hw_mask);
+    switch (asic->id) {
         case BM1397:
             BM1397_set_version_mask(hw_mask);
             break;
@@ -219,7 +221,8 @@ float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t versio
     const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
     int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
 
-    uint32_t hw_bits = version_mask & asic->hw_version_mask;
+    uint32_t hw_bits = 0;
+    asic_resolve_version_mask(version_mask, asic->hw_version_mask, asic->small_core_count, asic->core_count, asic->packet_midstates, &hw_bits);
     uint8_t midstates = (asic->packet_midstates > 0) ? asic->packet_midstates : 1;
     uint64_t versions_per_packet = (uint64_t)midstates << __builtin_popcount(hw_bits);
 

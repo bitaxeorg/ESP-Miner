@@ -1,5 +1,6 @@
 #include "unity.h"
 
+#include "asic_common.h"
 #include "bm13xx_test_harness.h"
 #include "global_state.h"
 #include "stratum_api.h"
@@ -450,6 +451,68 @@ TEST_CASE("BM1373 decodes monotonic 9-bit core_id from nonce[31:23]",
         TEST_ASSERT_NOT_NULL(result);
         TEST_ASSERT_EQUAL_UINT16(cases[i].expected_core_id, result->core_id);
     }
+
+    bm13xx_harness_end();
+}
+
+TEST_CASE("Effective hardware version mask and degradation cover sparse and narrow BIP310 masks",
+          "[asic][version-rolling][bip310]")
+{
+    static const struct {
+        uint32_t pool_mask;
+        uint32_t expected_hw_mask;
+        bool expected_degraded;
+    } bm1370_cases[] = {
+        {0x1fffe000, 0x1fffe000, false},
+        {0x000fe000, 0x000fe000, false},
+        {0x0001e000, 0x0001e000, false},
+        {0x0003c000, 0x0003c000, false},
+        {0x0011e000, 0x0001e000, false}, // 4 contiguous bits in HW, isolated bit 20 left for SW
+        {0x1f00e000, 0x1f000000, false}, // 5 contiguous high bits in HW, low 3 bits left for SW
+        {0x000aa000, 0x000aa000, true},  // no contiguous 4-bit run; passed through and flagged degraded
+        {0x0000e000, 0x0000e000, true},  // 3 contiguous bits < 4
+        {0x00006000, 0x00006000, true},  // 2 low bits < 4
+        {0x18000000, 0x18000000, true},  // 2 high bits < 4
+        {0x00000000, 0x00000000, true},  // no rolling bits
+    };
+
+    for (size_t i = 0; i < sizeof(bm1370_cases) / sizeof(bm1370_cases[0]); i++) {
+        uint32_t hw = 0;
+        bool degraded = asic_resolve_version_mask(bm1370_cases[i].pool_mask, BIP320_VERSION_ROLLING_MASK, 2040, 128, 1, &hw);
+        TEST_ASSERT_EQUAL_HEX32(bm1370_cases[i].expected_hw_mask, hw);
+        TEST_ASSERT_EQUAL(bm1370_cases[i].expected_degraded, degraded);
+    }
+
+    // BM1366 (894/112 -> 3 small-core bits) needs only 3 contiguous bits
+    TEST_ASSERT_FALSE(asic_resolve_version_mask(0x0000e000, BIP320_VERSION_ROLLING_MASK, 894, 112, 1, NULL));
+    TEST_ASSERT_TRUE(asic_resolve_version_mask(0x000aa000, BIP320_VERSION_ROLLING_MASK, 894, 112, 1, NULL));
+
+    // BM1397 rolls 4 midstates in software; sparse masks are fine as long as >= 2 bits are allowed
+    TEST_ASSERT_FALSE(asic_resolve_version_mask(0x000aa000, 0, 672, 168, 4, NULL));
+    TEST_ASSERT_FALSE(asic_resolve_version_mask(0x18000000, 0, 672, 168, 4, NULL));
+    TEST_ASSERT_TRUE(asic_resolve_version_mask(0x00002000, 0, 672, 168, 4, NULL));
+    TEST_ASSERT_TRUE(asic_resolve_version_mask(0x00000000, 0, 672, 168, 4, NULL));
+}
+
+TEST_CASE("BM13xx result decoder preserves SW-rolled bits when pool mask is sparse",
+          "[asic][version-rolling][bip310]")
+{
+    const bm13xx_harness_driver_t *driver = &bm13xx_harness_drivers[2]; // BM1370
+    GlobalState *state = bm13xx_harness_begin(driver);
+    TEST_ASSERT_EQUAL_UINT8(2, driver->init(state));
+
+    asic_job_t job = {
+        .version = 0x20100000,       // bit 20 rolled in software
+        .version_mask = 0x0011e000,  // effective HW mask is 0x0001e000, SW mask is 0x00100000
+    };
+    bm13xx_harness_install_job(2, &job);
+
+    // Hardware rolls bits 13..16 to 0x0005 (0x0000a000); bit 20 is 0 in wire_version.
+    queue_job_response(driver, 0x00, 0x05);
+    const task_result *result = driver->process_work(state);
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL_HEX32(0x2010a000, result->rolled_version);
+    TEST_ASSERT_EQUAL_HEX32(0x0010a000, result->rolled_version & result->job.version_mask);
 
     bm13xx_harness_end();
 }

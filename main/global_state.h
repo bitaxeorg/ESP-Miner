@@ -92,6 +92,8 @@ typedef struct SystemModule
     char firmware_update_status[20];
     bool hardware_fault;
     char hardware_fault_msg[64];
+    bool mining_fault;
+    char mining_fault_msg[96];
     const char * asic_status;
     char * version;
     char * axeOSVersion;

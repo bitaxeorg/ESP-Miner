@@ -275,6 +275,66 @@ uint8_t calculate_effective_asic_difficulty(double expected_ghs)
     return (uint8_t)(log2(raw_diff / 1.5) + 1);
 }
 
+static uint32_t longest_contiguous_run(uint32_t mask, int *out_len)
+{
+    uint32_t best = 0, run = 0;
+    int best_len = 0, len = 0;
+
+    for (int i = 0; i < 32; i++) {
+        uint32_t bit = UINT32_C(1) << i;
+        if (mask & bit) {
+            run |= bit;
+            if (++len > best_len) {
+                best_len = len;
+                best = run;
+            }
+        } else {
+            run = 0;
+            len = 0;
+        }
+    }
+    if (out_len) {
+        *out_len = best_len;
+    }
+    return best;
+}
+
+static uint8_t small_core_bits(size_t small_cores, size_t cores)
+{
+    if (cores == 0 || small_cores < cores) {
+        return 0;
+    }
+    unsigned midstates = (unsigned)(_next_power_of_two((int)small_cores) / _next_power_of_two((int)cores));
+    return (uint8_t)__builtin_ctz(midstates);
+}
+
+static uint32_t effective_hw_version_mask(uint32_t version_mask, uint32_t hw_version_mask, uint8_t sc_bits, int *out_best_len)
+{
+    uint32_t hw = version_mask & hw_version_mask;
+    int best_len = 0;
+    uint32_t best_run = longest_contiguous_run(hw, &best_len);
+    if (out_best_len) {
+        *out_best_len = best_len;
+    }
+    return (best_len >= sc_bits) ? best_run : hw;
+}
+
+bool asic_resolve_version_mask(uint32_t version_mask, uint32_t hw_version_mask, size_t small_cores, size_t cores, uint8_t packet_midstates, uint32_t *out_effective_hw_mask)
+{
+    uint8_t sc_bits = small_core_bits(small_cores, cores);
+    int best_len = 0;
+    uint32_t eff = effective_hw_version_mask(version_mask, hw_version_mask, sc_bits, &best_len);
+    if (out_effective_hw_mask) {
+        *out_effective_hw_mask = eff;
+    }
+    if (hw_version_mask != 0) {
+        return best_len < sc_bits;
+    }
+    uint8_t midstates = (packet_midstates > 0) ? packet_midstates : 1;
+    int pop = __builtin_popcount(version_mask);
+    return (pop < 32) && ((UINT64_C(1) << pop) < (uint64_t)midstates);
+}
+
 uint16_t bm_address_stride(uint16_t addr_space, uint16_t max_addr_stride, size_t asic_count)
 {
     if (addr_space == 0 || max_addr_stride == 0 || asic_count == 0 || asic_count > addr_space) {
@@ -386,7 +446,7 @@ bool bm13xx_decode_job_result(asic_job_store_t *store,
     uint8_t asic_nr = (uint8_t)(((nonce_h >> 17) & 0xff) / address_stride);
     uint8_t core_id = (uint8_t)((nonce_h >> 25) & 0x7f);
     uint32_t version_bits = ((uint32_t)ntohs(wire_version) << 13);
-    uint32_t mask = result->job.version_mask & BIP320_VERSION_ROLLING_MASK;
+    uint32_t mask = effective_hw_version_mask(result->job.version_mask, BIP320_VERSION_ROLLING_MASK, small_core_bits, NULL);
     result->rolled_version = (result->job.version & ~mask) | (version_bits & mask);
     result->nonce = wire_nonce;
     result->asic_nr = asic_nr;

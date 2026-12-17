@@ -82,6 +82,7 @@ int count_asic_chips_with_id_alias(uint16_t asic_count, uint16_t chip_id, uint16
 esp_err_t receive_work(uint8_t * buffer, int buffer_size, uint64_t *out_timestamp_us);
 void get_difficulty_mask(uint8_t difficulty_power, uint8_t *job_difficulty_mask);
 uint8_t calculate_effective_asic_difficulty(double expected_ghs);
+bool asic_resolve_version_mask(uint32_t version_mask, uint32_t hw_version_mask, size_t small_cores, size_t cores, uint8_t packet_midstates, uint32_t *out_effective_hw_mask);
 uint16_t bm_address_stride(uint16_t addr_space, uint16_t max_addr_stride, size_t asic_count);
 double bm_serial_nonces_per_core(uint16_t addr_space, uint16_t max_addr_stride, size_t asic_count, size_t cores);
 uint32_t calculate_bm_hcn(uint16_t addr_space, uint16_t max_addr_stride, double nonce_percent, float frequency_mhz, size_t asic_count, size_t cores);
