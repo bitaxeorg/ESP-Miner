@@ -11,9 +11,6 @@
 #include "esp_log.h"
 #include "esp_app_desc.h"
 #include "esp_transport.h"
-#include "esp_transport_ssl.h"
-#include "esp_transport_tcp.h"
-#include "esp_crt_bundle.h"
 #include "utils.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -30,47 +27,6 @@
 #define BITCOIN_GENESIS_NTIME 1231006505
 #define MAX_ERROR_MSG_LEN 256
 static const char * TAG = "stratum_api";
-
-esp_transport_handle_t STRATUM_V1_transport_init(tls_mode tls, const char * cert)
-{
-    esp_transport_handle_t transport;
-    // tls_transport
-    if (tls == DISABLED)
-    {
-        // tcp_transport
-        ESP_LOGI(TAG, "TLS disabled, Using TCP transport");
-        transport = esp_transport_tcp_init();
-    }
-    else{
-        // tls_transport
-        ESP_LOGI(TAG, "Using TLS transport");
-        transport = esp_transport_ssl_init();
-        if (transport == NULL) {
-            ESP_LOGE(TAG, "Failed to initialize SSL transport");
-            return NULL;
-        }
-        switch(tls){
-            case BUNDLED_CRT:
-                ESP_LOGI(TAG, "Using default cert bundle");
-                esp_transport_ssl_crt_bundle_attach(transport, esp_crt_bundle_attach);
-                break;
-            case CUSTOM_CRT:
-                ESP_LOGI(TAG, "Using custom cert");
-                if (cert == NULL) {
-                    ESP_LOGE(TAG, "Error: no TLS certificate");
-                    esp_transport_destroy(transport);
-                    return NULL;
-                }
-                esp_transport_ssl_set_cert_data(transport, cert, strlen(cert));
-                break;
-            default:
-                ESP_LOGE(TAG, "Invalid TLS mode");
-                esp_transport_destroy(transport);
-                return NULL;
-        }
-    }
-    return transport;
-}
 
 void STRATUM_V1_reset_message(StratumApiV1Message *message)
 {

@@ -2,20 +2,14 @@
 #define STRATUM_V1_CLIENT_H_
 
 #include "esp_err.h"
-#include <stdbool.h>
 #include <stdint.h>
 #include "asic_job.h"
-#include "stratum_socket.h"
+#include "esp_transport.h"
 
 typedef struct GlobalState GlobalState;
 
-// Run the Stratum V1 client loop for pool_idx until disconnect, ASIC pause, or reconnect requested.
-esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr);
-
-void stratum_v1_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
-
-// Abort active Stratum V1 socket connection immediately
-void stratum_v1_abort_connection(uint16_t pool_idx);
+// Run the Stratum V1 client loop over a connected transport until disconnect, ASIC pause, or reconnect requested.
+esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, esp_transport_handle_t transport, const char *conn_info);
 
 // Submit a solved ASIC share to the active Stratum V1 pool connection
 int stratum_v1_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job, uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us);
