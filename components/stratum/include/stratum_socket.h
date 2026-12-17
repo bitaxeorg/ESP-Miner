@@ -7,7 +7,6 @@
 #include "esp_transport.h"
 #include "stratum_api.h"
 #include <lwip/sockets.h>
-#include <lwip/netdb.h>
 
 #define TRANSPORT_TIMEOUT_MS 5000
 

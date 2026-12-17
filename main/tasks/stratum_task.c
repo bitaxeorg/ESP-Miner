@@ -6,12 +6,12 @@
 #include "global_state.h"
 #include "stratum_task.h"
 #include "stratum_driver.h"
-#include "stratum_v1_client.h"
-#include "stratum_v2_client.h"
 #include "connect.h"
 #include "stratum_socket.h"
 #include "esp_timer.h"
 #include "system.h"
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define TAG "stratum_task"
@@ -24,15 +24,16 @@ static TaskHandle_t s_fallback_task_handle = NULL;
 static GlobalState *s_global_state = NULL;
 static volatile bool s_should_reconnect[MAX_POOLS] = {false};
 static int64_t s_ipv6_retry_after_us[MAX_POOLS] = {0};
+static esp_transport_handle_t s_pool_transports[MAX_POOLS] = {0};
+static pthread_mutex_t s_transport_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void stratum_abort_pool(uint16_t pool_idx)
 {
     if (pool_idx >= MAX_POOLS) return;
     s_should_reconnect[pool_idx] = true;
-    const stratum_driver_t *v1 = stratum_get_driver(STRATUM_PROTOCOL_V1);
-    const stratum_driver_t *v2 = stratum_get_driver(STRATUM_PROTOCOL_V2);
-    if (v1 && v1->abort_connection) v1->abort_connection(pool_idx);
-    if (v2 && v2->abort_connection) v2->abort_connection(pool_idx);
+    pthread_mutex_lock(&s_transport_mutex);
+    stratum_socket_abort(s_pool_transports[pool_idx]);
+    pthread_mutex_unlock(&s_transport_mutex);
     if (s_fallback_task_handle && s_global_state && pool_idx == s_global_state->SYSTEM_MODULE.secondary_pool_index) {
         xTaskNotifyGive(s_fallback_task_handle);
     }
@@ -110,6 +111,55 @@ bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
     return false;
 }
 
+static esp_err_t open_and_run_driver(GlobalState *gs, uint16_t pool_idx,
+                                     const stratum_driver_t *driver,
+                                     const stratum_connection_info_t *addr)
+{
+    const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[pool_idx];
+    char host[256] = {0};
+    if (pool->url) strlcpy(host, pool->url, sizeof(host));
+    uint16_t port = pool->port;
+    tls_mode tls = driver->uses_tls ? (tls_mode)pool->tls : DISABLED;
+    if (host[0] == '\0' || port == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    char host_buf[INET6_ADDRSTRLEN + 18];
+    ESP_LOGI(TAG, "Connecting %s to %s:%u (%s)",
+             driver->name, stratum_socket_format_host(host, host_buf, sizeof(host_buf)), port, addr->host_ip);
+
+    // Custom CA certificates can be up to 3000 characters; only needed until connect returns.
+    char *cert_copy = (tls != DISABLED && pool->cert && pool->cert[0]) ? strdup(pool->cert) : NULL;
+    esp_transport_handle_t transport = NULL;
+    esp_err_t ret = stratum_socket_open(host, port, addr, tls, cert_copy,
+                                        TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested, &transport);
+    free(cert_copy);
+    if (ret == ESP_ERR_INVALID_STATE) {
+        ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Unable to connect to %s:%u (%s) (err %d)", host, port, addr->host_ip, ret);
+        stratum_set_pool_error(gs, pool_idx, (ret == ESP_FAIL) ? "Connection failed" : "Internal error");
+        return ESP_FAIL;
+    }
+
+    pthread_mutex_lock(&s_transport_mutex);
+    s_pool_transports[pool_idx] = transport;
+    pthread_mutex_unlock(&s_transport_mutex);
+
+    const char *conn_info = stratum_socket_format_connection_info(addr->addr_family, tls);
+    esp_err_t err = stratum_reconnect_requested()
+        ? ESP_ERR_INVALID_STATE
+        : driver->run(gs, pool_idx, transport, conn_info);
+
+    pthread_mutex_lock(&s_transport_mutex);
+    s_pool_transports[pool_idx] = NULL;
+    pthread_mutex_unlock(&s_transport_mutex);
+    stratum_socket_close(&transport);
+    return err;
+}
+
 static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
 {
     if (!stratum_is_pool_configured(gs, pool_idx)) {
@@ -137,11 +187,11 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
         return ESP_FAIL;
     }
     if (!ipv6_preferred) {
-        return driver->run(gs, pool_idx, &addr);
+        return open_and_run_driver(gs, pool_idx, driver, &addr);
     }
 
     uint64_t work_before = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received;
-    esp_err_t err = driver->run(gs, pool_idx, &addr);
+    esp_err_t err = open_and_run_driver(gs, pool_idx, driver, &addr);
     bool had_work = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received > work_before;
     if (err != ESP_FAIL || had_work || stratum_reconnect_requested()) {
         return err;
@@ -155,7 +205,7 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
     }
     ESP_LOGW(TAG, "Pool %u (%s) gave no work over IPv6, trying IPv4", pool_idx, pool->url);
     s_ipv6_retry_after_us[pool_idx] = esp_timer_get_time() + IPV6_RETRY_INTERVAL_US;
-    err = driver->run(gs, pool_idx, &addr);
+    err = open_and_run_driver(gs, pool_idx, driver, &addr);
     if (gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received <= work_before) {
         s_ipv6_retry_after_us[pool_idx] = 0;
     }
