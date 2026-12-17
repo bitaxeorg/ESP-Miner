@@ -57,6 +57,8 @@ const mockSystemInfo: ISystemInfo = {
   minFanSpeed: 20,
   miningPaused: false,
   overclockEnabled: 0,
+  autoFrequency: 0,
+  autoFrequencyState: 'off',
   overheat_mode: 0,
   isFirmwareUpdate: 0,
   firmwareUpdatePercent: 0,

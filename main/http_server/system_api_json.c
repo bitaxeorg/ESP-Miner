@@ -251,6 +251,9 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_uint(doc, root, "otaUnlockRemaining", ota_security_remaining_seconds());
     yyjson_mut_obj_add_int(doc, root, "useCustomWWW", nvs_config_get_bool(NVS_CONFIG_USE_CUSTOM_WWW) ? 1 : 0);
     yyjson_mut_obj_add_int(doc, root, "overclockEnabled", nvs_config_get_bool(NVS_CONFIG_OVERCLOCK_ENABLED) ? 1 : 0);
+    yyjson_mut_obj_add_int(doc, root, "autoFrequency", nvs_config_get_bool(NVS_CONFIG_AUTO_FREQUENCY) ? 1 : 0);
+    yyjson_mut_obj_add_str(doc, root, "autoFrequencyState",
+                           g->POWER_MANAGEMENT_MODULE.auto_frequency_state ? g->POWER_MANAGEMENT_MODULE.auto_frequency_state : "off");
     if (g->DEVICE_CONFIG.pins.i80 != NULL) {
         yyjson_mut_obj_add_str(doc, root, "display", g->DISPLAY_CONFIG.name);
     } else {

@@ -18,6 +18,7 @@ typedef struct
     float power;
     float current;
     float core_voltage;
+    const char * auto_frequency_state; // "off", "full", "reduced" or "at floor"
 } PowerManagementModule;
 
 void POWER_MANAGEMENT_init_frequency(GlobalState * GLOBAL_STATE);
