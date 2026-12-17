@@ -32,14 +32,14 @@ git tag v2.16.0rc0
 git push upstream v2.16.0rc0
 ```
 
-Tag classification and builds are automatic in `.github/workflows/release.yml` (both stable and pre-release tags build `esp-miner.bin` and all per-board factory images and upload them to the draft release):
-- Exact `vMAJOR.MINOR.PATCH` (e.g. `v2.16.0`) creates a **stable** draft release and also generates `esp-miner.bin.sha256`.
+Tag classification and builds are automatic in `.github/workflows/release.yml` (both stable and pre-release tags build `esp-miner.bin`, `esp-miner.bin.sha256`, and all per-board factory images and upload them to the draft release):
+- Exact `vMAJOR.MINOR.PATCH` (e.g. `v2.16.0`) creates a **stable** draft release.
 - Anything else starting with `vMAJOR.MINOR.PATCH` (e.g. `v2.16.0rc0`, `v2.16.0b1`, `v2.16.0-alpha.1`) creates a **pre-release** draft and strips the suffix to look up `doc/release-notes/vMAJOR.MINOR.PATCH.md`.
 - If the expected release notes file is missing, the workflow fails before starting any builds.
 
 ## 3. Review and publish
 
-Once the `Build & Draft Release` workflow finishes, review the draft release on GitHub (notes, `esp-miner.bin`, `esp-miner.bin.sha256` for stable, and the factory images) and click **Publish release**.
+Once the `Build & Draft Release` workflow finishes, review the draft release on GitHub (notes, `esp-miner.bin`, `esp-miner.bin.sha256`, and the factory images) and click **Publish release**.
 
 - Publishing a **stable** release triggers `.github/workflows/release-r2.yml`, which downloads `esp-miner-factory-*.bin` from the release and uploads them to Cloudflare R2 (`r2:esp-miner/<tag>/`).
 - Publishing a **pre-release** does not upload to Cloudflare R2.

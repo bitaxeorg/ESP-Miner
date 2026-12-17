@@ -105,7 +105,6 @@ jobs:
           path: ./build/esp-miner.bin
 
       - name: Generate SHA-256 checksum
-        if: needs.prepare.outputs.prerelease == 'false'
         working-directory: ./build
         run: |
           sha256sum esp-miner.bin > esp-miner.bin.sha256
@@ -117,20 +116,14 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prepare release assets
-        run: |
-          mkdir -p release-assets
-          cp ./build/esp-miner.bin release-assets/
-          if [ -f ./build/esp-miner.bin.sha256 ]; then
-            cp ./build/esp-miner.bin.sha256 release-assets/
-          fi
-
       - name: Upload firmware to draft release
         uses: softprops/action-gh-release@v2.4.2
         with:
           draft: true
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
-          files: release-assets/*
+          files: |
+            ./build/esp-miner.bin
+            ./build/esp-miner.bin.sha256
           fail_on_unmatched_files: true
 
   factory:
