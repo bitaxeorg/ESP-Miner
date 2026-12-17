@@ -13,6 +13,9 @@ void stratum_task(void *pvParameters);
 // Returns true if a reconnect request is pending.
 bool stratum_reconnect_requested(void);
 
+// Returns true if a client loop should stop cleanly (reconnect requested, mining paused, or hardware fault).
+bool stratum_should_stop(const GlobalState *gs);
+
 // Notify stratum task that a specific pool configuration was modified in NVS.
 void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx);
 

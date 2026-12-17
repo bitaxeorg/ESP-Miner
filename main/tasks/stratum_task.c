@@ -60,6 +60,19 @@ bool stratum_reconnect_requested(void)
     return (pool_idx < MAX_POOLS) ? s_should_reconnect[pool_idx] : true;
 }
 
+bool stratum_should_stop(const GlobalState *gs)
+{
+    if (stratum_reconnect_requested()) {
+        ESP_LOGI(TAG, "Reconnect requested");
+        return true;
+    }
+    if (gs && (gs->SYSTEM_MODULE.mining_paused || gs->SYSTEM_MODULE.hardware_fault)) {
+        ESP_LOGI(TAG, "Mining paused, disconnecting from pool");
+        return true;
+    }
+    return false;
+}
+
 void stratum_set_pool_error(GlobalState *gs, uint16_t pool_idx, const char *err_msg)
 {
     POOL_set_error(gs, pool_idx, err_msg);

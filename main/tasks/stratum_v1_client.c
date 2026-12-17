@@ -17,7 +17,6 @@
 #include "utils.h"
 #include "miner_job.h"
 #include <esp_heap_caps.h>
-#include "esp_transport_ssl.h"
 #include "freertos/task.h"
 
 static const char *TAG = "stratum_v1";
@@ -124,11 +123,8 @@ void stratum_v1_abort_connection(uint16_t pool_idx)
     if (pool_idx >= MAX_POOLS) return;
     pthread_mutex_lock(&s_v1_conn_mutex);
     sv1_conn_t *conn = s_v1_conns[pool_idx];
-    if (conn != NULL && conn->transport != NULL) {
-        int sock = esp_transport_get_socket(conn->transport);
-        if (sock >= 0) {
-            shutdown(sock, SHUT_RDWR);
-        }
+    if (conn != NULL) {
+        stratum_socket_abort(conn->transport);
     }
     pthread_mutex_unlock(&s_v1_conn_mutex);
 }
@@ -142,11 +138,7 @@ void stratum_v1_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     pthread_mutex_unlock(&s_v1_conn_mutex);
 
     if (conn != NULL) {
-        if (conn->transport != NULL) {
-            esp_transport_close(conn->transport);
-            esp_transport_destroy(conn->transport);
-            conn->transport = NULL;
-        }
+        stratum_socket_close(&conn->transport);
         stratum_rx_stream_free(&conn->rx_stream);
         clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         free(conn);
@@ -155,7 +147,7 @@ void stratum_v1_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
 esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
-    if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) {
+    if (!GLOBAL_STATE || !addr || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -205,57 +197,34 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
 
     stratum_connection_info_t conn_info = *addr;
 
-    bool bare_ipv6 = strchr(stratum_url, ':') && stratum_url[0] != '[';
-    ESP_LOGI(TAG, "Connecting to: stratum+tcp://%s%s%s:%d (%s)", bare_ipv6 ? "[" : "", stratum_url, bare_ipv6 ? "]" : "", port, conn_info.host_ip);
+    char host_buf[INET6_ADDRSTRLEN + 18];
+    ESP_LOGI(TAG, "Connecting to: stratum+tcp://%s:%d (%s)",
+             stratum_socket_format_host(stratum_url, host_buf, sizeof(host_buf)), port, conn_info.host_ip);
 
     // Custom CA certificates can be up to 3000 characters, so copy the whole one
     // instead of truncating it into a fixed buffer. Only needed until connect returns.
     char *cert_copy = (pool->cert && pool->cert[0]) ? strdup(pool->cert) : NULL;
-    esp_transport_handle_t transport = STRATUM_V1_transport_init(tls, cert_copy);
-    if (!transport) {
-        free(cert_copy);
-        ESP_LOGE(TAG, "Transport initialization failed.");
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Internal error");
-        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
-        return ESP_FAIL;
-    }
-
-    // Certificates name IPv6 literals without brackets. The transport keeps this pointer, so it must outlive connect.
-    char tls_host[INET6_ADDRSTRLEN + 16];
-    if (tls != DISABLED) {
-        esp_transport_ssl_set_common_name(transport, stratum_socket_strip_brackets(stratum_url, tls_host, sizeof(tls_host)));
-    }
-
-    esp_err_t ret = stratum_socket_connect_async(transport, conn_info.host_ip, port,
-                                                 TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested);
+    esp_transport_handle_t transport = NULL;
+    esp_err_t ret = stratum_socket_open(stratum_url, port, &conn_info, tls, cert_copy,
+                                        TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested, &transport);
     free(cert_copy);
     if (ret == ESP_ERR_INVALID_STATE) {
         ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
         stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
         return ESP_ERR_INVALID_STATE;
     } else if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Transport unable to connect to %s:%d (errno %d)", stratum_url, port, ret);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection failed");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
-        conn->transport = NULL;
+        ESP_LOGE(TAG, "Transport unable to connect to %s:%d (err %d)", stratum_url, port, ret);
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx,
+                               (ret == ESP_FAIL) ? "Connection failed" : "Internal error");
         stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
         return ESP_FAIL;
     }
-
-    stratum_socket_set_options(transport);
 
     pthread_mutex_lock(&s_v1_conn_mutex);
     conn->transport = transport;
     pthread_mutex_unlock(&s_v1_conn_mutex);
 
-    const char *protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
-    const char *tls_status = (tls == BUNDLED_CRT) ? " (TLS)" : (tls == CUSTOM_CRT) ? " (TLS Cert)" : "";
-    char conn_str[64];
-    snprintf(conn_str, sizeof(conn_str), "%s%s", protocol, tls_status);
-    POOL_set_connection_info(GLOBAL_STATE, pool_idx, conn_str);
+    POOL_set_connection_info(GLOBAL_STATE, pool_idx, stratum_socket_format_connection_info(conn_info.addr_family, tls));
 
     stratum_v1_reset_uid(conn);
 
@@ -295,14 +264,7 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
     uint8_t next_slot = 0;
 
     while (1) {
-        if (stratum_reconnect_requested()) {
-            ESP_LOGI(TAG, "Reconnect requested");
-            run_result = ESP_OK;
-            break;
-        }
-
-        if (GLOBAL_STATE->SYSTEM_MODULE.mining_paused || GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
-            ESP_LOGI(TAG, "Mining paused, disconnecting from pool");
+        if (stratum_should_stop(GLOBAL_STATE)) {
             run_result = ESP_OK;
             break;
         }

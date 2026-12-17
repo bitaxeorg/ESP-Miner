@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "esp_transport.h"
+#include "stratum_api.h"
 #include <lwip/sockets.h>
 #include <lwip/netdb.h>
 
@@ -28,22 +29,30 @@ esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_f
 // over IPv4 for a hostname, so the caller knows an IPv4 retry is possible.
 esp_err_t stratum_socket_resolve_preferred(const char *hostname, uint16_t port, bool try_ipv6,
                                           stratum_connection_info_t *conn_info, bool *ipv6_preferred);
-// Returns hostname without the brackets of an "[IPv6 literal]", using buf as
-// storage. Anything else is returned unchanged.
-const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len);
+// Returns hostname wrapped in brackets when it is a bare IPv6 literal, using
+// buf as storage. Anything else is returned unchanged.
+const char *stratum_socket_format_host(const char *hostname, char *buf, size_t buf_len);
+// Returns connection status such as "IPv4", "IPv6 (TLS)", or "IPv6 (TLS Cert)".
+const char *stratum_socket_format_connection_info(int addr_family, tls_mode tls);
 
-// Apply the common pool-socket options (timeouts, TCP_NODELAY, keepalive) used
-// by both the SV1 and SV2 stratum tasks.
-void stratum_socket_set_options(esp_transport_handle_t transport);
+// Initialize a transport, configure TLS SNI/CN (stripping IPv6 brackets),
+// connect asynchronously, and apply standard socket options. Returns ESP_OK,
+// ESP_ERR_INVALID_STATE if should_shutdown_fn triggered, ESP_FAIL on connect
+// error/timeout, or ESP_ERR_INVALID_ARG / ESP_ERR_NO_MEM on setup failure.
+esp_err_t stratum_socket_open(const char *hostname,
+                              uint16_t port,
+                              const stratum_connection_info_t *addr,
+                              tls_mode tls,
+                              const char *cert,
+                              int timeout_ms,
+                              bool (*should_shutdown_fn)(void),
+                              esp_transport_handle_t *out_transport);
 
-// Establishes an asynchronous TCP connection with a shutdown check callback.
-// Returns ESP_OK on success, ESP_ERR_INVALID_STATE if should_shutdown_fn returns true,
-// or ESP_FAIL on connection error.
-esp_err_t stratum_socket_connect_async(esp_transport_handle_t transport,
-                                      const char *host_ip,
-                                      uint16_t port,
-                                      int timeout_ms,
-                                      bool (*should_shutdown_fn)(void));
+// Shut down the underlying socket for an active transport (safe on NULL).
+void stratum_socket_abort(esp_transport_handle_t transport);
+
+// Close and destroy a transport handle and clear the pointer (safe on NULL).
+void stratum_socket_close(esp_transport_handle_t *transport);
 
 // Write the whole buffer, looping over partial writes. Shared by the SV1 and
 // SV2 send paths. Returns len on success, -1 on error or if the peer stopped

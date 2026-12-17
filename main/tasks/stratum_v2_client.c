@@ -1,6 +1,5 @@
 #include "esp_log.h"
 #include "esp_transport.h"
-#include "esp_transport_tcp.h"
 #include <lwip/sockets.h>
 #include "esp_timer.h"
 #include "system.h"
@@ -97,11 +96,8 @@ void stratum_v2_abort_connection(uint16_t pool_idx)
     if (pool_idx >= MAX_POOLS) return;
     pthread_mutex_lock(&s_v2_conn_mutex);
     sv2_conn_t *conn = s_v2_conns[pool_idx];
-    if (conn != NULL && conn->transport != NULL) {
-        int sock = esp_transport_get_socket(conn->transport);
-        if (sock >= 0) {
-            shutdown(sock, SHUT_RDWR);
-        }
+    if (conn != NULL) {
+        stratum_socket_abort(conn->transport);
     }
     pthread_mutex_unlock(&s_v2_conn_mutex);
 }
@@ -119,11 +115,7 @@ void stratum_v2_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         conn->noise_ctx = NULL;
     }
     if (conn != NULL) {
-        if (conn->transport != NULL) {
-            esp_transport_close(conn->transport);
-            esp_transport_destroy(conn->transport);
-            conn->transport = NULL;
-        }
+        stratum_socket_close(&conn->transport);
         clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         free(conn);
     }
@@ -499,7 +491,7 @@ static void stratum_v2_handle_set_extranonce_prefix(sv2_conn_t *conn,
 
 esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
-    if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) {
+    if (!GLOBAL_STATE || !addr || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -549,33 +541,24 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
 
     esp_err_t run_result = ESP_FAIL;
 
-    bool bare_ipv6 = strchr(stratum_url, ':') && stratum_url[0] != '[';
-    ESP_LOGI(TAG, "Connecting to stratum2+tcp://%s%s%s:%d", bare_ipv6 ? "[" : "", stratum_url, bare_ipv6 ? "]" : "", port);
-
-    esp_transport_handle_t transport = esp_transport_tcp_init();
-    if (!transport) {
-        ESP_LOGE(TAG, "Failed to init TCP transport");
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Internal error");
-        goto cleanup;
-    }
+    char host_buf[INET6_ADDRSTRLEN + 18];
+    ESP_LOGI(TAG, "Connecting to stratum2+tcp://%s:%d",
+             stratum_socket_format_host(stratum_url, host_buf, sizeof(host_buf)), port);
 
     stratum_connection_info_t conn_info = *addr;
-
     int64_t connect_start_us = esp_timer_get_time();
 
-    esp_err_t ret = stratum_socket_connect_async(transport, conn_info.host_ip, port,
-                                                 TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested);
+    esp_transport_handle_t transport = NULL;
+    esp_err_t ret = stratum_socket_open(stratum_url, port, &conn_info, DISABLED, NULL,
+                                        TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested, &transport);
     if (ret == ESP_ERR_INVALID_STATE) {
         ESP_LOGI(TAG, "Shutdown/reconnect requested during connection attempt");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
         run_result = ESP_ERR_INVALID_STATE;
         goto cleanup;
     } else if (ret != ESP_OK) {
         ESP_LOGE(TAG, "TCP connect failed to %s:%d (%s) (err %d)", stratum_url, port, conn_info.host_ip, ret);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx,
+                               (ret == ESP_FAIL) ? "Pool unreachable" : "Internal error");
         goto cleanup;
     }
 
@@ -584,8 +567,6 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
     pthread_mutex_lock(&s_v2_conn_mutex);
     conn->transport = transport;
     pthread_mutex_unlock(&s_v2_conn_mutex);
-
-    stratum_socket_set_options(transport);
 
     sv2_noise_ctx_t *noise_ctx = sv2_noise_create();
     if (!noise_ctx) {
@@ -619,8 +600,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
         goto cleanup;
     }
 
-    const char *ip_protocol = (conn_info.addr_family == AF_INET6) ? "IPv6" : "IPv4";
-    POOL_set_connection_info(GLOBAL_STATE, pool_idx, ip_protocol);
+    POOL_set_connection_info(GLOBAL_STATE, pool_idx, stratum_socket_format_connection_info(conn_info.addr_family, DISABLED));
 
     ESP_LOGI(TAG, "Encrypted channel established (ChaCha20-Poly1305)");
 
@@ -786,14 +766,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const str
     run_result = ESP_OK;
 
     while (1) {
-        if (stratum_reconnect_requested()) {
-            ESP_LOGI(TAG, "Reconnect requested");
-            run_result = ESP_OK;
-            break;
-        }
-
-        if (GLOBAL_STATE->SYSTEM_MODULE.mining_paused || GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
-            ESP_LOGI(TAG, "Mining paused, disconnecting from SV2 pool");
+        if (stratum_should_stop(GLOBAL_STATE)) {
             run_result = ESP_OK;
             break;
         }
