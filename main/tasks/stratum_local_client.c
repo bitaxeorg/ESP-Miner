@@ -800,9 +800,9 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     return 0;
 }
 
-esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
+esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
-    if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) return ESP_ERR_INVALID_ARG;
+    if (!GLOBAL_STATE || !addr || pool_idx >= MAX_POOLS) return ESP_ERR_INVALID_ARG;
     PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
 
     char stratum_url[256] = {0};
@@ -821,7 +821,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         return ESP_ERR_INVALID_ARG;
     }
 
-    ESP_LOGI(TAG, "Starting Stratum Local client for pool %u (%s:%u)", pool_idx, stratum_url, port);
+    bool bare_ipv6 = strchr(stratum_url, ':') && stratum_url[0] != '[';
+    ESP_LOGI(TAG, "Starting Stratum Local client for pool %u (%s%s%s:%u)",
+             pool_idx, bare_ipv6 ? "[" : "", stratum_url, bare_ipv6 ? "]" : "", port);
 
     if (s_local_conns[pool_idx] != NULL) {
         stratum_local_close_connection(GLOBAL_STATE, pool_idx);
@@ -843,13 +845,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     s_local_conns[pool_idx] = conn;
     pthread_mutex_unlock(&s_local_conn_mutex);
 
-    stratum_connection_info_t conn_info;
-    esp_err_t err = stratum_socket_resolve(stratum_url, port, &conn_info);
-    if (err != ESP_OK) {
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "DNS failed");
-        run_result = err;
-        goto cleanup;
-    }
+    stratum_connection_info_t conn_info = *addr;
 
     transport = stratum_local_transport_init(tls, cert_copy);
     if (!transport) {
@@ -858,8 +854,9 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         goto cleanup;
     }
 
+    char tls_host[INET6_ADDRSTRLEN + 16];
     if (tls != DISABLED) {
-        esp_transport_ssl_set_common_name(transport, stratum_url);
+        esp_transport_ssl_set_common_name(transport, stratum_socket_strip_brackets(stratum_url, tls_host, sizeof(tls_host)));
     }
 
     POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Connecting...");
@@ -869,12 +866,13 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     if (conn_ret != ESP_OK) {
         if (conn_ret == ESP_ERR_INVALID_STATE) {
             ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
+            run_result = ESP_ERR_INVALID_STATE;
         } else {
             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection failed");
+            run_result = ESP_FAIL;
         }
         esp_transport_close(transport);
         esp_transport_destroy(transport);
-        run_result = conn_ret;
         goto cleanup;
     }
 
@@ -888,10 +886,10 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     POOL_set_connection_info(GLOBAL_STATE, pool_idx, "Registering...");
 
-    err = send_registration(transport, GLOBAL_STATE, username);
+    esp_err_t err = send_registration(transport, GLOBAL_STATE, username);
     if (err != ESP_OK) {
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
-        run_result = err;
+        run_result = ESP_FAIL;
         goto cleanup;
     }
 
@@ -905,7 +903,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         } else {
             ESP_LOGE(TAG, "Failed to receive RegisterResponse: %s", esp_err_to_name(err));
             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg timeout");
-            run_result = err;
+            run_result = ESP_FAIL;
         }
         goto cleanup;
     }

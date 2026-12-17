@@ -44,6 +44,7 @@
 #include "websocket.h"
 #include "websocket_log.h"
 #include "websocket_api.h"
+#include "http_auth.h"
 #include "ota_api.h"
 #include "system_api_json.h"
 #include "log_buffer.h"
@@ -476,7 +477,7 @@ esp_err_t set_cors_headers(httpd_req_t * req)
         return ESP_FAIL;
     }
 
-    err = httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+    err = httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
     if (err != ESP_OK) {
         return ESP_FAIL;
     }
@@ -493,6 +494,10 @@ static esp_err_t rest_api_wrapper(httpd_req_t * req)
     if (set_cors_headers(req) != ESP_OK) {
         httpd_resp_send_500(req);
         return ESP_OK;
+    }
+
+    if (http_auth_validate(req) != ESP_OK) {
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     esp_err_t (*handler)(httpd_req_t *) = (esp_err_t (*)(httpd_req_t *))req->user_ctx;
@@ -521,6 +526,10 @@ static esp_err_t rest_recovery_handler(httpd_req_t * req)
 {
     if (is_network_allowed(req) != ESP_OK) {
         return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+    }
+
+    if (http_auth_validate(req) != ESP_OK) {
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     extern const unsigned char recovery_page_start[] asm("_binary_recovery_page_html_start");
@@ -664,6 +673,10 @@ static esp_err_t serve_embedded_file(httpd_req_t * req)
 /* Common GET handler for static Web UI files (dispatches to SPIFFS or embedded) */
 static esp_err_t web_ui_get_handler(httpd_req_t * req)
 {
+    if (http_auth_validate(req) != ESP_OK) {
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
+    }
+
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
     bool use_custom = nvs_config_get_bool(NVS_CONFIG_USE_CUSTOM_WWW) && GLOBAL_STATE->filesystem_is_available;
     return use_custom ? serve_spiffs_file(req) : serve_embedded_file(req);
@@ -887,7 +900,11 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 } else {
                     const size_t str_value_len = strlen(item->valuestring);
                     if ((str_value_len < setting->min) || (str_value_len > setting->max)) {
-                        ESP_LOGW(TAG, "Value '%s' for '%s' is out of length (%d-%d)", item->valuestring, setting->rest_name, setting->min, setting->max);
+                        if (key == NVS_CONFIG_AXEOS_PASSWORD || key == NVS_CONFIG_WIFI_PASS) {
+                            ESP_LOGW(TAG, "Value for '%s' is out of length (%d-%d)", setting->rest_name, setting->min, setting->max);
+                        } else {
+                            ESP_LOGW(TAG, "Value '%s' for '%s' is out of length (%d-%d)", item->valuestring, setting->rest_name, setting->min, setting->max);
+                        }
                         result = false;
                     }
                 }
@@ -977,6 +994,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
     }
 
     if (result) {
+        bool auth_settings_changed = false;
         // update NVS (if result is okay) and clean up    
         for (NvsConfigKey key = 0; key < NVS_CONFIG_COUNT; key++) {
             Settings *setting = nvs_config_get_settings(key);
@@ -995,13 +1013,25 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                         char normalized_hostname[64];
                         strlcpy(normalized_hostname, item->valuestring, sizeof(normalized_hostname));
                         normalize_hostname(normalized_hostname, sizeof(normalized_hostname));
-                        nvs_config_set_string(key, normalized_hostname);
-                        update_mdns_hostname(normalized_hostname, GLOBAL_STATE);
-                        ESP_LOGI(TAG, "Updated hostname to: %s", normalized_hostname);
+                        if (!nvs_config_set_string(key, normalized_hostname)) {
+                            result = false;
+                        } else {
+                            update_mdns_hostname(normalized_hostname, GLOBAL_STATE);
+                            ESP_LOGI(TAG, "Updated hostname to: %s", normalized_hostname);
+                        }
+                    }
+                    else if ((key == NVS_CONFIG_AXEOS_PASSWORD || key == NVS_CONFIG_WIFI_PASS) &&
+                             strcmp(item->valuestring, "*****") == 0)
+                    {
+                        // Ignore masked password placeholder
                     }
                     else
                     {
-                        nvs_config_set_string(key, item->valuestring);
+                        if (!nvs_config_set_string(key, item->valuestring)) {
+                            result = false;
+                        } else if (key == NVS_CONFIG_AXEOS_PASSWORD) {
+                            auth_settings_changed = true;
+                        }
                     }
 
                     break;
@@ -1020,6 +1050,10 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                         !nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED)) {
                         ota_security_lock();
                     }
+                    if (key == NVS_CONFIG_AUTH_READ_REQUIRED &&
+                        enable != nvs_config_get_bool(NVS_CONFIG_AUTH_READ_REQUIRED)) {
+                        auth_settings_changed = true;
+                    }
                     nvs_config_set_bool(key, enable);
                     break;
                 }
@@ -1027,6 +1061,10 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                     nvs_config_set_float(key, (float)item->valuedouble);
                     break;
             }
+        }
+
+        if (auth_settings_changed) {
+            websocket_close_all_clients();
         }
 
         pool_change_type_t pool_changes[MAX_POOLS] = {POOL_CHANGE_NONE};
@@ -1715,6 +1753,10 @@ static esp_err_t GET_scoreboard(httpd_req_t * req)
 // HTTP Error (404) Handler - Redirects all requests to the root page
 esp_err_t http_404_error_handler(httpd_req_t * req, httpd_err_code_t err)
 {
+    if (http_auth_validate(req) != ESP_OK) {
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
+    }
+
     // Set status
     httpd_resp_set_status(req, "302 Temporary Redirect");
     // Redirect to the "/" root directory
