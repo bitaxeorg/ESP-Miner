@@ -35,6 +35,7 @@ import { SatsPipe } from '../../pipes/sats.pipe';
 import { NgTemplateOutlet } from '@angular/common';
 
 type PoolLabel = 'Primary' | 'Fallback';
+type ProtocolLabel = 'SV1' | 'SV2 Standard Channel' | 'SV2 Extended Channel' | 'Stratum Local';
 type MessageType =
   | 'SYSTEM_INFO_ERROR'
   | 'MINING_PAUSED'
@@ -146,7 +147,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   public activePoolPort!: number;
   public activePoolUser!: string;
   public activePoolLabel!: PoolLabel;
-  public activePoolProtocol!: string;
+  public activePoolProtocol!: ProtocolLabel;
   public activePoolTLS: boolean = false;
   public responseTime!: number;
   private isChangingPool: boolean = false;
@@ -1059,6 +1060,8 @@ export class HomeComponent implements OnInit, OnDestroy {
         if (activeProtocol === 'SV2') {
           const channelType = isCurrentlyFallback ? info.fallbackStratumV2ChannelType : info.stratumV2ChannelType;
           this.activePoolProtocol = channelType === 'standard' ? 'SV2 Standard Channel' : 'SV2 Extended Channel';
+        } else if (activeProtocol === 'SL') {
+          this.activePoolProtocol = 'Stratum Local';
         } else {
           this.activePoolProtocol = 'SV1';
         }

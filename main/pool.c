@@ -112,6 +112,7 @@ void POOL_clear_status(GlobalState * GLOBAL_STATE, uint16_t pool_idx)
     if (!session) return;
     session->pool_error[0] = '\0';
     session->pool_banner[0] = '\0';
+    session->network_magic = 0;
 }
 
 void POOL_set_error(GlobalState * GLOBAL_STATE, uint16_t pool_idx, const char * err_msg)
@@ -152,6 +153,15 @@ void POOL_set_banner(GlobalState * GLOBAL_STATE, uint16_t pool_idx, const char *
     } else {
         session->pool_banner[0] = '\0';
     }
+}
+
+void POOL_set_network_magic(GlobalState * GLOBAL_STATE, uint16_t pool_idx, uint32_t network_magic)
+{
+    if (!GLOBAL_STATE) return;
+
+    PoolSession * session = get_pool_session(GLOBAL_STATE, pool_idx);
+    if (!session) return;
+    session->network_magic = network_magic;
 }
 
 static int compare_rejected_reason_stats(const void *a, const void *b) {
