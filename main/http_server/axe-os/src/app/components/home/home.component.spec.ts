@@ -116,6 +116,7 @@ const mockSystemInfo: ISystemInfo = {
   poolConnectionInfo: 'Connected',
   primaryPoolError: '',
   poolBanner: '',
+  poolNetwork: '',
   responseTime: 45,
   responseTimeMin: 45,
   responseTimeMax: 45,

@@ -946,6 +946,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const 
     } else {
         POOL_set_banner(GLOBAL_STATE, pool_idx, "");
     }
+    POOL_set_network_magic(GLOBAL_STATE, pool_idx, reg_resp.network_magic);
     ESP_LOGI(TAG, "Registered successfully! serverIdentity: %s, serverAgent: %s, magic: 0x%08" PRIx32 ", sessionExtranonce len: %zu",
              reg_resp.server_identity[0] ? reg_resp.server_identity : "none",
              reg_resp.server_agent[0] ? reg_resp.server_agent : "unknown",

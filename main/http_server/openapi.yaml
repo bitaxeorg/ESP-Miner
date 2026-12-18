@@ -325,6 +325,7 @@ components:
         - poolConnectionInfo
         - primaryPoolError
         - poolBanner
+        - poolNetwork
         - poolDifficulty
         - power
         - resetReason
@@ -620,6 +621,9 @@ components:
         poolBanner:
           type: string
           description: Banner or message provided by the active pool
+        poolNetwork:
+          type: string
+          description: Network reported by the active pool (e.g. mainnet, testnet3, testnet4, testnet5, signet, regtest, hex magic, or empty if unspecified)
         poolDifficulty:
           type: number
           description: Current pool difficulty

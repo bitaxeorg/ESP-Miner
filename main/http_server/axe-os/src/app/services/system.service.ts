@@ -182,6 +182,7 @@ export class SystemApiService {
         poolConnectionInfo: "IPv4 (TLS)",
         primaryPoolError: "",
         poolBanner: "",
+        poolNetwork: "",
         frequency: 485,
         actualFrequency: 485,
         version: "v2.12.0",

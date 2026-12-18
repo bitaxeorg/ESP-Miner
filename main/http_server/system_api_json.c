@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <inttypes.h>
 #include <string.h>
 #include <math.h>
 #include "esp_partition.h"
@@ -20,6 +21,22 @@
 #include "asic.h"
 #include "asic_common.h"
 #include "yyjson_utils.h"
+
+static const char *format_pool_network(uint32_t magic, char *buf, size_t buf_size)
+{
+    switch (magic) {
+        case 0:           return "";
+        case 0xd9b4bef9U: return "mainnet";
+        case 0x0709110bU: return "testnet3";
+        case 0x283f161cU: return "testnet4";
+        case 0x45564946U: return "testnet5";
+        case 0x40cf030aU: return "signet";
+        case 0xdab5bffaU: return "regtest";
+        default:
+            snprintf(buf, buf_size, "0x%08" PRIx32, magic);
+            return buf;
+    }
+}
 
 static const char *get_reset_reason_str(esp_reset_reason_t reason)
 {
@@ -185,6 +202,9 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
         : "";
     yyjson_mut_obj_add_strcpy(doc, root, "primaryPoolError", prim_err);
     yyjson_mut_obj_add_strcpy(doc, root, "poolBanner", session ? session->pool_banner : "");
+    char network_buf[16];
+    yyjson_mut_obj_add_strcpy(doc, root, "poolNetwork",
+                              format_pool_network(session ? session->network_magic : 0, network_buf, sizeof(network_buf)));
     yyjson_mut_obj_add_int(doc, root, "isUsingFallbackStratum", g->SYSTEM_MODULE.is_using_fallback ? 1 : 0);
     
     yyjson_mut_obj_add_uint(doc, root, "primaryPoolIndex", prim_idx);
