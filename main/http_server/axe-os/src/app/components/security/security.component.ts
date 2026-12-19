@@ -17,7 +17,6 @@ import { TooltipTextIconComponent } from '../tooltip-text-icon/tooltip-text-icon
 @Component({
   selector: 'app-security',
   templateUrl: './security.component.html',
-  styleUrls: ['./security.component.scss'],
   imports: [AsyncPipe, FormsModule, ReactiveFormsModule, CheckboxComponent, TooltipTextIconComponent]
 })
 export class SecurityComponent implements OnInit, OnDestroy {
