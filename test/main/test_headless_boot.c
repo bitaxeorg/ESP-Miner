@@ -203,6 +203,7 @@ const lv_font_t ui_font_AngelWish40 = {0};
 #define ota_security_lock headless_lock
 #define ota_security_remaining_seconds headless_remaining_seconds
 #define ota_security_is_update_allowed headless_is_update_allowed
+#define ota_security_get_status headless_get_status
 #define ota_security_request_pin headless_request_pin
 #define ota_security_pin_pending_remaining_seconds headless_pin_pending_remaining_seconds
 #define ota_security_get_active_pin headless_get_active_pin

@@ -52,8 +52,7 @@ void ota_security_init(bool has_display)
     bool pending = nvs_config_get_bool(NVS_CONFIG_OTA_PIN_PENDING);
     if (pending) {
         nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, false);
-        if (has_display && esp_reset_reason() == ESP_RST_POWERON &&
-            nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED)) {
+        if (has_display && esp_reset_reason() == ESP_RST_POWERON) {
             uint32_t code = esp_random() % 1000000;
             snprintf(active_pin, sizeof(active_pin), "%06" PRIu32, code);
             pin_deadline_us = esp_timer_get_time() + OTA_PIN_VALID_DURATION_US;
@@ -95,6 +94,22 @@ bool ota_security_is_update_allowed(void)
     return !nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED) || ota_security_remaining_seconds() > 0;
 }
 
+void ota_security_get_status(ota_security_status_t *out)
+{
+    if (!out) {
+        return;
+    }
+
+    pthread_mutex_lock(&ota_mutex);
+    int64_t now_us = esp_timer_get_time();
+    expire_state_locked(now_us);
+    out->pending_remaining_s = remaining_seconds_from_deadline(pending_deadline_us, now_us);
+    out->active_remaining_s = remaining_seconds_from_deadline(pin_deadline_us, now_us);
+    out->attempts_left = out->active_remaining_s > 0 ? pin_attempts_left : 0;
+    out->unlock_remaining_s = remaining_seconds_from_deadline(unlock_deadline_us, now_us);
+    pthread_mutex_unlock(&ota_mutex);
+}
+
 ota_pin_request_result_t ota_security_request_pin(bool has_display, uint32_t *pending_remaining_s)
 {
     if (pending_remaining_s) {
@@ -108,8 +123,7 @@ ota_pin_request_result_t ota_security_request_pin(bool has_display, uint32_t *pe
     ota_pin_request_result_t result = OTA_PIN_REQ_OK;
     if (!has_display) {
         result = OTA_PIN_REQ_NO_DISPLAY;
-    } else if (!nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED) ||
-               (unlock_deadline_us != 0 && now_us < unlock_deadline_us)) {
+    } else if (unlock_deadline_us != 0 && now_us < unlock_deadline_us) {
         result = OTA_PIN_REQ_ALREADY_UNLOCKED;
     } else if (pin_deadline_us != 0 && now_us < pin_deadline_us && pin_attempts_left > 0) {
         result = OTA_PIN_REQ_ALREADY_ACTIVE;

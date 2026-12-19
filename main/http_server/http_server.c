@@ -486,6 +486,23 @@ esp_err_t set_cors_headers(httpd_req_t * req)
     return ESP_OK;
 }
 
+typedef enum {
+    ROUTE_FLAG_NONE                    = 0,
+    ROUTE_FLAG_AUTH_PUBLIC             = 1 << 0,
+    ROUTE_FLAG_AUTH_RECOVERY           = 1 << 1,
+    ROUTE_FLAG_REQUIRE_PHYSICAL_UNLOCK = 1 << 2,
+} route_flags_t;
+
+typedef struct {
+    const char *uri;
+    httpd_method_t method;
+    esp_err_t (*handler)(httpd_req_t *);
+    uint8_t flags;
+    bool is_websocket;
+    esp_err_t (*ws_pre_handshake_cb)(httpd_req_t *);
+    esp_err_t (*ws_post_handshake_cb)(httpd_req_t *);
+} api_route_t;
+
 static esp_err_t rest_api_wrapper(httpd_req_t * req)
 {
     if (is_network_allowed(req) != ESP_OK) {
@@ -497,12 +514,22 @@ static esp_err_t rest_api_wrapper(httpd_req_t * req)
         return ESP_OK;
     }
 
-    if (http_auth_validate(req) != ESP_OK) {
-        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
+    const api_route_t *route = (const api_route_t *)req->user_ctx;
+    bool skip_auth = (route->flags & ROUTE_FLAG_AUTH_PUBLIC) ||
+                     ((route->flags & ROUTE_FLAG_AUTH_RECOVERY) && !nvs_config_get_bool(NVS_CONFIG_AUTH_READ_REQUIRED));
+    if (!skip_auth) {
+        if (http_auth_validate(req) != ESP_OK) {
+            return req->content_len > 0 ? ESP_FAIL : ESP_OK;
+        }
     }
 
-    esp_err_t (*handler)(httpd_req_t *) = (esp_err_t (*)(httpd_req_t *))req->user_ctx;
-    return handler(req);
+    if ((route->flags & ROUTE_FLAG_REQUIRE_PHYSICAL_UNLOCK) && !ota_security_is_update_allowed()) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        HTTP_send_json_error(req, "403 Forbidden", "Physical unlock required. Press the BOOT button or use a recovery PIN.");
+        return ESP_FAIL;
+    }
+
+    return route->handler(req);
 }
 
 esp_err_t HTTP_send_json_error(httpd_req_t * req, const char * status, const char * message)
@@ -1571,11 +1598,11 @@ static esp_err_t send_yyjson_response(httpd_req_t *req, yyjson_mut_doc *doc, con
     return res;
 }
 
-static esp_err_t GET_ota_pin(httpd_req_t *req)
+static esp_err_t GET_security_pin(httpd_req_t *req)
 {
-    uint32_t pending_remaining = ota_security_pin_pending_remaining_seconds();
-    uint32_t active_remaining = ota_security_pin_active_remaining_seconds();
-    uint32_t attempts_left = ota_security_pin_attempts_left();
+    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
+    ota_security_status_t status = {0};
+    ota_security_get_status(&status);
 
     const yyjson_alc *alc = yyjson_psram_alc();
     yyjson_mut_doc *doc = yyjson_mut_doc_new(alc);
@@ -1584,18 +1611,21 @@ static esp_err_t GET_ota_pin(httpd_req_t *req)
     }
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_obj_add_bool(doc, root, "pending", pending_remaining > 0);
-    yyjson_mut_obj_add_uint(doc, root, "pendingRemaining", pending_remaining);
-    yyjson_mut_obj_add_bool(doc, root, "active", active_remaining > 0);
-    yyjson_mut_obj_add_uint(doc, root, "activeRemaining", active_remaining);
-    yyjson_mut_obj_add_uint(doc, root, "attemptsLeft", attempts_left);
+    yyjson_mut_obj_add_bool(doc, root, "pending", status.pending_remaining_s > 0);
+    yyjson_mut_obj_add_uint(doc, root, "pendingRemaining", status.pending_remaining_s);
+    yyjson_mut_obj_add_bool(doc, root, "active", status.active_remaining_s > 0);
+    yyjson_mut_obj_add_uint(doc, root, "activeRemaining", status.active_remaining_s);
+    yyjson_mut_obj_add_uint(doc, root, "attemptsLeft", status.attempts_left);
+    yyjson_mut_obj_add_bool(doc, root, "unlocked", status.unlock_remaining_s > 0);
+    yyjson_mut_obj_add_uint(doc, root, "unlockRemaining", status.unlock_remaining_s);
+    yyjson_mut_obj_add_bool(doc, root, "displayActive", GLOBAL_STATE->SYSTEM_MODULE.is_screen_active);
 
     esp_err_t res = send_yyjson_response(req, doc, alc);
     yyjson_mut_doc_free(doc);
     return res;
 }
 
-static esp_err_t POST_ota_pin(httpd_req_t *req)
+static esp_err_t POST_security_pin(httpd_req_t *req)
 {
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
     uint32_t pending_remaining = 0;
@@ -1605,7 +1635,7 @@ static esp_err_t POST_ota_pin(httpd_req_t *req)
         case OTA_PIN_REQ_NO_DISPLAY:
             return HTTP_send_json_error(req, "409 Conflict", "No active display available to show recovery PIN");
         case OTA_PIN_REQ_ALREADY_UNLOCKED:
-            return HTTP_send_json_error(req, "409 Conflict", "OTA updates are already unlocked");
+            return HTTP_send_json_error(req, "409 Conflict", "Device is already physically unlocked");
         case OTA_PIN_REQ_ALREADY_ACTIVE:
             return HTTP_send_json_error(req, "409 Conflict", "A recovery PIN is already active");
         case OTA_PIN_REQ_OK:
@@ -1629,11 +1659,15 @@ static esp_err_t POST_ota_pin(httpd_req_t *req)
     return res;
 }
 
-static esp_err_t POST_ota_unlock(httpd_req_t *req)
+static esp_err_t POST_security_unlock(httpd_req_t *req)
 {
     int total_len = req->content_len;
     if (total_len <= 0 || total_len > 128) {
-        return HTTP_send_json_error(req, "400 Bad Request", "Invalid request payload");
+        if (total_len > 0) {
+            httpd_resp_set_hdr(req, "Connection", "close");
+        }
+        HTTP_send_json_error(req, "400 Bad Request", "Invalid request payload");
+        return total_len > 0 ? ESP_FAIL : ESP_OK;
     }
 
     char buf[128 + YYJSON_PADDING_SIZE];
@@ -1919,16 +1953,20 @@ esp_err_t http_404_error_handler(httpd_req_t * req, httpd_err_code_t err)
 
 esp_err_t start_rest_server(GlobalState * GLOBAL_STATE)
 {
-    const httpd_uri_t routes[] = {
+    static const api_route_t routes[] = {
         // CORS preflight
-        { .uri = "/api/*",                         .method = HTTP_OPTIONS, .handler = handle_options_request },
+        { .uri = "/api/*",                         .method = HTTP_OPTIONS, .handler = handle_options_request,     .flags = ROUTE_FLAG_AUTH_PUBLIC },
+
+        // Security & physical recovery
+        { .uri = "/api/security/pin",              .method = HTTP_GET,     .handler = GET_security_pin,           .flags = ROUTE_FLAG_AUTH_RECOVERY },
+        { .uri = "/api/security/pin",              .method = HTTP_POST,    .handler = POST_security_pin,          .flags = ROUTE_FLAG_AUTH_RECOVERY },
+        { .uri = "/api/security/unlock",           .method = HTTP_POST,    .handler = POST_security_unlock,       .flags = ROUTE_FLAG_AUTH_RECOVERY },
 
         // System queries & telemetry
         { .uri = "/api/system/asic",               .method = HTTP_GET,     .handler = GET_system_asic },
         { .uri = "/api/system/firmware/checksum",  .method = HTTP_GET,     .handler = GET_system_firmware_checksum },
         { .uri = "/api/system/info",               .method = HTTP_GET,     .handler = GET_system_info },
         { .uri = "/api/system/logs",               .method = HTTP_GET,     .handler = GET_system_logs },
-        { .uri = "/api/system/ota/pin",            .method = HTTP_GET,     .handler = GET_ota_pin },
         { .uri = "/api/system/scoreboard",         .method = HTTP_GET,     .handler = GET_scoreboard },
         { .uri = "/api/system/statistics",         .method = HTTP_GET,     .handler = GET_system_statistics },
         { .uri = "/api/system/wifi/scan",          .method = HTTP_GET,     .handler = GET_wifi_scan },
@@ -1940,12 +1978,10 @@ esp_err_t start_rest_server(GlobalState * GLOBAL_STATE)
 
         // System actions & OTA updates
         { .uri = "/api/system/blockFound/dismiss", .method = HTTP_POST,    .handler = POST_dismiss_block_found },
-        { .uri = "/api/system/boot",               .method = HTTP_POST,    .handler = POST_system_boot },
+        { .uri = "/api/system/boot",               .method = HTTP_POST,    .handler = POST_system_boot,           .flags = ROUTE_FLAG_REQUIRE_PHYSICAL_UNLOCK },
         { .uri = "/api/system/identify",           .method = HTTP_POST,    .handler = POST_identify },
-        { .uri = "/api/system/OTA",                .method = HTTP_POST,    .handler = POST_OTA_update },
-        { .uri = "/api/system/OTAWWW",             .method = HTTP_POST,    .handler = POST_WWW_update },
-        { .uri = "/api/system/ota/pin",            .method = HTTP_POST,    .handler = POST_ota_pin },
-        { .uri = "/api/system/ota/unlock",         .method = HTTP_POST,    .handler = POST_ota_unlock },
+        { .uri = "/api/system/OTA",                .method = HTTP_POST,    .handler = POST_OTA_update,            .flags = ROUTE_FLAG_REQUIRE_PHYSICAL_UNLOCK },
+        { .uri = "/api/system/OTAWWW",             .method = HTTP_POST,    .handler = POST_WWW_update,            .flags = ROUTE_FLAG_REQUIRE_PHYSICAL_UNLOCK },
         { .uri = "/api/system/pause",              .method = HTTP_POST,    .handler = POST_mining_pause },
         { .uri = "/api/system/restart",            .method = HTTP_POST,    .handler = POST_restart },
         { .uri = "/api/system/resume",             .method = HTTP_POST,    .handler = POST_mining_resume },
@@ -1988,9 +2024,16 @@ esp_err_t start_rest_server(GlobalState * GLOBAL_STATE)
     websocket_init(server);
 
     for (size_t i = 0; i < num_routes; i++) {
-        httpd_uri_t entry = routes[i];
+        httpd_uri_t entry = {
+            .uri = routes[i].uri,
+            .method = routes[i].method,
+            .handler = routes[i].handler,
+            .is_websocket = routes[i].is_websocket,
+            .ws_pre_handshake_cb = routes[i].ws_pre_handshake_cb,
+            .ws_post_handshake_cb = routes[i].ws_post_handshake_cb,
+        };
         if (strncmp(entry.uri, "/api/", 5) == 0 && !entry.is_websocket) {
-            entry.user_ctx = (void *)routes[i].handler;
+            entry.user_ctx = (void *)&routes[i];
             entry.handler = rest_api_wrapper;
         }
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &entry));

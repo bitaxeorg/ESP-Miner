@@ -377,13 +377,16 @@ static lv_obj_t * create_scr_firmware() {
 }
 
 static lv_obj_t * create_scr_ota_pin() {
-    lv_obj_t * scr = create_flex_screen(3);
+    lv_obj_t * scr = create_flex_screen(4);
     lv_obj_set_flex_align(scr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *label1 = lv_label_create(scr);
-    lv_label_set_text(label1, "OTA UNLOCK PIN");
+    lv_label_set_text(label1, "UNLOCK PIN");
 
     ota_pin_code_label = lv_label_create(scr);
+    lv_obj_set_style_text_font(ota_pin_code_label, &ui_font_DigitalNumbers16, LV_PART_MAIN);
+    lv_obj_set_style_pad_top(ota_pin_code_label, -3, LV_PART_MAIN);
+    lv_obj_set_height(ota_pin_code_label, 16);
     lv_label_set_text(ota_pin_code_label, "");
 
     ota_pin_timeout_label = lv_label_create(scr);
@@ -753,6 +756,15 @@ static void screen_update_cb(lv_timer_t * timer)
         return;
     }
 
+    if (module->overheat_mode) {
+        if (strcmp(module->ip_addr_str, lv_label_get_text(overheat_ip_addr_label)) != 0) {
+            lv_label_set_text(overheat_ip_addr_label, module->ip_addr_str);
+        }
+
+        screen_show(SCR_OVERHEAT);
+        return;
+    }
+
     char ota_pin[OTA_PIN_BUF_SIZE];
     uint32_t ota_pin_remaining = 0;
     if (ota_security_get_active_pin(ota_pin, sizeof(ota_pin), &ota_pin_remaining)) {
@@ -775,15 +787,6 @@ static void screen_update_cb(lv_timer_t * timer)
         lv_label_set_text(asic_status_label, module->asic_status);
 
         screen_show(SCR_ASIC_STATUS);
-        return;
-    }
-
-    if (module->overheat_mode) {
-        if (strcmp(module->ip_addr_str, lv_label_get_text(overheat_ip_addr_label)) != 0) {
-            lv_label_set_text(overheat_ip_addr_label, module->ip_addr_str);
-        }
-
-        screen_show(SCR_OVERHEAT);
         return;
     }
 

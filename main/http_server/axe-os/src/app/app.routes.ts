@@ -5,6 +5,7 @@ import { LogsComponent } from './components/logs/logs.component';
 import { SystemComponent } from './components/system/system.component';
 import { UpdateComponent } from './components/update/update.component';
 import { SettingsComponent } from './components/settings/settings.component';
+import { SecurityComponent } from './components/security/security.component';
 import { NetworkComponent } from './components/network/network.component';
 import { SwarmComponent } from './components/swarm/swarm.component';
 import { ScoreboardComponent } from './components/scoreboard/scoreboard.component';
@@ -56,6 +57,11 @@ export const routes: Routes = [
         path: 'network',
         component: NetworkComponent,
         title: `${TITLE_PREFIX} Network`,
+      },
+      {
+        path: 'security',
+        component: SecurityComponent,
+        title: `${TITLE_PREFIX} Security`,
       },
       {
         path: 'settings',

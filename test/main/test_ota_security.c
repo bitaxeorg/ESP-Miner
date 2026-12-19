@@ -127,10 +127,6 @@ TEST_CASE("Recovery PIN request validates prerequisites and deduplicates writes"
     TEST_ASSERT_EQUAL_UINT32(0, remaining);
     TEST_ASSERT_FALSE(pin_pending_nvs);
 
-    button_required = false;
-    TEST_ASSERT_EQUAL(OTA_PIN_REQ_ALREADY_UNLOCKED, ota_security_request_pin(true, &remaining));
-    button_required = true;
-
     ota_security_unlock_from_button();
     TEST_ASSERT_EQUAL(OTA_PIN_REQ_ALREADY_UNLOCKED, ota_security_request_pin(true, &remaining));
     ota_security_lock();
@@ -180,6 +176,12 @@ TEST_CASE("Recovery PIN activates only on cold boot with an active display", "[o
     TEST_ASSERT_EQUAL_STRING("007042", pin);
     TEST_ASSERT_EQUAL_UINT32(OTA_PIN_VALID_DURATION_S, remaining);
     TEST_ASSERT_EQUAL_UINT32(OTA_PIN_MAX_ATTEMPTS, ota_security_pin_attempts_left());
+    ota_security_status_t status = {0};
+    ota_security_get_status(&status);
+    TEST_ASSERT_EQUAL_UINT32(0, status.pending_remaining_s);
+    TEST_ASSERT_EQUAL_UINT32(OTA_PIN_VALID_DURATION_S, status.active_remaining_s);
+    TEST_ASSERT_EQUAL_UINT32(OTA_PIN_MAX_ATTEMPTS, status.attempts_left);
+    TEST_ASSERT_EQUAL_UINT32(0, status.unlock_remaining_s);
     TEST_ASSERT_EQUAL(OTA_PIN_REQ_ALREADY_ACTIVE, ota_security_request_pin(true, NULL));
 }
 

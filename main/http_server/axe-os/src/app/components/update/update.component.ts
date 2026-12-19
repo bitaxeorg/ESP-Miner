@@ -1,5 +1,5 @@
 import { Component, ViewChild, ElementRef, OnDestroy } from '@angular/core';
-import { Observable, map, switchMap, catchError, of } from 'rxjs';
+import { Observable, Subject, map, switchMap, catchError, of, takeUntil } from 'rxjs';
 import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { ToastrService } from 'ngx-toastr';
@@ -10,8 +10,9 @@ import { LocalStorageService } from 'src/app/local-storage.service';
 import { ModalComponent } from '../modal/modal.component';
 import { FirmwareChecksum, SystemInfo } from 'src/app/generated/models';
 import { AsyncPipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
-import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { FormsModule } from '@angular/forms';
 
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
 
@@ -23,7 +24,7 @@ export type FirmwareVerifyStatus = 'idle' | 'checking' | 'match' | 'mismatch' | 
   selector: 'app-update',
   templateUrl: './update.component.html',
   styleUrls: ['./update.component.scss'],
-  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, ReactiveFormsModule, AsyncPipe]
+  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, AsyncPipe, RouterLink]
 })
 export class UpdateComponent implements OnDestroy {
 
@@ -36,13 +37,6 @@ export class UpdateComponent implements OnDestroy {
 
   public info$: Observable<SystemInfo>;
   public otaLocked = true;
-  public otaButtonRequiredControl = new FormControl(true, { nonNullable: true });
-  public savingOtaProtection = false;
-  public otaPinPending = false;
-  public otaPinActive = false;
-  public otaPinInput = '';
-  public requestingOtaPin = false;
-  public submittingOtaPin = false;
 
   @ViewChild('firmwareUpload') firmwareUpload!: ElementRef<HTMLInputElement>;
   @ViewChild('websiteUpload') websiteUpload!: ElementRef<HTMLInputElement>;
@@ -61,8 +55,7 @@ export class UpdateComponent implements OnDestroy {
 
   private currentVersion: string | undefined = undefined;
   private pendingGithubAction: (() => void) | null = null;
-  private pendingOtaButtonRequired: boolean | null = null;
-  private otaPinPendingTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroy$ = new Subject<void>();
 
   constructor(
     private systemService: SystemApiService,
@@ -82,29 +75,9 @@ export class UpdateComponent implements OnDestroy {
     this.info$ = this.liveDataService.info$;
 
     // Reload page if firmware version changes
-    this.liveDataService.info$.subscribe(info => {
+    this.liveDataService.info$.pipe(takeUntil(this.destroy$)).subscribe(info => {
       const buttonRequired = info.otaButtonRequired !== 0;
-      if (buttonRequired === this.pendingOtaButtonRequired &&
-          (!buttonRequired || info.otaUnlockRemaining === 0)) {
-        this.pendingOtaButtonRequired = null;
-      }
-      if (this.pendingOtaButtonRequired === null) {
-        this.otaLocked = buttonRequired && !(info.otaUnlockRemaining > 0);
-        if (!this.otaLocked) {
-          this.otaPinPending = false;
-          this.otaPinActive = false;
-          this.otaPinInput = '';
-          this.clearOtaPinPendingTimer();
-        }
-        if (!this.savingOtaProtection) {
-          this.otaButtonRequiredControl.setValue(buttonRequired);
-          if (this.otaLocked) {
-            this.otaButtonRequiredControl.disable();
-          } else {
-            this.otaButtonRequiredControl.enable();
-          }
-        }
-      }
+      this.otaLocked = buttonRequired && !(info.otaUnlockRemaining > 0);
       if (this.currentVersion === undefined) {
         this.currentVersion = info.version;
       } else if (info.version !== this.currentVersion) {
@@ -113,12 +86,9 @@ export class UpdateComponent implements OnDestroy {
     });
 
     // Reload page when device comes back online after a successful update
-    this.liveDataService.connected$.subscribe(connected => {
+    this.liveDataService.connected$.pipe(takeUntil(this.destroy$)).subscribe(connected => {
       if (connected && this.updateStatus === 'success') {
         window.location.reload();
-      }
-      if (connected && this.otaLocked) {
-        this.refreshOtaPinStatus();
       }
     });
   }
@@ -376,117 +346,8 @@ export class UpdateComponent implements OnDestroy {
     });
   }
 
-  public toggleOtaButtonRequired(checked: boolean): void {
-    this.pendingOtaButtonRequired = null;
-    this.savingOtaProtection = true;
-    this.otaButtonRequiredControl.disable();
-    this.systemService.updateSystem('', { otaButtonRequired: checked ? 1 : 0 }).subscribe({
-      next: () => {
-        this.savingOtaProtection = false;
-        this.pendingOtaButtonRequired = checked;
-        this.otaLocked = checked;
-        if (!checked) {
-          this.otaButtonRequiredControl.enable();
-        }
-        this.toastrService.success(checked ? 'Update button protection enabled.' : 'Update button protection disabled. Remote updates are allowed.');
-      },
-      error: (err) => {
-        this.savingOtaProtection = false;
-        this.otaButtonRequiredControl.setValue(!checked);
-        if (!this.otaLocked) {
-          this.otaButtonRequiredControl.enable();
-        }
-        this.toastrService.error(`Failed to change update protection. ${getHttpErrorMessage(err)}`);
-      }
-    });
-  }
-
   public ngOnDestroy(): void {
-    this.clearOtaPinPendingTimer();
-  }
-
-  private clearOtaPinPendingTimer(): void {
-    if (this.otaPinPendingTimer !== null) {
-      clearTimeout(this.otaPinPendingTimer);
-      this.otaPinPendingTimer = null;
-    }
-  }
-
-  private scheduleOtaPinPendingRefresh(remainingSeconds: number): void {
-    this.clearOtaPinPendingTimer();
-    if (remainingSeconds <= 0) {
-      return;
-    }
-    this.otaPinPendingTimer = setTimeout(() => {
-      this.otaPinPendingTimer = null;
-      this.refreshOtaPinStatus();
-    }, remainingSeconds * 1000);
-  }
-
-  public refreshOtaPinStatus(): void {
-    this.systemService.getOtaPinStatus().subscribe({
-      next: (status) => {
-        this.otaPinPending = status.pending;
-        this.otaPinActive = status.active;
-        if (status.pending) {
-          this.scheduleOtaPinPendingRefresh(status.pendingRemaining);
-        } else {
-          this.clearOtaPinPendingTimer();
-        }
-        if (!status.active) {
-          this.otaPinInput = '';
-        }
-      },
-      error: () => {}
-    });
-  }
-
-  public requestOtaPin(): void {
-    this.requestingOtaPin = true;
-    this.systemService.requestOtaPin().subscribe({
-      next: (res) => {
-        this.requestingOtaPin = false;
-        this.otaPinPending = res.pending;
-        if (res.pending) {
-          this.scheduleOtaPinPendingRefresh(res.pendingRemaining);
-        } else {
-          this.clearOtaPinPendingTimer();
-        }
-        this.toastrService.info(res.message);
-      },
-      error: (err) => {
-        this.requestingOtaPin = false;
-        this.toastrService.error(getHttpErrorMessage(err));
-        this.refreshOtaPinStatus();
-      }
-    });
-  }
-
-  public submitOtaPin(): void {
-    const pin = this.otaPinInput.trim();
-    if (!/^\d{6}$/.test(pin)) {
-      return;
-    }
-    this.submittingOtaPin = true;
-    this.systemService.unlockOtaWithPin(pin).subscribe({
-      next: () => {
-        this.submittingOtaPin = false;
-        this.otaPinActive = false;
-        this.otaPinPending = false;
-        this.otaPinInput = '';
-        this.clearOtaPinPendingTimer();
-        this.otaLocked = false;
-        this.otaButtonRequiredControl.enable();
-        this.toastrService.success('Updates unlocked for 120 seconds.');
-      },
-      error: (err) => {
-        this.submittingOtaPin = false;
-        this.otaPinInput = '';
-        this.toastrService.error(getHttpErrorMessage(err));
-        if (err instanceof HttpErrorResponse && (err.status === 409 || err.error?.attemptsLeft === 0)) {
-          this.otaPinActive = false;
-        }
-      }
-    });
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 }

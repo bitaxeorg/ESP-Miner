@@ -26,11 +26,19 @@ typedef enum {
     OTA_PIN_VERIFY_INACTIVE,
 } ota_pin_verify_result_t;
 
+typedef struct {
+    uint32_t pending_remaining_s;
+    uint32_t active_remaining_s;
+    uint32_t attempts_left;
+    uint32_t unlock_remaining_s;
+} ota_security_status_t;
+
 void ota_security_init(bool has_display);
 void ota_security_unlock_from_button(void);
 void ota_security_lock(void);
 uint32_t ota_security_remaining_seconds(void);
 bool ota_security_is_update_allowed(void);
+void ota_security_get_status(ota_security_status_t *out);
 
 ota_pin_request_result_t ota_security_request_pin(bool has_display, uint32_t *pending_remaining_s);
 uint32_t ota_security_pin_pending_remaining_seconds(void);
