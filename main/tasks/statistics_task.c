@@ -205,13 +205,34 @@ void statistics_task(void * pvParameters)
         const uint64_t currentTime = esp_timer_get_time() / 1000;
         const uint16_t configStatsFrequency = nvs_config_get_u16(NVS_CONFIG_STATISTICS_FREQUENCY);
 
-        if (0 != configStatsFrequency) {
-            // Record every second (DEFAULT_POLL_RATE is 1000ms)
-            if (currentTime >= statsData.timestamp + 1000) {
+        if (0 == configStatsFrequency) {
+            removeStatisticsBuffer();
+        }
+
+        if (currentTime >= statsData.timestamp + 1000) {
+            statsData.timestamp = currentTime;
+
+            PoolSession *active_session = POOL_get_active_session(GLOBAL_STATE);
+            uint64_t current_shares = active_session ? (active_session->shares_accepted + active_session->shares_rejected) : 0;
+            bool has_new_share_rt = active_session && current_shares != last_shares_count && active_session->response_time > 0.0f;
+            float rt_min = 0.0f;
+            float rt_max = 0.0f;
+            if (has_new_share_rt) {
+                rt_min = active_session->response_time_min > 0.0f ? active_session->response_time_min : active_session->response_time;
+                rt_max = active_session->response_time_max > 0.0f ? active_session->response_time_max : active_session->response_time;
+            }
+            if (active_session) {
+                active_session->last_response_time_min = rt_min;
+                active_session->last_response_time_max = rt_max;
+                active_session->response_time_min = 0.0f;
+                active_session->response_time_max = 0.0f;
+            }
+            last_shares_count = current_shares;
+
+            if (0 != configStatsFrequency) {
                 int8_t wifiRSSI = -90;
                 get_wifi_current_rssi(&wifiRSSI);
 
-                statsData.timestamp = currentTime;
                 snprintf(statsData.tokens[SRC_HASHRATE], STATS_TOKEN_LEN, "%.2f", sys_module->current_hashrate);
                 snprintf(statsData.tokens[SRC_HASHRATE_1m], STATS_TOKEN_LEN, "%.2f", sys_module->hashrate_1m);
                 snprintf(statsData.tokens[SRC_HASHRATE_10m], STATS_TOKEN_LEN, "%.2f", sys_module->hashrate_10m);
@@ -230,35 +251,18 @@ void statistics_task(void * pvParameters)
                 snprintf(statsData.tokens[SRC_WIFI_RSSI], STATS_TOKEN_LEN, "%d", (int)wifiRSSI);
                 snprintf(statsData.tokens[SRC_FREE_HEAP], STATS_TOKEN_LEN, "%" PRIu32, esp_get_free_heap_size());
 
-                PoolSession *active_session = POOL_get_active_session(GLOBAL_STATE);
-                uint64_t current_shares = active_session ? (active_session->shares_accepted + active_session->shares_rejected) : 0;
-                if (active_session && current_shares != last_shares_count && active_session->response_time > 0.0f) {
-                    statsData.responseTimeMin = active_session->response_time_min > 0.0f ? active_session->response_time_min : active_session->response_time;
-                    statsData.responseTimeMax = active_session->response_time_max > 0.0f ? active_session->response_time_max : active_session->response_time;
-                    active_session->last_response_time_min = statsData.responseTimeMin;
-                    active_session->last_response_time_max = statsData.responseTimeMax;
+                statsData.responseTimeMin = rt_min;
+                statsData.responseTimeMax = rt_max;
+                if (has_new_share_rt) {
                     snprintf(statsData.tokens[SRC_RESPONSE_TIME_MIN], STATS_TOKEN_LEN, "%.2f", statsData.responseTimeMin);
                     snprintf(statsData.tokens[SRC_RESPONSE_TIME_MAX], STATS_TOKEN_LEN, "%.2f", statsData.responseTimeMax);
                 } else {
-                    statsData.responseTimeMin = 0.0f;
-                    statsData.responseTimeMax = 0.0f;
-                    if (active_session) {
-                        active_session->last_response_time_min = 0.0f;
-                        active_session->last_response_time_max = 0.0f;
-                    }
                     strcpy(statsData.tokens[SRC_RESPONSE_TIME_MIN], "null");
                     strcpy(statsData.tokens[SRC_RESPONSE_TIME_MAX], "null");
-                }
-                last_shares_count = current_shares;
-                if (active_session) {
-                    active_session->response_time_min = 0.0f;
-                    active_session->response_time_max = 0.0f;
                 }
 
                 addStatisticData(&statsData, configStatsFrequency);
             }
-        } else {
-            removeStatisticsBuffer();
         }
 
         vTaskDelayUntil(&taskWakeTime, DEFAULT_POLL_RATE / portTICK_PERIOD_MS); // taskWakeTime is automatically updated
