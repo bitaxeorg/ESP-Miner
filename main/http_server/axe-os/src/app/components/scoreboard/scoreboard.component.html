@@ -41,7 +41,7 @@
               <td appTooltip="{{ entry.difficulty }}" tooltipPosition="top" class="">{{ entry.difficulty | diffSuffix }}</td>
               <td class="font-monospace">{{ entry.job_id }}</td>
               <td class="font-monospace">{{ entry.extranonce2 }}</td>
-              <td appTooltip="{{ entry.since | dateAgo: {intervals: 2} }} ago" tooltipPosition="top">{{ entry.ntime * 1000 | date:'yyyy-MM-dd HH:mm:ss' }}</td>
+              <td appTooltip="{{ entry.since | dateAgo: {intervals: 2} }} ago" tooltipPosition="top">{{ formatTime(entry.ntime) }}</td>
               <td class="font-monospace">{{ entry.nonce }}</td>
               <td class="font-monospace">{{ entry.version_bits }}</td>
             </tr>

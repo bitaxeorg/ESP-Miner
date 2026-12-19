@@ -32,7 +32,6 @@ import { ProgressbarComponent } from '../progressbar/progressbar.component';
 import { ConfettiComponent } from '../confetti/confetti.component';
 import { AddressPipe } from '../../pipes/address.pipe';
 import { SatsPipe } from '../../pipes/sats.pipe';
-import { NgTemplateOutlet } from '@angular/common';
 
 type PoolLabel = 'Primary' | 'Fallback';
 type MessageType =
@@ -102,7 +101,6 @@ const WIDGET_DEFAULTS: WidgetDef[] = [
   imports: [
     TooltipDirective,
     TooltipTextIconComponent,
-    NgTemplateOutlet,
     FormsModule,
     ReactiveFormsModule,
     DropdownComponent,
@@ -119,6 +117,7 @@ const WIDGET_DEFAULTS: WidgetDef[] = [
   ]
 })
 export class HomeComponent implements OnInit, OnDestroy {
+  public readonly powerFaultMessage = 'Not available - Power fault';
   public messages: ISystemMessage[] = [];
 
   public info$!: Observable<ISystemInfo>;
