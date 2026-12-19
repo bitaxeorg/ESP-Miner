@@ -390,6 +390,10 @@ static lv_obj_t * create_scr_ota_pin() {
     lv_label_set_text(ota_pin_code_label, "");
 
     ota_pin_timeout_label = lv_label_create(scr);
+    lv_obj_set_style_pad_top(ota_pin_timeout_label, 1, LV_PART_MAIN);
+    if (!is_large_display()) {
+        lv_obj_set_height(ota_pin_timeout_label, 8);
+    }
     lv_label_set_text(ota_pin_timeout_label, "");
 
     return scr;
