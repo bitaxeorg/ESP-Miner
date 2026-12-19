@@ -104,6 +104,31 @@
         <small>(esp-miner.bin)</small>
 
         @if (info$ | async; as info) {
+          @if (otaLocked && info.display !== 'NONE') {
+            <div class="mt-3 pt-3 border-t border-white/10">
+              @if (otaPinActive) {
+                <p class="text-sm text-secondary mb-2">Enter the 6-digit recovery PIN shown on the device screen.</p>
+                <div class="flex gap-2">
+                  <input type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
+                    id="otaRecoveryPin" class="input-text w-full" placeholder="6-digit PIN"
+                    [(ngModel)]="otaPinInput" [disabled]="submittingOtaPin"
+                    (keyup.enter)="submitOtaPin()">
+                  <button type="button" class="btn whitespace-nowrap"
+                    [disabled]="submittingOtaPin || otaPinInput.trim().length !== 6"
+                    (click)="submitOtaPin()">Unlock</button>
+                </div>
+              } @else if (otaPinPending) {
+                <p class="text-sm text-secondary mb-2">Recovery PIN requested. Power-cycle the device within 120 seconds to display the PIN on its screen.</p>
+              } @else {
+                <button type="button" class="btn btn-secondary w-full text-sm"
+                  [disabled]="requestingOtaPin"
+                  (click)="requestOtaPin()">
+                  Request recovery PIN
+                </button>
+              }
+            </div>
+          }
+
           <div class="mt-4 pt-3 border-t border-white/10">
             <div class="flex items-center gap-2"
               [class.opacity-50]="otaButtonRequiredControl.disabled"

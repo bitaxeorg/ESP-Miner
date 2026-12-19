@@ -4,6 +4,8 @@
 #include "unity.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
+#include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
 #include "../../main/global_state.h"
@@ -35,8 +37,27 @@ static int64_t headless_get_time(void)
 
 static bool headless_get_bool(NvsConfigKey key)
 {
+    if (key == NVS_CONFIG_OTA_PIN_PENDING) {
+        return false;
+    }
     TEST_ASSERT_EQUAL(NVS_CONFIG_OTA_BUTTON_REQUIRED, key);
     return true;
+}
+
+static void headless_set_bool(NvsConfigKey key, bool value)
+{
+    (void)key;
+    (void)value;
+}
+
+static esp_reset_reason_t headless_reset_reason(void)
+{
+    return ESP_RST_POWERON;
+}
+
+static uint32_t headless_random(void)
+{
+    return 0;
 }
 
 static char * headless_get_string(NvsConfigKey key)
@@ -177,15 +198,28 @@ const lv_font_t ui_font_OpenSansBold13 = {0};
 const lv_font_t ui_font_OpenSansBold14 = {0};
 const lv_font_t ui_font_AngelWish40 = {0};
 
+#define ota_security_init headless_ota_init
 #define ota_security_unlock_from_button headless_unlock_from_button
 #define ota_security_lock headless_lock
 #define ota_security_remaining_seconds headless_remaining_seconds
 #define ota_security_is_update_allowed headless_is_update_allowed
+#define ota_security_request_pin headless_request_pin
+#define ota_security_pin_pending_remaining_seconds headless_pin_pending_remaining_seconds
+#define ota_security_get_active_pin headless_get_active_pin
+#define ota_security_pin_active_remaining_seconds headless_pin_active_remaining_seconds
+#define ota_security_pin_attempts_left headless_pin_attempts_left
+#define ota_security_verify_pin headless_verify_pin
 #define esp_timer_get_time headless_get_time
 #define nvs_config_get_bool headless_get_bool
+#define nvs_config_set_bool headless_set_bool
+#define esp_reset_reason headless_reset_reason
+#define esp_random headless_random
 #include "../../main/ota_security.c"
 #undef esp_timer_get_time
 #undef nvs_config_get_bool
+#undef nvs_config_set_bool
+#undef esp_reset_reason
+#undef esp_random
 
 #define lvgl_port_lock headless_lvgl_lock
 #define lvgl_port_unlock headless_lvgl_unlock

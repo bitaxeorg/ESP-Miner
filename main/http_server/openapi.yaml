@@ -24,6 +24,48 @@ components:
       properties:
         message:
           type: string
+    OtaPinStatus:
+      type: object
+      required:
+        - pending
+        - pendingRemaining
+        - active
+        - activeRemaining
+        - attemptsLeft
+      properties:
+        pending:
+          type: boolean
+        pendingRemaining:
+          type: integer
+        active:
+          type: boolean
+        activeRemaining:
+          type: integer
+        attemptsLeft:
+          type: integer
+    OtaPinRequestResponse:
+      type: object
+      required:
+        - pending
+        - pendingRemaining
+        - message
+      properties:
+        pending:
+          type: boolean
+        pendingRemaining:
+          type: integer
+        message:
+          type: string
+    OtaPinUnlockResponse:
+      type: object
+      required:
+        - message
+        - otaUnlockRemaining
+      properties:
+        message:
+          type: string
+        otaUnlockRemaining:
+          type: integer
     UpdateSettingsResponse:
       type: object
       properties:
@@ -1372,6 +1414,76 @@ paths:
           description: OTA is locked; briefly press the BOOT button to unlock for 120 seconds
         '500':
           description: Internal server error
+
+  /api/system/ota/pin:
+    get:
+      summary: Get OTA recovery PIN status
+      description: Returns whether a cold-boot recovery PIN request is pending or a PIN is currently active (never returns the PIN itself)
+      operationId: getOtaPinStatus
+      tags:
+        - system
+      responses:
+        '200':
+          description: Current OTA recovery PIN status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtaPinStatus'
+        '401':
+          description: Unauthorized
+    post:
+      summary: Request a cold-boot OTA recovery PIN
+      description: Sets a pending flag in NVS (auto-cleared after 120 seconds) so the next cold boot (ESP_RST_POWERON) displays a random 6-digit recovery PIN on the screen
+      operationId: requestOtaPin
+      tags:
+        - system
+      responses:
+        '200':
+          description: Recovery PIN request recorded (or already pending)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtaPinRequestResponse'
+        '401':
+          description: Unauthorized
+        '409':
+          description: No active display, OTA already unlocked, or recovery PIN already active
+
+  /api/system/ota/unlock:
+    post:
+      summary: Unlock OTA updates using the active recovery PIN
+      description: Verifies the 6-digit recovery PIN shown on the device screen after a cold boot and opens the 120-second OTA unlock window
+      operationId: unlockOtaWithPin
+      tags:
+        - system
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - pin
+              properties:
+                pin:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+                  description: 6-digit recovery PIN displayed on the device screen
+      responses:
+        '200':
+          description: OTA updates unlocked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtaPinUnlockResponse'
+        '400':
+          description: Invalid PIN format or JSON payload
+        '401':
+          description: Unauthorized
+        '403':
+          description: Invalid PIN or attempts exhausted
+        '409':
+          description: No active recovery PIN
 
   /api/system/firmware/checksum:
     get:

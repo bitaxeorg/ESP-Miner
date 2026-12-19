@@ -1,4 +1,4 @@
-import { Component, ViewChild, ElementRef } from '@angular/core';
+import { Component, ViewChild, ElementRef, OnDestroy } from '@angular/core';
 import { Observable, map, switchMap, catchError, of } from 'rxjs';
 import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
@@ -25,7 +25,7 @@ export type FirmwareVerifyStatus = 'idle' | 'checking' | 'match' | 'mismatch' | 
   styleUrls: ['./update.component.scss'],
   imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, ReactiveFormsModule, AsyncPipe]
 })
-export class UpdateComponent {
+export class UpdateComponent implements OnDestroy {
 
   public firmwareUpdateProgress: number = 0;
   public websiteUpdateProgress: number = 0;
@@ -38,6 +38,11 @@ export class UpdateComponent {
   public otaLocked = true;
   public otaButtonRequiredControl = new FormControl(true, { nonNullable: true });
   public savingOtaProtection = false;
+  public otaPinPending = false;
+  public otaPinActive = false;
+  public otaPinInput = '';
+  public requestingOtaPin = false;
+  public submittingOtaPin = false;
 
   @ViewChild('firmwareUpload') firmwareUpload!: ElementRef<HTMLInputElement>;
   @ViewChild('websiteUpload') websiteUpload!: ElementRef<HTMLInputElement>;
@@ -57,6 +62,7 @@ export class UpdateComponent {
   private currentVersion: string | undefined = undefined;
   private pendingGithubAction: (() => void) | null = null;
   private pendingOtaButtonRequired: boolean | null = null;
+  private otaPinPendingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private systemService: SystemApiService,
@@ -84,6 +90,12 @@ export class UpdateComponent {
       }
       if (this.pendingOtaButtonRequired === null) {
         this.otaLocked = buttonRequired && !(info.otaUnlockRemaining > 0);
+        if (!this.otaLocked) {
+          this.otaPinPending = false;
+          this.otaPinActive = false;
+          this.otaPinInput = '';
+          this.clearOtaPinPendingTimer();
+        }
         if (!this.savingOtaProtection) {
           this.otaButtonRequiredControl.setValue(buttonRequired);
           if (this.otaLocked) {
@@ -104,6 +116,9 @@ export class UpdateComponent {
     this.liveDataService.connected$.subscribe(connected => {
       if (connected && this.updateStatus === 'success') {
         window.location.reload();
+      }
+      if (connected && this.otaLocked) {
+        this.refreshOtaPinStatus();
       }
     });
   }
@@ -382,6 +397,95 @@ export class UpdateComponent {
           this.otaButtonRequiredControl.enable();
         }
         this.toastrService.error(`Failed to change update protection. ${getHttpErrorMessage(err)}`);
+      }
+    });
+  }
+
+  public ngOnDestroy(): void {
+    this.clearOtaPinPendingTimer();
+  }
+
+  private clearOtaPinPendingTimer(): void {
+    if (this.otaPinPendingTimer !== null) {
+      clearTimeout(this.otaPinPendingTimer);
+      this.otaPinPendingTimer = null;
+    }
+  }
+
+  private scheduleOtaPinPendingRefresh(remainingSeconds: number): void {
+    this.clearOtaPinPendingTimer();
+    if (remainingSeconds <= 0) {
+      return;
+    }
+    this.otaPinPendingTimer = setTimeout(() => {
+      this.otaPinPendingTimer = null;
+      this.refreshOtaPinStatus();
+    }, remainingSeconds * 1000);
+  }
+
+  public refreshOtaPinStatus(): void {
+    this.systemService.getOtaPinStatus().subscribe({
+      next: (status) => {
+        this.otaPinPending = status.pending;
+        this.otaPinActive = status.active;
+        if (status.pending) {
+          this.scheduleOtaPinPendingRefresh(status.pendingRemaining);
+        } else {
+          this.clearOtaPinPendingTimer();
+        }
+        if (!status.active) {
+          this.otaPinInput = '';
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  public requestOtaPin(): void {
+    this.requestingOtaPin = true;
+    this.systemService.requestOtaPin().subscribe({
+      next: (res) => {
+        this.requestingOtaPin = false;
+        this.otaPinPending = res.pending;
+        if (res.pending) {
+          this.scheduleOtaPinPendingRefresh(res.pendingRemaining);
+        } else {
+          this.clearOtaPinPendingTimer();
+        }
+        this.toastrService.info(res.message);
+      },
+      error: (err) => {
+        this.requestingOtaPin = false;
+        this.toastrService.error(getHttpErrorMessage(err));
+        this.refreshOtaPinStatus();
+      }
+    });
+  }
+
+  public submitOtaPin(): void {
+    const pin = this.otaPinInput.trim();
+    if (!/^\d{6}$/.test(pin)) {
+      return;
+    }
+    this.submittingOtaPin = true;
+    this.systemService.unlockOtaWithPin(pin).subscribe({
+      next: () => {
+        this.submittingOtaPin = false;
+        this.otaPinActive = false;
+        this.otaPinPending = false;
+        this.otaPinInput = '';
+        this.clearOtaPinPendingTimer();
+        this.otaLocked = false;
+        this.otaButtonRequiredControl.enable();
+        this.toastrService.success('Updates unlocked for 120 seconds.');
+      },
+      error: (err) => {
+        this.submittingOtaPin = false;
+        this.otaPinInput = '';
+        this.toastrService.error(getHttpErrorMessage(err));
+        if (err instanceof HttpErrorResponse && (err.status === 409 || err.error?.attemptsLeft === 0)) {
+          this.otaPinActive = false;
+        }
       }
     });
   }

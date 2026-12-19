@@ -9,6 +9,7 @@
 #include "global_state.h"
 #include "screen.h"
 #include "nvs_config.h"
+#include "ota_security.h"
 #include "display.h"
 #include "connect.h"
 #include "esp_timer.h"
@@ -19,6 +20,7 @@ typedef enum {
     SCR_ASIC_STATUS,
     SCR_WELCOME,
     SCR_FIRMWARE,
+    SCR_OTA_PIN,
     SCR_CONNECTION,
     SCR_BITAXE_LOGO,
     SCR_OSMU_LOGO,
@@ -54,7 +56,7 @@ static uint8_t osmu_logo_inverted_map[OSMU_LOGO_INVERTED_SIZE];
 static bool inverted_logos_ready;
 
 static lv_obj_t * screens[MAX_SCREENS];
-static int delays_ms[MAX_SCREENS] = {0, 0, 0, 0, 0, 1000, 3000, 3000, 10000, 10000, 10000, 10000};
+static int delays_ms[MAX_SCREENS] = {0, 0, 0, 0, 0, 0, 1000, 3000, 3000, 10000, 10000, 10000, 10000};
 
 static int current_screen_time_ms;
 static int current_screen_delay_ms;
@@ -79,6 +81,9 @@ static lv_obj_t *mining_scriptsig_label;
 
 static lv_obj_t *firmware_update_scr_filename_label;
 static lv_obj_t *firmware_update_scr_status_label;
+
+static lv_obj_t *ota_pin_code_label;
+static lv_obj_t *ota_pin_timeout_label;
 
 static lv_obj_t *connection_wifi_status_label;
 
@@ -367,6 +372,22 @@ static lv_obj_t * create_scr_firmware() {
     firmware_update_scr_filename_label = lv_label_create(scr);
 
     firmware_update_scr_status_label = lv_label_create(scr);
+
+    return scr;
+}
+
+static lv_obj_t * create_scr_ota_pin() {
+    lv_obj_t * scr = create_flex_screen(3);
+    lv_obj_set_flex_align(scr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *label1 = lv_label_create(scr);
+    lv_label_set_text(label1, "OTA UNLOCK PIN");
+
+    ota_pin_code_label = lv_label_create(scr);
+    lv_label_set_text(ota_pin_code_label, "");
+
+    ota_pin_timeout_label = lv_label_create(scr);
+    lv_label_set_text(ota_pin_timeout_label, "");
 
     return scr;
 }
@@ -732,6 +753,24 @@ static void screen_update_cb(lv_timer_t * timer)
         return;
     }
 
+    char ota_pin[OTA_PIN_BUF_SIZE];
+    uint32_t ota_pin_remaining = 0;
+    if (ota_security_get_active_pin(ota_pin, sizeof(ota_pin), &ota_pin_remaining)) {
+        if (strcmp(ota_pin, lv_label_get_text(ota_pin_code_label)) != 0) {
+            lv_label_set_text(ota_pin_code_label, ota_pin);
+        }
+        memset(ota_pin, 0, sizeof(ota_pin));
+        char timeout_buf[24];
+        snprintf(timeout_buf, sizeof(timeout_buf), "Expires in %" PRIu32 "s", ota_pin_remaining);
+        if (strcmp(timeout_buf, lv_label_get_text(ota_pin_timeout_label)) != 0) {
+            lv_label_set_text(ota_pin_timeout_label, timeout_buf);
+        }
+        screen_show(SCR_OTA_PIN);
+        return;
+    } else if (ota_pin_code_label && lv_label_get_text(ota_pin_code_label)[0] != '\0') {
+        lv_label_set_text(ota_pin_code_label, "");
+    }
+
     if (module->asic_status) {
         lv_label_set_text(asic_status_label, module->asic_status);
 
@@ -978,6 +1017,7 @@ esp_err_t screen_start(GlobalState * global_state)
             screens[SCR_ASIC_STATUS] = create_scr_asic_status();
             screens[SCR_WELCOME] = create_scr_welcome(SYSTEM_MODULE->ap_ssid);
             screens[SCR_FIRMWARE] = create_scr_firmware();
+            screens[SCR_OTA_PIN] = create_scr_ota_pin();
             screens[SCR_CONNECTION] = create_scr_connection(SYSTEM_MODULE->ssid, SYSTEM_MODULE->ap_ssid);
             screens[SCR_BITAXE_LOGO] = create_scr_bitaxe_logo(GLOBAL_STATE->DEVICE_CONFIG.family.name, GLOBAL_STATE->DEVICE_CONFIG.board_version);
             screens[SCR_OSMU_LOGO] = create_scr_osmu_logo();

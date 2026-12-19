@@ -6,7 +6,7 @@ import { CheckboxComponent } from '../checkbox/checkbox.component';
 import { FormsModule } from '@angular/forms';
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
+import { provideToastr, ToastrService } from 'ngx-toastr';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { LiveDataService } from 'src/app/services/live-data.service';
@@ -193,6 +193,81 @@ describe('UpdateComponent', () => {
       fixture.detectChanges();
       expect(component.otaLocked).toBeFalse();
       expect(checkbox.disabled).toBeFalse();
+    });
+
+    it('hides recovery PIN action when no display is configured', () => {
+      info.next({ ...info.value, display: 'NONE' });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('Request recovery PIN');
+    });
+
+    it('requests a cold-boot recovery PIN and unlocks on valid submission', () => {
+      const service = TestBed.inject(SystemApiService);
+      spyOn(service, 'requestOtaPin').and.returnValue(of({
+        pending: true,
+        pendingRemaining: 120,
+        message: 'Recovery PIN requested.'
+      }));
+      info.next({ ...info.value, display: 'SSD1306 (128x32)' });
+      fixture.detectChanges();
+
+      component.requestOtaPin();
+      fixture.detectChanges();
+      expect(component.otaPinPending).toBeTrue();
+      expect(fixture.nativeElement.textContent).toContain('Power-cycle the device');
+
+      spyOn(service, 'unlockOtaWithPin').and.returnValue(of({
+        message: 'OTA unlocked',
+        otaUnlockRemaining: 120
+      }));
+      component.otaPinPending = false;
+      component.otaPinActive = true;
+      component.otaPinInput = '123456';
+      component.submitOtaPin();
+      expect(service.unlockOtaWithPin).toHaveBeenCalledWith('123456');
+      expect(component.otaLocked).toBeFalse();
+      expect(component.otaPinActive).toBeFalse();
+    });
+
+    it('clears active PIN state when attempts are exhausted', () => {
+      const service = TestBed.inject(SystemApiService);
+      spyOn(service, 'unlockOtaWithPin').and.returnValue(
+        throwError(() => new HttpErrorResponse({ status: 403, error: { message: 'Too many failed attempts.', attemptsLeft: 0 } }))
+      );
+      component.otaPinActive = true;
+      component.otaPinInput = '000000';
+      component.submitOtaPin();
+      expect(component.otaLocked).toBeTrue();
+      expect(component.otaPinActive).toBeFalse();
+      expect(component.otaPinInput).toBe('');
+    });
+
+    it('refreshes pending recovery PIN status after expiry', () => {
+      jasmine.clock().install();
+      try {
+        const service = TestBed.inject(SystemApiService);
+        spyOn(TestBed.inject(ToastrService), 'info');
+        spyOn(service, 'requestOtaPin').and.returnValue(of({
+          pending: true,
+          pendingRemaining: 120,
+          message: 'Recovery PIN requested.'
+        }));
+        const statusSpy = spyOn(service, 'getOtaPinStatus').and.returnValue(of({
+          pending: false,
+          pendingRemaining: 0,
+          active: false,
+          activeRemaining: 0,
+          attemptsLeft: 0
+        }));
+
+        component.requestOtaPin();
+        expect(component.otaPinPending).toBeTrue();
+        jasmine.clock().tick(120 * 1000);
+        expect(statusSpy).toHaveBeenCalledTimes(1);
+        expect(component.otaPinPending).toBeFalse();
+      } finally {
+        jasmine.clock().uninstall();
+      }
     });
   });
 

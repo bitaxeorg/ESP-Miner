@@ -8,7 +8,10 @@ import {
   SystemScoreboardEntry as ISystemScoreboardEntry,
   Settings,
   GenericResponse,
-  FirmwareChecksum
+  FirmwareChecksum,
+  OtaPinStatus,
+  OtaPinRequestResponse,
+  OtaPinUnlockResponse
 } from '../generated/models';
 import { Api } from '../generated/api';
 import * as functions from '../generated/functions';
@@ -469,6 +472,46 @@ export class SystemApiService {
 
   public performWWWOTAUpdate(file: File | Blob): Observable<HttpEvent<string>> {
     return this.otaUpdate(file, '/api/system/OTAWWW');
+  }
+
+  public getOtaPinStatus(uri: string = ''): Observable<OtaPinStatus> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.getOtaPinStatus, {})).pipe(timeout(API_TIMEOUT));
+    }
+
+    if (!environment.mock && uri) {
+      return this.httpClient.get<OtaPinStatus>(`${uri}/api/system/ota/pin`).pipe(timeout(API_TIMEOUT));
+    }
+
+    return of({ pending: false, pendingRemaining: 0, active: false, activeRemaining: 0, attemptsLeft: 0 });
+  }
+
+  public requestOtaPin(uri: string = ''): Observable<OtaPinRequestResponse> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.requestOtaPin, {})).pipe(timeout(API_TIMEOUT));
+    }
+
+    if (!environment.mock && uri) {
+      return this.httpClient.post<OtaPinRequestResponse>(`${uri}/api/system/ota/pin`, {}).pipe(timeout(API_TIMEOUT));
+    }
+
+    return of({
+      pending: true,
+      pendingRemaining: 120,
+      message: 'Recovery PIN requested. Power-cycle the device to display the PIN. (mock)'
+    });
+  }
+
+  public unlockOtaWithPin(pin: string, uri: string = ''): Observable<OtaPinUnlockResponse> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.unlockOtaWithPin, { body: { pin } })).pipe(timeout(API_TIMEOUT));
+    }
+
+    if (!environment.mock && uri) {
+      return this.httpClient.post<OtaPinUnlockResponse>(`${uri}/api/system/ota/unlock`, { pin }).pipe(timeout(API_TIMEOUT));
+    }
+
+    return of({ message: 'OTA unlocked (mock)', otaUnlockRemaining: 120 });
   }
 
   public switchBootPartition(partition: string, uri: string = ''): Observable<GenericResponse> {

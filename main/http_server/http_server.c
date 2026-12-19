@@ -29,6 +29,7 @@
 #include "yyjson_utils.h"
 #include "global_state.h"
 #include "nvs_config.h"
+#include <inttypes.h>
 #include "ota_security.h"
 #include "system.h"
 #include "firmware_checksum.h"
@@ -1557,6 +1558,159 @@ static esp_err_t POST_system_boot(httpd_req_t *req)
     return send_res;
 }
 
+static esp_err_t send_yyjson_response(httpd_req_t *req, yyjson_mut_doc *doc, const yyjson_alc *alc)
+{
+    size_t len = 0;
+    char *json_str = yyjson_mut_write_opts(doc, YYJSON_WRITE_NOFLAG, alc, &len, NULL);
+    if (!json_str) {
+        return httpd_resp_send_500(req);
+    }
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t res = httpd_resp_send(req, json_str, len);
+    yyjson_alc_free(alc, json_str);
+    return res;
+}
+
+static esp_err_t GET_ota_pin(httpd_req_t *req)
+{
+    uint32_t pending_remaining = ota_security_pin_pending_remaining_seconds();
+    uint32_t active_remaining = ota_security_pin_active_remaining_seconds();
+    uint32_t attempts_left = ota_security_pin_attempts_left();
+
+    const yyjson_alc *alc = yyjson_psram_alc();
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(alc);
+    if (!doc) {
+        return httpd_resp_send_500(req);
+    }
+    yyjson_mut_val *root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_bool(doc, root, "pending", pending_remaining > 0);
+    yyjson_mut_obj_add_uint(doc, root, "pendingRemaining", pending_remaining);
+    yyjson_mut_obj_add_bool(doc, root, "active", active_remaining > 0);
+    yyjson_mut_obj_add_uint(doc, root, "activeRemaining", active_remaining);
+    yyjson_mut_obj_add_uint(doc, root, "attemptsLeft", attempts_left);
+
+    esp_err_t res = send_yyjson_response(req, doc, alc);
+    yyjson_mut_doc_free(doc);
+    return res;
+}
+
+static esp_err_t POST_ota_pin(httpd_req_t *req)
+{
+    GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
+    uint32_t pending_remaining = 0;
+    ota_pin_request_result_t result = ota_security_request_pin(GLOBAL_STATE->SYSTEM_MODULE.is_screen_active, &pending_remaining);
+
+    switch (result) {
+        case OTA_PIN_REQ_NO_DISPLAY:
+            return HTTP_send_json_error(req, "409 Conflict", "No active display available to show recovery PIN");
+        case OTA_PIN_REQ_ALREADY_UNLOCKED:
+            return HTTP_send_json_error(req, "409 Conflict", "OTA updates are already unlocked");
+        case OTA_PIN_REQ_ALREADY_ACTIVE:
+            return HTTP_send_json_error(req, "409 Conflict", "A recovery PIN is already active");
+        case OTA_PIN_REQ_OK:
+        case OTA_PIN_REQ_ALREADY_PENDING:
+            break;
+    }
+
+    const yyjson_alc *alc = yyjson_psram_alc();
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(alc);
+    if (!doc) {
+        return httpd_resp_send_500(req);
+    }
+    yyjson_mut_val *root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_bool(doc, root, "pending", true);
+    yyjson_mut_obj_add_uint(doc, root, "pendingRemaining", pending_remaining);
+    yyjson_mut_obj_add_str(doc, root, "message", "Recovery PIN requested. Power-cycle the device to display the PIN.");
+
+    esp_err_t res = send_yyjson_response(req, doc, alc);
+    yyjson_mut_doc_free(doc);
+    return res;
+}
+
+static esp_err_t POST_ota_unlock(httpd_req_t *req)
+{
+    int total_len = req->content_len;
+    if (total_len <= 0 || total_len > 128) {
+        return HTTP_send_json_error(req, "400 Bad Request", "Invalid request payload");
+    }
+
+    char buf[128 + YYJSON_PADDING_SIZE];
+    int cur_len = 0;
+    while (cur_len < total_len) {
+        int received = httpd_req_recv(req, buf + cur_len, total_len - cur_len);
+        if (received <= 0) {
+            memset(buf, 0, sizeof(buf));
+            if (received == HTTPD_SOCK_ERR_TIMEOUT) {
+                httpd_resp_set_hdr(req, "Connection", "close");
+                HTTP_send_json_error(req, "408 Request Timeout", "Request timeout");
+                return ESP_FAIL;
+            }
+            return httpd_resp_send_500(req);
+        }
+        cur_len += received;
+    }
+    memset(buf + total_len, 0, YYJSON_PADDING_SIZE);
+
+    yyjson_doc *req_doc = yyjson_read(buf, (size_t)total_len, YYJSON_READ_INSITU);
+    if (!req_doc) {
+        memset(buf, 0, sizeof(buf));
+        return HTTP_send_json_error(req, "400 Bad Request", "Invalid JSON");
+    }
+
+    yyjson_val *pin_item = yyjson_obj_get(yyjson_doc_get_root(req_doc), "pin");
+    const char *pin_str = yyjson_is_str(pin_item) ? yyjson_get_str(pin_item) : NULL;
+    bool valid_format = (pin_str != NULL && yyjson_get_len(pin_item) == OTA_PIN_LENGTH);
+    for (size_t i = 0; valid_format && i < OTA_PIN_LENGTH; i++) {
+        if (pin_str[i] < '0' || pin_str[i] > '9') {
+            valid_format = false;
+        }
+    }
+    if (!valid_format) {
+        yyjson_doc_free(req_doc);
+        memset(buf, 0, sizeof(buf));
+        return HTTP_send_json_error(req, "400 Bad Request", "PIN must be 6 digits");
+    }
+
+    uint32_t attempts_left = 0;
+    ota_pin_verify_result_t result = ota_security_verify_pin(pin_str, &attempts_left);
+    yyjson_doc_free(req_doc);
+    memset(buf, 0, sizeof(buf));
+
+    if (result == OTA_PIN_VERIFY_INACTIVE) {
+        return HTTP_send_json_error(req, "409 Conflict", "No active recovery PIN");
+    }
+
+    const yyjson_alc *alc = yyjson_psram_alc();
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(alc);
+    if (!doc) {
+        return httpd_resp_send_500(req);
+    }
+    yyjson_mut_val *root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+
+    if (result == OTA_PIN_VERIFY_OK) {
+        yyjson_mut_obj_add_str(doc, root, "message", "OTA unlocked");
+        yyjson_mut_obj_add_uint(doc, root, "otaUnlockRemaining", ota_security_remaining_seconds());
+    } else if (result == OTA_PIN_VERIFY_EXHAUSTED) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        yyjson_mut_obj_add_str(doc, root, "message", "Too many failed attempts. Request a new recovery PIN and power-cycle the device.");
+        yyjson_mut_obj_add_uint(doc, root, "attemptsLeft", 0);
+    } else {
+        httpd_resp_set_status(req, "403 Forbidden");
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Invalid PIN (%" PRIu32 " %s remaining)",
+                 attempts_left, attempts_left == 1 ? "attempt" : "attempts");
+        yyjson_mut_obj_add_strcpy(doc, root, "message", msg);
+        yyjson_mut_obj_add_uint(doc, root, "attemptsLeft", attempts_left);
+    }
+
+    esp_err_t res = send_yyjson_response(req, doc, alc);
+    yyjson_mut_doc_free(doc);
+    return res;
+}
+
 static esp_err_t GET_system_firmware_checksum(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/json");
@@ -1774,6 +1928,7 @@ esp_err_t start_rest_server(GlobalState * GLOBAL_STATE)
         { .uri = "/api/system/firmware/checksum",  .method = HTTP_GET,     .handler = GET_system_firmware_checksum },
         { .uri = "/api/system/info",               .method = HTTP_GET,     .handler = GET_system_info },
         { .uri = "/api/system/logs",               .method = HTTP_GET,     .handler = GET_system_logs },
+        { .uri = "/api/system/ota/pin",            .method = HTTP_GET,     .handler = GET_ota_pin },
         { .uri = "/api/system/scoreboard",         .method = HTTP_GET,     .handler = GET_scoreboard },
         { .uri = "/api/system/statistics",         .method = HTTP_GET,     .handler = GET_system_statistics },
         { .uri = "/api/system/wifi/scan",          .method = HTTP_GET,     .handler = GET_wifi_scan },
@@ -1789,6 +1944,8 @@ esp_err_t start_rest_server(GlobalState * GLOBAL_STATE)
         { .uri = "/api/system/identify",           .method = HTTP_POST,    .handler = POST_identify },
         { .uri = "/api/system/OTA",                .method = HTTP_POST,    .handler = POST_OTA_update },
         { .uri = "/api/system/OTAWWW",             .method = HTTP_POST,    .handler = POST_WWW_update },
+        { .uri = "/api/system/ota/pin",            .method = HTTP_POST,    .handler = POST_ota_pin },
+        { .uri = "/api/system/ota/unlock",         .method = HTTP_POST,    .handler = POST_ota_unlock },
         { .uri = "/api/system/pause",              .method = HTTP_POST,    .handler = POST_mining_pause },
         { .uri = "/api/system/restart",            .method = HTTP_POST,    .handler = POST_restart },
         { .uri = "/api/system/resume",             .method = HTTP_POST,    .handler = POST_mining_resume },
