@@ -1,5 +1,10 @@
 idf_component_register(
 SRCS
+    "power/bonanza_vcore.c"
+    "power/bonanza_control.c"
+    "power/bonanza_gpio.c"
+    "power/bonanza_bridge_reset.c"
+
     "adc.c"
     "i2c_bitaxe.c"
     "main.c"
@@ -58,6 +63,7 @@ SRCS
     "./thermal/EMC2302.c"
     "./thermal/TMP1075.c"
     "./thermal/thermal.c"
+    "./thermal/bonanza_fan.c"
     "./thermal/PID.c"
     "./power/TPS546.c"
     "./power/DS4432U.c"
@@ -94,6 +100,7 @@ PRIV_REQUIRES
     "esp_app_format"
     "bootloader_support"
     "esp_driver_gpio"
+    "esp_driver_ledc"
     "esp_event"
     "esp_http_server"
     "esp_lcd"

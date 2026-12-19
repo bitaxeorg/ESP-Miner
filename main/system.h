@@ -28,11 +28,12 @@ void SYSTEM_clean_jobs_queue(GlobalState * GLOBAL_STATE);
 void SYSTEM_reset_coinbase_ui_state(GlobalState * GLOBAL_STATE);
 void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_job_t * job);
 
-void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE);
+void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE, float interval_hashrate_ghs);
 uint64_t SYSTEM_noinit_get_total_uptime_seconds();
 double SYSTEM_noinit_get_total_hashes();
 double SYSTEM_noinit_get_total_log2_work();
 void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i, bool *reconnect_required);
 void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE);
+void SYSTEM_report_hardware_fault(GlobalState * GLOBAL_STATE, const char * reason);
 
 #endif /* SYSTEM_H_ */

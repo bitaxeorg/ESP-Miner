@@ -33,7 +33,7 @@ typedef struct {
 } job_scheduler_state_t;
 
 static void send_asic_job(GlobalState *GLOBAL_STATE, const miner_job_t *miner_job,
-                          const asic_job_t *job)
+                          const asic_job_t *job, bool clean_jobs)
 {
     if (!GLOBAL_STATE->ASIC_initalized) {
         ESP_LOGW(TAG, "ASIC not initialized, skipping job send");
@@ -43,6 +43,7 @@ static void send_asic_job(GlobalState *GLOBAL_STATE, const miner_job_t *miner_jo
     asic_job_t next_job = *job;
     next_job.ntime = miner_job->ntime;
     next_job.nbits = miner_job->nbits;
+    next_job.clean_jobs = clean_jobs;
     memcpy(next_job.pool_target, miner_job->pool_target, sizeof(next_job.pool_target));
 
     ASIC_send_job(GLOBAL_STATE, &next_job);
@@ -225,7 +226,8 @@ void create_jobs_task(void *pvParameters)
         }
 
         if (built) {
-            send_asic_job(GLOBAL_STATE, job_scheduler_state.current_work, &job_scheduler_state.active_asic_job);
+            bool clean_jobs = !job_scheduler_state.current_work_sent && job_scheduler_state.current_work->clean_jobs;
+            send_asic_job(GLOBAL_STATE, job_scheduler_state.current_work, &job_scheduler_state.active_asic_job, clean_jobs);
         }
 
         uint64_t cycle_done_us = esp_timer_get_time();
