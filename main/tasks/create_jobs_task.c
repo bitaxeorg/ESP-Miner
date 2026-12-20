@@ -29,6 +29,7 @@ typedef struct {
     uint32_t sw_versions_rolled;
     uint64_t last_send_time_us;
     uint64_t last_cycle_time_us;
+    bool version_mask_initialized;
     bool current_work_sent;
     bool current_work_decoded;
     bool need_build;
@@ -36,7 +37,7 @@ typedef struct {
 } job_scheduler_state_t;
 
 static void send_asic_job(GlobalState *GLOBAL_STATE, const miner_job_t *miner_job,
-                          const asic_job_t *job)
+                          const asic_job_t *job, uint32_t hw_version_mask)
 {
     if (!GLOBAL_STATE->ASIC_initalized) {
         ESP_LOGW(TAG, "ASIC not initialized, skipping job send");
@@ -44,6 +45,7 @@ static void send_asic_job(GlobalState *GLOBAL_STATE, const miner_job_t *miner_jo
     }
 
     asic_job_t next_job = *job;
+    next_job.hw_version_mask = hw_version_mask;
     next_job.ntime = miner_job->ntime;
     next_job.nbits = miner_job->nbits;
     memcpy(next_job.pool_target, miner_job->pool_target, sizeof(next_job.pool_target));
@@ -133,12 +135,13 @@ static void apply_work_version_mask(GlobalState *GLOBAL_STATE, job_scheduler_sta
         &hw_mask);
     sched->effective_hw_mask = hw_mask;
 
-    bool mask_changed = (pool_mask != sched->current_version_mask);
+    bool mask_changed = !sched->version_mask_initialized || (pool_mask != sched->current_version_mask);
     if (mask_changed) {
         ESP_LOGI(TAG, "Set chip version rolls %i (mask %08" PRIx32 ", hw %08" PRIx32 ")",
                  (int)(hw_mask >> 13), pool_mask, hw_mask);
-        ASIC_set_version_mask(GLOBAL_STATE, pool_mask);
+        ASIC_set_version_mask(GLOBAL_STATE, hw_mask);
         sched->current_version_mask = pool_mask;
+        sched->version_mask_initialized = true;
     }
 
     if (!degraded) {
@@ -169,15 +172,16 @@ void create_jobs_task(void *pvParameters)
         .need_build = true,
     };
 
-    int initial_interval_ms = (int)ASIC_get_asic_job_frequency_ms(GLOBAL_STATE, BIP320_VERSION_ROLLING_MASK);
+    uint32_t default_hw_mask = GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
+    int initial_interval_ms = (int)ASIC_get_asic_job_frequency_ms(GLOBAL_STATE, default_hw_mask);
     ESP_LOGI(TAG, "ASIC Job Interval: %d ms", initial_interval_ms);
     ESP_LOGI(TAG, "ASIC Ready!");
 
     while (1) {
-        uint32_t active_mask = (job_scheduler_state.current_work != NULL)
-                               ? (job_scheduler_state.current_work_sent ? job_scheduler_state.current_work->version_mask : job_scheduler_state.current_version_mask)
-                               : BIP320_VERSION_ROLLING_MASK;
-        int job_interval_ms = (int)ASIC_get_asic_job_frequency_ms(GLOBAL_STATE, active_mask);
+        uint32_t active_hw_mask = job_scheduler_state.version_mask_initialized
+                                  ? job_scheduler_state.effective_hw_mask
+                                  : default_hw_mask;
+        int job_interval_ms = (int)ASIC_get_asic_job_frequency_ms(GLOBAL_STATE, active_hw_mask);
 
         uint64_t wait_start_us = esp_timer_get_time();
         TickType_t wait_ticks = compute_wait_ticks(GLOBAL_STATE, &job_scheduler_state, job_interval_ms, wait_start_us);
@@ -187,6 +191,7 @@ void create_jobs_task(void *pvParameters)
         if (!GLOBAL_STATE->ASIC_initalized) {
             job_scheduler_state.current_version_mask = 0;
             job_scheduler_state.effective_hw_mask = 0;
+            job_scheduler_state.version_mask_initialized = false;
             job_scheduler_state.current_work_sent = false;
             job_scheduler_state.exhausted = false;
             job_scheduler_state.last_send_time_us = 0;
@@ -270,7 +275,9 @@ void create_jobs_task(void *pvParameters)
         }
 
         if (built) {
-            send_asic_job(GLOBAL_STATE, job_scheduler_state.current_work, &job_scheduler_state.active_asic_job);
+            send_asic_job(GLOBAL_STATE, job_scheduler_state.current_work,
+                          &job_scheduler_state.active_asic_job,
+                          job_scheduler_state.effective_hw_mask);
         }
 
         uint64_t cycle_done_us = esp_timer_get_time();

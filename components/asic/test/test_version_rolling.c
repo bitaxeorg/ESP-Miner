@@ -504,6 +504,7 @@ TEST_CASE("BM13xx result decoder preserves SW-rolled bits when pool mask is spar
     asic_job_t job = {
         .version = 0x20100000,       // bit 20 rolled in software
         .version_mask = 0x0011e000,  // effective HW mask is 0x0001e000, SW mask is 0x00100000
+        .hw_version_mask = 0x0001e000,
     };
     bm13xx_harness_install_job(2, &job);
 

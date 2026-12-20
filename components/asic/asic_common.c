@@ -446,7 +446,7 @@ bool bm13xx_decode_job_result(asic_job_store_t *store,
     uint8_t asic_nr = (uint8_t)(((nonce_h >> 17) & 0xff) / address_stride);
     uint8_t core_id = (uint8_t)((nonce_h >> 25) & 0x7f);
     uint32_t version_bits = ((uint32_t)ntohs(wire_version) << 13);
-    uint32_t mask = effective_hw_version_mask(result->job.version_mask, BIP320_VERSION_ROLLING_MASK, small_core_bits, NULL);
+    uint32_t mask = result->job.hw_version_mask;
     result->rolled_version = (result->job.version & ~mask) | (version_bits & mask);
     result->nonce = wire_nonce;
     result->asic_nr = asic_nr;
