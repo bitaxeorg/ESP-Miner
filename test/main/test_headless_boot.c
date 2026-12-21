@@ -367,6 +367,6 @@ TEST_CASE("BOOT unlock works before screen startup acquires the LVGL lock", "[ot
     lv_screen_load(screens[SCR_WELCOME]);
     press_boot();
     TEST_ASSERT_EQUAL_UINT32(120, headless_remaining_seconds());
-    TEST_ASSERT_EQUAL_INT(delays_ms[SCR_STATS], current_screen_delay_ms);
+    TEST_ASSERT_EQUAL_INT(delays_ms[SCR_OSMU_LOGO], current_screen_delay_ms);
     end_fixture();
 }
