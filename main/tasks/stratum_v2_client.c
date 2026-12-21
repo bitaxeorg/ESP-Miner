@@ -548,6 +548,10 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, esp_trans
 
     int hs_ret = sv2_noise_handshake(noise_ctx, transport, has_auth ? auth_key : NULL);
     if (hs_ret != 0) {
+        if (stratum_should_stop(GLOBAL_STATE)) {
+            run_result = ESP_ERR_INVALID_STATE;
+            goto cleanup;
+        }
         ESP_LOGE(TAG, "Noise handshake failed, reconnecting...");
         // A date failure means the key matched, so don't point the user at it.
         stratum_set_pool_error(GLOBAL_STATE, pool_idx,
@@ -577,6 +581,10 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, esp_trans
                                                    "bitaxe", device_model ? device_model : "",
                                                    "", "", setup_flags);
         if (frame_len < 0 || sv2_noise_send(noise_ctx, transport, frame_buf, frame_len) != 0) {
+            if (stratum_should_stop(GLOBAL_STATE)) {
+                run_result = ESP_ERR_INVALID_STATE;
+                goto cleanup;
+            }
             ESP_LOGE(TAG, "Failed to send SetupConnection");
             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
             goto cleanup;
@@ -587,6 +595,10 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, esp_trans
     {
         if (sv2_noise_recv(noise_ctx, transport, hdr_buf, recv_buf,
                            SV2_MAX_RECV_FRAME_SIZE, &payload_len) != 0) {
+            if (stratum_should_stop(GLOBAL_STATE)) {
+                run_result = ESP_ERR_INVALID_STATE;
+                goto cleanup;
+            }
             ESP_LOGE(TAG, "Failed to receive SetupConnectionSuccess");
             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool not responding");
             goto cleanup;

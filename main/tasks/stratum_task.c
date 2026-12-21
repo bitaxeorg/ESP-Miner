@@ -128,17 +128,18 @@ static esp_err_t open_and_run_driver(GlobalState *gs, uint16_t pool_idx,
     ESP_LOGI(TAG, "Connecting %s to %s:%u (%s)",
              driver->name, stratum_socket_format_host(host, host_buf, sizeof(host_buf)), port, addr->host_ip);
 
-    // Custom CA certificates can be up to 3000 characters; only needed until connect returns.
+    // Custom CA certificates can be up to 3000 characters; keep alive until transport is destroyed.
     char *cert_copy = (tls != DISABLED && pool->cert && pool->cert[0]) ? strdup(pool->cert) : NULL;
     esp_transport_handle_t transport = NULL;
     esp_err_t ret = stratum_socket_open(host, port, addr, tls, cert_copy,
                                         TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested, &transport);
-    free(cert_copy);
     if (ret == ESP_ERR_INVALID_STATE) {
+        free(cert_copy);
         ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
         return ESP_ERR_INVALID_STATE;
     }
     if (ret != ESP_OK) {
+        free(cert_copy);
         ESP_LOGE(TAG, "Unable to connect to %s:%u (%s) (err %d)", host, port, addr->host_ip, ret);
         stratum_set_pool_error(gs, pool_idx, (ret == ESP_FAIL) ? "Connection failed" : "Internal error");
         return ESP_FAIL;
@@ -157,6 +158,7 @@ static esp_err_t open_and_run_driver(GlobalState *gs, uint16_t pool_idx,
     s_pool_transports[pool_idx] = NULL;
     pthread_mutex_unlock(&s_transport_mutex);
     stratum_socket_close(&transport);
+    free(cert_copy);
     return err;
 }
 
