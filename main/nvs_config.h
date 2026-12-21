@@ -11,10 +11,10 @@ typedef enum {
     NVS_CONFIG_HOSTNAME,
     NVS_CONFIG_NETWORK_MODE,
     NVS_CONFIG_USE_NTP,
+    NVS_CONFIG_AXEOS_PASSWORD,
+    NVS_CONFIG_AUTH_READ_REQUIRED,
 
     NVS_CONFIG_POOL,
-    NVS_CONFIG_PRIMARY_POOL_INDEX,
-    NVS_CONFIG_SECONDARY_POOL_INDEX,
     NVS_CONFIG_USE_FALLBACK_STRATUM,
     
     NVS_CONFIG_ASIC_FREQUENCY,
@@ -34,6 +34,7 @@ typedef enum {
     NVS_CONFIG_OVERHEAT_MODE,
 
     NVS_CONFIG_USE_CUSTOM_WWW,    
+    NVS_CONFIG_OTA_BUTTON_REQUIRED,
     NVS_CONFIG_LAST_FW_FINGERPRINT,
     
     NVS_CONFIG_STATISTICS_FREQUENCY,
@@ -46,6 +47,7 @@ typedef enum {
     NVS_CONFIG_SCOREBOARD,
     
     NVS_CONFIG_BOARD_VERSION,
+    NVS_CONFIG_BOARD_MODEL,
     NVS_CONFIG_DEVICE_MODEL,
     NVS_CONFIG_ASIC_MODEL,
 
@@ -123,7 +125,7 @@ esp_err_t nvs_config_init(void);
 
 char *nvs_config_get_string(NvsConfigKey key);
 char *nvs_config_get_string_indexed(NvsConfigKey key, int index);
-void nvs_config_set_string(NvsConfigKey key, const char * value);
+bool nvs_config_set_string(NvsConfigKey key, const char * value);
 void nvs_config_set_string_indexed(NvsConfigKey key, int index, const char *value);
 uint16_t nvs_config_get_u16(NvsConfigKey key);
 void nvs_config_set_u16(NvsConfigKey key, uint16_t value);

@@ -9,4 +9,4 @@ dependencies:
   espressif/esp_tinyusb: "^2.4.0"
   ## Required IDF version
   idf:
-    version: ">=6.0.2"
+    version: ">=6.0.3"
