@@ -296,7 +296,10 @@ static void system_api_add_hashrate_monitor(yyjson_mut_doc *doc, yyjson_mut_val 
             asic_domain_measurement_t measurement = {0};
             ASIC_get_domain_measurement(g, i, j, &measurement);
             yyjson_mut_arr_add_float(doc, domains, measurement.hashrate);
-            yyjson_mut_arr_add_bool(doc, stalled_domains, g->HASHRATE_MONITOR_MODULE.domain_stalled[i][j]);
+            pthread_mutex_lock(&g->HASHRATE_MONITOR_MODULE.lock);
+            bool domain_stalled = g->HASHRATE_MONITOR_MODULE.domain_stalled[i][j];
+            pthread_mutex_unlock(&g->HASHRATE_MONITOR_MODULE.lock);
+            yyjson_mut_arr_add_bool(doc, stalled_domains, domain_stalled);
         }
     }
 }

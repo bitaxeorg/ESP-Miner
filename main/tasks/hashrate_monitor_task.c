@@ -96,6 +96,8 @@ bool hashrate_monitor_has_partial_stall(void *pvParameters, int *stalled_count_o
             }
         }
         count += stalled;
+        // Require at least one live domain on the same ASIC so an entirely silent
+        // chip stays flagged in the UI without triggering partial-stall restarts.
         partial_stall |= stalled > 0 && live;
     }
     pthread_mutex_unlock(&monitor->lock);

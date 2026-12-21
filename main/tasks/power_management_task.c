@@ -35,6 +35,7 @@
 #define SILENT_DOMAIN_HOLD_MS 30000
 #define SILENT_DOMAIN_CONFIRM_MS 15000
 #define SILENT_DOMAIN_MAX_RECOVERIES 2
+#define SILENT_DOMAIN_RESET_MS (60 * 60 * 1000)
 
 static const char * TAG = "power_management";
 
@@ -176,7 +177,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
     float last_known_asic_frequency = 0.0;
     bool is_paused = false;
     uint32_t silent_confirm_ms = 0;
+    uint32_t silent_healthy_ms = 0;
     uint8_t silent_recoveries = 0;
+    bool silent_recovery_retry_pending = false;
     TickType_t silent_holdoff_ticks = xTaskGetTickCount();
     int sensor_lost_ms = 0;
 
@@ -343,14 +346,48 @@ void POWER_MANAGEMENT_task(void * pvParameters)
 
         VCORE_check_fault(GLOBAL_STATE);
 
-        if (!GLOBAL_STATE->SELF_TEST_MODULE.is_active &&
+        if (wants_stop) {
+            silent_recovery_retry_pending = false;
+        }
+
+        if (silent_recovery_retry_pending &&
+            !GLOBAL_STATE->SELF_TEST_MODULE.is_active &&
+            !sys_module->overheat_mode) {
+            uint32_t held_ms = (xTaskGetTickCount() - silent_holdoff_ticks) * portTICK_PERIOD_MS;
+            if (held_ms >= SILENT_DOMAIN_HOLD_MS) {
+                uint8_t chip_count = mining_start(GLOBAL_STATE);
+                silent_recoveries++;
+                silent_holdoff_ticks = xTaskGetTickCount();
+                silent_healthy_ms = 0;
+                ESP_LOGI(TAG, "Silent domain recovery retry %u/%u (%d chip(s))",
+                         silent_recoveries, SILENT_DOMAIN_MAX_RECOVERIES, chip_count);
+                if (chip_count > 0) {
+                    silent_recovery_retry_pending = false;
+                } else if (silent_recoveries >= SILENT_DOMAIN_MAX_RECOVERIES) {
+                    silent_recovery_retry_pending = false;
+                    sys_module->hardware_fault = true;
+                    ESP_LOGE(TAG, "Silent domain recovery failed to detect ASIC after %u attempts; setting hardware fault",
+                             silent_recoveries);
+                }
+            }
+        } else if (!GLOBAL_STATE->SELF_TEST_MODULE.is_active &&
             GLOBAL_STATE->ASIC_initalized &&
             !sys_module->overheat_mode &&
             asic_at_target_frequency(power_management)) {
             int stalled = 0;
             if (!silent_domain_fault(GLOBAL_STATE, &stalled)) {
                 silent_confirm_ms = 0;
+                if (silent_recoveries > 0) {
+                    silent_healthy_ms += POLL_RATE;
+                    if (silent_healthy_ms >= SILENT_DOMAIN_RESET_MS) {
+                        ESP_LOGI(TAG, "Resetting silent domain recovery counter after %u ms of healthy mining",
+                                 (unsigned)silent_healthy_ms);
+                        silent_recoveries = 0;
+                        silent_healthy_ms = 0;
+                    }
+                }
             } else if (silent_recoveries < SILENT_DOMAIN_MAX_RECOVERIES) {
+                silent_healthy_ms = 0;
                 silent_confirm_ms += POLL_RATE;
                 uint32_t held_ms = (xTaskGetTickCount() - silent_holdoff_ticks) * portTICK_PERIOD_MS;
                 if (silent_confirm_ms >= SILENT_DOMAIN_CONFIRM_MS && held_ms >= SILENT_DOMAIN_HOLD_MS) {
@@ -361,10 +398,22 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                     uint8_t chip_count = mining_start(GLOBAL_STATE);
                     silent_recoveries++;
                     silent_confirm_ms = 0;
+                    silent_healthy_ms = 0;
                     silent_holdoff_ticks = xTaskGetTickCount();
                     ESP_LOGI(TAG, "Silent domain recovery %u/%u (%d chip(s))",
                              silent_recoveries, SILENT_DOMAIN_MAX_RECOVERIES, chip_count);
+                    if (chip_count == 0) {
+                        if (silent_recoveries < SILENT_DOMAIN_MAX_RECOVERIES) {
+                            silent_recovery_retry_pending = true;
+                        } else {
+                            sys_module->hardware_fault = true;
+                            ESP_LOGE(TAG, "Silent domain recovery failed to detect ASIC after %u attempts; setting hardware fault",
+                                     silent_recoveries);
+                        }
+                    }
                 }
+            } else {
+                silent_healthy_ms = 0;
             }
         } else {
             silent_confirm_ms = 0;
