@@ -142,7 +142,7 @@ static void reset_tx_fixture(GlobalState *gs)
     memset(gs, 0, sizeof(*gs));
     gs->SYSTEM_MODULE.primary_pool_index = 0;
     gs->SYSTEM_MODULE.secondary_pool_index = 1;
-    gs->SYSTEM_MODULE.pools[0].url = "pool.example";
+    gs->SYSTEM_MODULE.pools[0].url = "127.0.0.1";
     gs->SYSTEM_MODULE.pools[0].port = 3333;
     gs->SYSTEM_MODULE.pools[0].protocol = STRATUM_PROTOCOL_V1;
 }
