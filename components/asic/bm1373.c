@@ -3,7 +3,6 @@
 
 #include "crc.h"
 #include "global_state.h"
-#include "mining.h"
 #include "serial.h"
 #include "utils.h"
 
@@ -14,11 +13,8 @@
 #include "pll.h"
 
 #include <arpa/inet.h>
-#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define BM1372_CHIP_ID 0x1372
@@ -38,10 +34,6 @@
 #define BM1372_REGISTER_SOFT_RESET_CONTROL 0xA8
 #define BM1372_REGISTER_VERSION_ROLLING 0xA4
 #define BM1372_REGISTER_AUTO_WORK_CONFIGURATION 0xC4
-
-// The generic BM13xx nonce-space calculation makes BM1372/BM1373 chips search
-// overlapping work. This is the known-good S21 Pro stock register value.
-#define BM1372_HASH_COUNTING_NUMBER_S21_PRO 0x00001EB5
 
 #define BM1372_CORE_REGISTER_CLOCK_DELAY_CTRL 0x00
 #define BM1372_CORE_REGISTER_CORE_ENABLE 0x02
@@ -67,8 +59,6 @@
 #define BM1372_WRITE_RETRY_DELAY_MS 50
 #define BM1372_INIT_STEP_DELAY_MS 10
 #define BM1372_FAST_RESET_DELAY_MS 20
-#define BM1372_SET_ADDRESS_STRIDE 0x10
-#define BM1372_COMMAND_ADDRESS_SHIFT 2
 
 #define TYPE_JOB 0x20
 #define TYPE_CMD 0x40
@@ -98,7 +88,7 @@ typedef struct __attribute__((__packed__))
 {
     uint32_t nonce;
     uint8_t midstate_num;
-    uint8_t id;
+    uint8_t chip_slot;
     uint16_t version;
 } bm1373_asic_result_job_t;
 
@@ -126,9 +116,7 @@ static const char * TAG = "bm1372/73";
 
 static task_result result;
 
-static uint8_t chip_command_address_interval;
-static uint8_t chip_response_address_interval;
-static uint8_t chip_nonce_address_interval;
+static uint16_t address_stride;
 static uint8_t detected_chip_count;
 static uint8_t detected_voltage_domains;
 static bool frequency_write_failed;
@@ -240,21 +228,13 @@ void BM1373_set_version_mask(uint32_t version_mask)
     }
 }
 
-void BM1373_set_hash_counting_number(uint32_t hcn)
+bool BM1373_set_hash_counting_number(uint32_t hcn)
 {
     if (!_write_broadcast(BM1372_REGISTER_HASH_COUNTING_NUMBER, hcn)) {
         ESP_LOGE(TAG, "Failed to set hash counting number");
+        return false;
     }
-}
-
-void BM1373_set_nonce_space(double nonce_percent, float frequency, uint16_t asic_count, uint16_t cores)
-{
-    (void)nonce_percent;
-    (void)frequency;
-    (void)asic_count;
-    (void)cores;
-
-    BM1373_set_hash_counting_number(BM1372_HASH_COUNTING_NUMBER_S21_PRO);
+    return true;
 }
 
 float BM1373_send_hash_frequency(float target_freq)
@@ -271,9 +251,8 @@ float BM1373_send_hash_frequency(float target_freq)
                          ((uint32_t)refdiv << 8) |
                          postdiv;
 
-    // Every chip in the Bitaxe chain runs at the same target frequency. A
-    // broadcast also avoids the BM1372's distinct assigned/command address
-    // encodings during the frequency ramp.
+    // Every chip in the Bitaxe chain runs at the same target frequency, so
+    // one broadcast sets them all.
     bool success = _write_broadcast(BM1372_REGISTER_PLL0_PARAMETER, pll_value);
 
     if (!success) {
@@ -290,9 +269,7 @@ uint8_t BM1373_init(GlobalState * GLOBAL_STATE)
 {
     uint8_t expected_chip_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
 
-    chip_command_address_interval = 0;
-    chip_response_address_interval = 0;
-    chip_nonce_address_interval = 0;
+    address_stride = 0;
     detected_chip_count = 0;
     detected_voltage_domains = 0;
     frequency_write_failed = false;
@@ -316,11 +293,11 @@ uint8_t BM1373_init(GlobalState * GLOBAL_STATE)
 
     detected_chip_count = chip_counter;
     detected_voltage_domains = GLOBAL_STATE->DEVICE_CONFIG.family.voltage_domains;
-    chip_command_address_interval = BM1372_SET_ADDRESS_STRIDE >> BM1372_COMMAND_ADDRESS_SHIFT;
-    chip_response_address_interval = BM1372_SET_ADDRESS_STRIDE;
-    chip_nonce_address_interval = 256 / detected_chip_count;
-    if (chip_nonce_address_interval == 0) {
-        ESP_LOGE(TAG, "Invalid nonce address interval for %u ASICs", detected_chip_count);
+    address_stride = bm_address_stride(GLOBAL_STATE->DEVICE_CONFIG.family.asic.addr_space,
+                                       GLOBAL_STATE->DEVICE_CONFIG.family.asic.max_addr_stride,
+                                       detected_chip_count);
+    if (address_stride == 0) {
+        ESP_LOGE(TAG, "Invalid address stride for %u ASICs", detected_chip_count);
         return 0;
     }
 
@@ -330,7 +307,7 @@ uint8_t BM1373_init(GlobalState * GLOBAL_STATE)
     vTaskDelay(pdMS_TO_TICKS(BM1372_INIT_STEP_DELAY_MS));
 
     for (uint8_t chip = 0; chip < detected_chip_count; chip++) {
-        if (!_set_chip_address(chip * BM1372_SET_ADDRESS_STRIDE)) {
+        if (!_set_chip_address((uint8_t)(chip * address_stride))) {
             return 0;
         }
     }
@@ -358,7 +335,7 @@ uint8_t BM1373_init(GlobalState * GLOBAL_STATE)
             continue;
         }
         uint8_t domain_end_chip = domain_end_exclusive - 1;
-        if (!_write_chip(domain_end_chip * chip_command_address_interval,
+        if (!_write_chip((uint8_t)(domain_end_chip * address_stride),
                          BM1372_REGISTER_IO_DRIVER_STRENGTH,
                          BM1372_IO_DRIVER_STRENGTH_DOMAIN_END)) {
             return 0;
@@ -425,12 +402,6 @@ uint8_t BM1373_init(GlobalState * GLOBAL_STATE)
         return 0;
     }
 
-    if (!_write_broadcast(BM1372_REGISTER_HASH_COUNTING_NUMBER,
-                          BM1372_HASH_COUNTING_NUMBER_S21_PRO)) {
-        ESP_LOGE(TAG, "Failed to configure nonce space");
-        return 0;
-    }
-
     uint32_t versions_to_roll = BIP320_VERSION_ROLLING_MASK >> 13;
     if (!_write_broadcast(BM1372_REGISTER_VERSION_ROLLING,
                           0x90000000 | (versions_to_roll & 0xFFFF))) {
@@ -448,31 +419,10 @@ int BM1373_set_max_baud(void)
     return BM1372_ASIC_BAUD;
 }
 
-static uint8_t id = 0;
-
-void BM1373_send_work(GlobalState * GLOBAL_STATE, asic_job_t * next_job)
+void BM1373_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
 {
     bm13xx_job_packet_t job;
-    id = (id + 24) % 128;
-    bm13xx_build_job_packet(next_job, id, &job);
-
-    // Hold valid_jobs_lock across the free + reassignment so result decoding
-    // (which snapshots active_jobs[job_id] under the same lock) can never observe
-    // or copy a slot we are freeing/replacing here. valid_jobs is set inside the
-    // same critical section so validity and the pointer stay consistent.
-    pthread_mutex_lock(&GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs_lock);
-    if (GLOBAL_STATE->ASIC_TASK_MODULE.active_jobs[job.job_id] != NULL) {
-        free(GLOBAL_STATE->ASIC_TASK_MODULE.active_jobs[job.job_id]);
-    }
-    GLOBAL_STATE->ASIC_TASK_MODULE.active_jobs[job.job_id] = next_job;
-    GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs[job.job_id] = 1;
-    pthread_mutex_unlock(&GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs_lock);
-
-    //debug sent jobs - this can get crazy if the interval is short
-    #if BM1373_DEBUG_JOBS
-    ESP_LOGI(TAG, "Send Job: %02X", job.job_id);
-    #endif
-
+    bm13xx_build_job_packet(&GLOBAL_STATE->job_store, next_job, &job);
     _send_BM1373((TYPE_JOB | GROUP_SINGLE | CMD_WRITE), (uint8_t *)&job, sizeof(job), BM1373_DEBUG_WORK);
 }
 
@@ -487,46 +437,33 @@ task_result * BM1373_process_work(GlobalState * GLOBAL_STATE)
     }
 
     if (!asic_result.is_job_response) {
+        if (address_stride == 0) {
+            return NULL;
+        }
         result.register_type = REGISTER_MAP[asic_result.cmd.register_address];
         if (result.register_type == REGISTER_INVALID) {
             ESP_LOGW(TAG, "Unknown register read: %02x", asic_result.cmd.register_address);
             return NULL;
         }
-        result.asic_nr = asic_result.cmd.asic_address / chip_response_address_interval;
+        result.asic_nr = asic_result.cmd.asic_address / address_stride;
         result.value = ntohl(asic_result.cmd.value);
 
         return &result;
     }
 
-    // uint8_t job_id = asic_result.job_id;
-    // uint8_t rx_job_id = ((int8_t)job_id & 0xf0) >> 1;
-    // ESP_LOGI(TAG, "Job ID: %02X, RX: %02X", job_id, rx_job_id);
-
-    // uint8_t job_id = asic_result.job_id & 0xf8;
-    // ESP_LOGI(TAG, "Job ID: %02X, Core: %01X", job_id, asic_result.job_id & 0x07);
-
-    uint8_t job_id = (asic_result.job.id & 0xf0) >> 1;
-    uint32_t nonce_h = ntohl(asic_result.job.nonce);
-    uint8_t asic_nr = (uint8_t)((nonce_h >> 17) & 0xff) / chip_nonce_address_interval;
-    uint8_t core_id = (uint8_t)((nonce_h >> 25) & 0x7f);
-    uint8_t small_core_id = asic_result.job.id & 0x0f;
-    uint32_t version_bits = (ntohs(asic_result.job.version) << 13);
-
-    // Capture the job and its rolled version together before the slot can change.
-    pthread_mutex_lock(&GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs_lock);
-    if (job_id >= MAX_ASIC_JOBS || GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs[job_id] == 0 || GLOBAL_STATE->ASIC_TASK_MODULE.active_jobs[job_id] == NULL) {
-        pthread_mutex_unlock(&GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs_lock);
-        ESP_LOGW(TAG, "Invalid job nonce found, 0x%02X", job_id);
+    if (!bm13xx_decode_job_result(&GLOBAL_STATE->job_store,
+                                  BM1373_SMALL_CORE_BITS,
+                                  address_stride,
+                                  asic_result.job.nonce,
+                                  asic_result.job.chip_slot,
+                                  asic_result.job.version,
+                                  &result)) {
         return NULL;
     }
-    result.job = *GLOBAL_STATE->ASIC_TASK_MODULE.active_jobs[job_id];
-    result.rolled_version = result.job.version | version_bits;
-    pthread_mutex_unlock(&GLOBAL_STATE->ASIC_TASK_MODULE.valid_jobs_lock);
-
-    result.nonce = asic_result.job.nonce;
-    result.asic_nr = asic_nr;
-    result.core_id = core_id;
-    result.small_core_id = small_core_id;
+    uint32_t nonce_h = ntohl(asic_result.job.nonce);
+    // 9-bit core ID sits in nonce[31:23] (0..431); 7-bit chip address A[6:0] sits in nonce[22:16]
+    result.asic_nr = (uint8_t)(((nonce_h >> 16) & 0x7F) / address_stride);
+    result.core_id = (uint16_t)((nonce_h >> 23) & 0x1FF);
 
     return &result;
 }
