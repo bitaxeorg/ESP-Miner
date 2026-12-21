@@ -7,12 +7,21 @@
 #include <stdlib.h>
 #include <time.h>
 #include <inttypes.h>
+#include <sys/param.h>
 
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 
 #include "psa/crypto.h"
+
+#define SV2_CLOCK_SET_AFTER 1704067200  // 2024-01-01: earlier means the clock was never set
+#define SV2_CERT_SKEW_S 600             // tolerated difference between our clock and the pool's
+
+static volatile bool s_clock_trusted = false;  // set once NTP has synced the clock
+
+void sv2_noise_set_clock_trusted(bool trusted) { s_clock_trusted = trusted; }
 
 #include "secp256k1.h"
 #include "secp256k1_ellswift.h"
@@ -412,24 +421,9 @@ int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
     }
 
     // Step 8: HKDF to derive ck and temp_k
+    // (never log shared, ck or temp_k: they are session key material)
     uint8_t temp_k[32];
-    ESP_LOGI(TAG, "ECDH shared (first 16):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, shared, 16, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "ck before HKDF:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->ck, 16, ESP_LOG_INFO);
     hkdf2(ctx->ck, shared, 32, ctx->ck, temp_k);
-
-    // DEBUG: Log all the values for comparison
-    ESP_LOGI(TAG, "h (AAD for decrypt):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->h, 32, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "ck after HKDF:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->ck, 16, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "temp_k for decrypt:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, temp_k, 32, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "Ciphertext (first 32 bytes):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, resp + 64, 32, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "MAC (last 16 of encrypted static):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, resp + 64 + 64, 16, ESP_LOG_INFO);
 
     // Step 9: Decrypt responder's encrypted static key (bytes 64-143 = 80 bytes)
     // 80 bytes = 64 bytes ciphertext + 16 bytes MAC
@@ -522,14 +516,77 @@ int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
         }
 
         ESP_LOGI(TAG, "Server certificate verified OK");
+
+        // The signature only proves who issued the certificate; its dates say whether it
+        // may still be used. Pools sign a fresh one per handshake with valid_from = now,
+        // so allow some clock skew. The dates are only judged against a clock set by NTP:
+        // with NTP off the clock follows the pool's own job ntime, which would let a pool
+        // decide which certificates look valid. Then connect, but say so.
+        time_t now = time(NULL);
+        if (s_clock_trusted && now > SV2_CLOCK_SET_AFTER) {
+            if ((int64_t) now + SV2_CERT_SKEW_S < (int64_t) valid_from) {
+                ESP_LOGE(TAG, "Server certificate not valid yet (valid_from %lu, clock %lld)", valid_from, (long long) now);
+                return SV2_NOISE_ERR_CERT_DATES;
+            }
+            if ((int64_t) now - SV2_CERT_SKEW_S > (int64_t) not_valid_after) {
+                ESP_LOGE(TAG, "Server certificate expired (not_valid_after %lu, clock %lld)", not_valid_after, (long long) now);
+                return SV2_NOISE_ERR_CERT_DATES;
+            }
+        } else {
+            ESP_LOGW(TAG, "Clock not set by NTP (enable NTP): server certificate dates not checked");
+        }
     } else {
         ESP_LOGW(TAG, "Skipping certificate verification (no authority pubkey)");
     }
 
     // Step 16: Key split — derive send_key and recv_key
-    hkdf2(ctx->ck, (const uint8_t *)"", 0, ctx->send_key, ctx->recv_key);
+    uint8_t send_key[32];
+    uint8_t recv_key[32];
+    hkdf2(ctx->ck, (const uint8_t *)"", 0, send_key, recv_key);
 
-    // Import persistent PSA key handles for session
+    if (sv2_noise_init_session_keys(ctx, send_key, recv_key) != 0) {
+        memset(send_key, 0, sizeof(send_key));
+        memset(recv_key, 0, sizeof(recv_key));
+        return -1;
+    }
+    memset(send_key, 0, sizeof(send_key));
+    memset(recv_key, 0, sizeof(recv_key));
+
+    // Step 17: Zero ephemeral private key and temporaries
+    memset(ctx->e_priv, 0, 32);
+    memset(ctx->ck, 0, 32);
+    memset(ctx->h, 0, 32);
+
+    float hs_elapsed_ms = (float)(esp_timer_get_time() - hs_start_us) / 1000.0f;
+    ESP_LOGI(TAG, "Noise handshake complete (%.0f ms)", hs_elapsed_ms);
+    return 0;
+}
+
+int sv2_noise_init_session_keys(sv2_noise_ctx_t *ctx,
+                                const uint8_t send_key[32],
+                                const uint8_t recv_key[32])
+{
+    if (!ctx || !send_key || !recv_key) {
+        return -1;
+    }
+
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "Failed to initialize PSA crypto");
+        return -1;
+    }
+
+    if (ctx->send_key_id != 0) {
+        psa_destroy_key(ctx->send_key_id);
+        ctx->send_key_id = 0;
+    }
+    if (ctx->recv_key_id != 0) {
+        psa_destroy_key(ctx->recv_key_id);
+        ctx->recv_key_id = 0;
+    }
+
+    memcpy(ctx->send_key, send_key, 32);
+    memcpy(ctx->recv_key, recv_key, 32);
+
     psa_key_attributes_t send_attr = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_usage_flags(&send_attr, PSA_KEY_USAGE_ENCRYPT);
     psa_set_key_algorithm(&send_attr, PSA_ALG_CHACHA20_POLY1305);
@@ -550,25 +607,15 @@ int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
     if (psa_import_key(&recv_attr, ctx->recv_key, 32, &ctx->recv_key_id) != PSA_SUCCESS) {
         ESP_LOGE(TAG, "Failed to import recv_key");
         psa_reset_key_attributes(&recv_attr);
-        if (ctx->send_key_id != 0) {
-            psa_destroy_key(ctx->send_key_id);
-            ctx->send_key_id = 0;
-        }
+        psa_destroy_key(ctx->send_key_id);
+        ctx->send_key_id = 0;
         return -1;
     }
     psa_reset_key_attributes(&recv_attr);
 
-    // Step 17: Zero ephemeral private key and temporaries
-    memset(ctx->e_priv, 0, 32);
-    memset(ctx->ck, 0, 32);
-    memset(ctx->h, 0, 32);
-
     ctx->send_nonce = 0;
     ctx->recv_nonce = 0;
     ctx->handshake_complete = true;
-
-    float hs_elapsed_ms = (float)(esp_timer_get_time() - hs_start_us) / 1000.0f;
-    ESP_LOGI(TAG, "Noise handshake complete (%.0f ms)", hs_elapsed_ms);
     return 0;
 }
 
@@ -583,39 +630,77 @@ int sv2_noise_send(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
 
     // Header-only frame: encrypt (6 -> 22 bytes) and send directly off the stack.
     if (payload_len <= 0) {
-        uint8_t enc_hdr[22];
+        uint8_t enc_hdr[SV2_FRAME_HEADER_SIZE + SV2_NOISE_MAC_SIZE];
         if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
                           frame, SV2_FRAME_HEADER_SIZE, enc_hdr) != 0) {
             return -1;
         }
-        return stratum_socket_send_all(transport, enc_hdr, 22) < 0 ? -1 : 0;
+        return stratum_socket_send_all(transport, enc_hdr, sizeof(enc_hdr)) < 0 ? -1 : 0;
     }
 
-    // Build the encrypted header and payload contiguously and send them in a
-    // single write, so a frame leaves as one TCP segment instead of a header
-    // segment followed by a payload segment.
-    int total_len = 22 + payload_len + 16;
-    uint8_t stack_buf[128];
-    uint8_t *out = (total_len <= (int)sizeof(stack_buf)) ? stack_buf : malloc(total_len);
-    if (!out) return -1;
+    // Single-chunk frame: build encrypted header and payload contiguously and send
+    // in a single write, so a frame leaves as one TCP segment.
+    if (payload_len <= SV2_NOISE_MAX_PLAINTEXT_CHUNK_SIZE) {
+        int total_len = SV2_FRAME_HEADER_SIZE + SV2_NOISE_MAC_SIZE + payload_len + SV2_NOISE_MAC_SIZE;
+        uint8_t stack_buf[128];
+        uint8_t *out = stack_buf;
+        if (total_len > (int)sizeof(stack_buf)) {
+            out = heap_caps_malloc(total_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!out) return -1;
+        }
 
-    // Encrypt header (nonce N) into out[0..21]
-    if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
-                      frame, SV2_FRAME_HEADER_SIZE, out) != 0) {
+        if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
+                          frame, SV2_FRAME_HEADER_SIZE, out) != 0) {
+            if (out != stack_buf) free(out);
+            return -1;
+        }
+
+        if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
+                          frame + SV2_FRAME_HEADER_SIZE, payload_len,
+                          out + SV2_FRAME_HEADER_SIZE + SV2_NOISE_MAC_SIZE) != 0) {
+            if (out != stack_buf) free(out);
+            return -1;
+        }
+
+        int ret = stratum_socket_send_all(transport, out, total_len) < 0 ? -1 : 0;
         if (out != stack_buf) free(out);
+        return ret;
+    }
+
+    // Multi-chunk frame (SV2 spec 4.6): encrypt header, then payload in chunks of
+    // SV2_NOISE_MAX_PLAINTEXT_CHUNK_SIZE bytes, each with its own MAC and nonce.
+    uint8_t enc_hdr[SV2_FRAME_HEADER_SIZE + SV2_NOISE_MAC_SIZE];
+    if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
+                      frame, SV2_FRAME_HEADER_SIZE, enc_hdr) != 0) {
+        return -1;
+    }
+    if (stratum_socket_send_all(transport, enc_hdr, sizeof(enc_hdr)) < 0) {
         return -1;
     }
 
-    // Encrypt payload (nonce N+1) into out[22..]
-    if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
-                      frame + SV2_FRAME_HEADER_SIZE, payload_len, out + 22) != 0) {
-        if (out != stack_buf) free(out);
+    uint8_t *chunk_buf = heap_caps_malloc(SV2_NOISE_MAX_PLAINTEXT_CHUNK_SIZE + SV2_NOISE_MAC_SIZE,
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!chunk_buf) {
         return -1;
     }
 
-    int ret = stratum_socket_send_all(transport, out, total_len) < 0 ? -1 : 0;
-    if (out != stack_buf) free(out);
-    return ret;
+    int offset = 0;
+    while (offset < payload_len) {
+        int chunk_plain = MIN(payload_len - offset, SV2_NOISE_MAX_PLAINTEXT_CHUNK_SIZE);
+        if (noise_encrypt(ctx->send_key_id, ctx->send_nonce++, NULL, 0,
+                          frame + SV2_FRAME_HEADER_SIZE + offset, chunk_plain, chunk_buf) != 0) {
+            free(chunk_buf);
+            return -1;
+        }
+        if (stratum_socket_send_all(transport, chunk_buf, chunk_plain + SV2_NOISE_MAC_SIZE) < 0) {
+            free(chunk_buf);
+            return -1;
+        }
+        offset += chunk_plain;
+    }
+
+    free(chunk_buf);
+    return 0;
 }
 
 int sv2_noise_recv(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
@@ -629,13 +714,13 @@ int sv2_noise_recv(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
     *payload_len_out = 0;
 
     // Receive and decrypt header (22 bytes -> 6 bytes)
-    uint8_t enc_hdr[22];
-    if (noise_recv_exact(transport, enc_hdr, 22, RECV_TIMEOUT_MS) != 0) {
+    uint8_t enc_hdr[SV2_FRAME_HEADER_SIZE + SV2_NOISE_MAC_SIZE];
+    if (noise_recv_exact(transport, enc_hdr, sizeof(enc_hdr), RECV_TIMEOUT_MS) != 0) {
         return -1;
     }
 
     if (noise_decrypt(ctx->recv_key_id, ctx->recv_nonce++, NULL, 0,
-                      enc_hdr, 22, hdr_out) != 0) {
+                      enc_hdr, sizeof(enc_hdr), hdr_out) != 0) {
         ESP_LOGE(TAG, "Failed to decrypt frame header");
         return -1;
     }
@@ -653,25 +738,23 @@ int sv2_noise_recv(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
         return -1;
     }
 
-    // Receive and decrypt payload
-    int enc_len = hdr.msg_length + 16;
-    uint8_t stack_payload[128];
-    uint8_t *enc_payload = (enc_len <= (int)sizeof(stack_payload)) ? stack_payload : malloc(enc_len);
-    if (!enc_payload) return -1;
-
-    if (noise_recv_exact(transport, enc_payload, enc_len, RECV_TIMEOUT_MS) != 0) {
-        if (enc_payload != stack_payload) free(enc_payload);
-        return -1;
+    // Receive and decrypt payload in Noise AEAD chunks (SV2 spec 4.6).
+    // Decryption runs in place into payload_out (caller reserves +SV2_NOISE_MAC_SIZE bytes).
+    int offset = 0;
+    while (offset < (int)hdr.msg_length) {
+        int chunk_plain = MIN((int)hdr.msg_length - offset, SV2_NOISE_MAX_PLAINTEXT_CHUNK_SIZE);
+        int chunk_enc = chunk_plain + SV2_NOISE_MAC_SIZE;
+        if (noise_recv_exact(transport, payload_out + offset, chunk_enc, RECV_TIMEOUT_MS) != 0) {
+            return -1;
+        }
+        if (noise_decrypt(ctx->recv_key_id, ctx->recv_nonce++, NULL, 0,
+                          payload_out + offset, chunk_enc, payload_out + offset) != 0) {
+            ESP_LOGE(TAG, "Failed to decrypt payload");
+            return -1;
+        }
+        offset += chunk_plain;
     }
 
-    if (noise_decrypt(ctx->recv_key_id, ctx->recv_nonce++, NULL, 0,
-                      enc_payload, enc_len, payload_out) != 0) {
-        ESP_LOGE(TAG, "Failed to decrypt payload");
-        if (enc_payload != stack_payload) free(enc_payload);
-        return -1;
-    }
-
-    if (enc_payload != stack_payload) free(enc_payload);
     *payload_len_out = hdr.msg_length;
     return 0;
 }

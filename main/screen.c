@@ -868,9 +868,10 @@ static void screen_update_cb(lv_timer_t * timer)
         update_carousel_screen_content(current_carousel_index, carousel_labels);
     }
 
-    uint32_t shares_accepted = module->shares_accepted;
-    uint32_t shares_rejected = module->shares_rejected;
-    uint32_t work_received = module->work_received;
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    uint32_t shares_accepted = session ? (uint32_t)session->shares_accepted : 0;
+    uint32_t shares_rejected = session ? (uint32_t)session->shares_rejected : 0;
+    uint32_t work_received = session ? (uint32_t)session->work_received : 0;
 
     if (current_shares_accepted != shares_accepted 
         || current_shares_rejected != shares_rejected
@@ -905,6 +906,10 @@ static void screen_update_cb(lv_timer_t * timer)
 
 void screen_button_press() 
 {
+    if (!GLOBAL_STATE || !GLOBAL_STATE->SYSTEM_MODULE.is_screen_active) {
+        return;
+    }
+
     if (GLOBAL_STATE->SYSTEM_MODULE.identify_mode_time_ms > 0) {
         GLOBAL_STATE->SYSTEM_MODULE.identify_mode_time_ms = 0;
     } else if (GLOBAL_STATE->SYSTEM_MODULE.show_new_block) {
@@ -921,8 +926,8 @@ void screen_button_press()
 
 esp_err_t screen_start(GlobalState * global_state)
 {
-    GLOBAL_STATE = global_state;
     if (lvgl_port_lock(0)) {
+        GLOBAL_STATE = global_state;
         screen_lines = lv_display_get_vertical_resolution(NULL) / (is_large_display() ? 16 : 8);
 
         SystemModule * SYSTEM_MODULE = &GLOBAL_STATE->SYSTEM_MODULE;

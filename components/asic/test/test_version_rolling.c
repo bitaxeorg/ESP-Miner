@@ -129,9 +129,14 @@ TEST_CASE("BM13xx response version bits reconstruct rolled block versions",
         {0x20000004, {0x01, 0x00}, 0x20200004},
         {0x20000004, {0x80, 0x00}, 0x30000004},
         {0x20000004, {0xff, 0xff}, 0x3fffe004},
-        /* The current drivers OR returned bits with the saved base version. */
-        {0x21002004, {0x00, 0x01}, 0x21002004},
-        {0x21002004, {0x00, 0x02}, 0x21006004},
+        /* Rolled version bits clear previously set bits within the version mask. */
+        {0x21002004, {0x00, 0x00}, 0x20000004},
+        {0x21002004, {0x00, 0x01}, 0x20002004},
+        {0x21002004, {0x00, 0x02}, 0x20004004},
+        {0x20002004, {0x00, 0x02}, 0x20004004},
+        /* Base version with BIP-8/9 voting bit 16 set (0x20010004) cleared when rolled bit 16 is 0. */
+        {0x20010004, {0x00, 0x00}, 0x20000004},
+        {0x20010004, {0x00, 0x01}, 0x20002004},
     };
 
     for (size_t d = 0; d < BM13XX_HARNESS_DRIVER_COUNT; d++) {
@@ -146,8 +151,10 @@ TEST_CASE("BM13xx response version bits reconstruct rolled block versions",
             TEST_ASSERT_EQUAL_HEX32(cases[c].expected_version, result->rolled_version);
             TEST_ASSERT_EQUAL_HEX32(cases[c].base_version, result->job.version);
             TEST_ASSERT_EQUAL_HEX32(0x0a4c049b, result->nonce);
-            TEST_ASSERT_EQUAL_UINT8(1, result->asic_nr);
-            TEST_ASSERT_EQUAL_UINT8(77, result->core_id);
+            uint8_t expected_asic_nr = (strcmp(driver->name, "BM1373") == 0) ? 0 : 1;
+            TEST_ASSERT_EQUAL_UINT8(expected_asic_nr, result->asic_nr);
+            uint16_t expected_core_id = (strcmp(driver->name, "BM1373") == 0) ? 310 : 77;
+            TEST_ASSERT_EQUAL_UINT16(expected_core_id, result->core_id);
             TEST_ASSERT_EQUAL_UINT8(3, result->small_core_id);
             /* ESP-IDF's Unity build does not enable the UINT64 assertions. */
             TEST_ASSERT_TRUE(result->timestamp_us == UINT64_C(123456789));
@@ -219,7 +226,6 @@ TEST_CASE("BM1373 version mask writes retry without changing command bytes",
 TEST_CASE("BM13xx rolled version reaches SV1 and SV2 share messages byte exact",
           "[asic][version-rolling][stratum][characterization]")
 {
-    TEST_ASSERT_TRUE(STRATUM_V1_initialize_buffer());
     for (size_t d = 0; d < BM13XX_HARNESS_DRIVER_COUNT; d++) {
         const bm13xx_harness_driver_t *driver = &bm13xx_harness_drivers[d];
         GlobalState *state = bm13xx_harness_begin(driver);
@@ -230,7 +236,7 @@ TEST_CASE("BM13xx rolled version reaches SV1 and SV2 share messages byte exact",
         const task_result *result = driver->process_work(state);
         TEST_ASSERT_NOT_NULL(result);
         const uint32_t rolled_version = result->rolled_version;
-        const uint32_t version_bits = rolled_version ^ base_version;
+        const uint32_t version_bits = rolled_version & result->job.version_mask;
         TEST_ASSERT_EQUAL_HEX32(0x20002004, rolled_version);
         TEST_ASSERT_EQUAL_HEX32(0x00002000, version_bits);
 
@@ -267,4 +273,183 @@ TEST_CASE("BM13xx rolled version reaches SV1 and SV2 share messages byte exact",
         TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_sv2, sv2_message, sizeof(expected_sv2));
         bm13xx_harness_end();
     }
+}
+
+TEST_CASE("BM13xx rolled version clears pre-set mask voting bits and formats BIP-310 share correctly",
+          "[asic][version-rolling][stratum][bip310]")
+{
+    for (size_t d = 0; d < BM13XX_HARNESS_DRIVER_COUNT; d++) {
+        const bm13xx_harness_driver_t *driver = &bm13xx_harness_drivers[d];
+        GlobalState *state = bm13xx_harness_begin(driver);
+        TEST_ASSERT_EQUAL_UINT8(2, driver->init(state));
+
+        /* Base version with BIP-8/9 voting bit 16 (0x00010000) and soft-fork bit 2 (0x04) set: 0x20010004. */
+        const uint32_t base_version = 0x20010004;
+        bm13xx_harness_set_job(base_version, true, true);
+
+        /* ASIC finds share where version counter is 0x0001 (bit 13 set, bit 16 cleared to 0). */
+        queue_job_response(driver, 0, 1);
+        const task_result *result = driver->process_work(state);
+        TEST_ASSERT_NOT_NULL(result);
+
+        /* Driver must clear pre-set voting bit 16 and set rolled bit 13 -> 0x20002004. */
+        const uint32_t rolled_version = result->rolled_version;
+        TEST_ASSERT_EQUAL_HEX32(0x20002004, rolled_version);
+
+        /* BIP-310 version_bits must mask against version_mask (0x00002000), not XOR diff. */
+        const uint32_t version_bits = rolled_version & result->job.version_mask;
+        TEST_ASSERT_EQUAL_HEX32(0x00002000, version_bits);
+
+        /* BIP-310 pool reconstruction: (job & ~mask) | (bits & mask) must equal rolled_version. */
+        const uint32_t pool_version = (base_version & ~result->job.version_mask) | (version_bits & result->job.version_mask);
+        TEST_ASSERT_EQUAL_HEX32(rolled_version, pool_version);
+
+        /* Verify wire JSON formatting with "00002000" parameter. */
+        sv1_capture_t sv1_capture = {0};
+        esp_transport_handle_t sv1_transport = create_sv1_capture(&sv1_capture);
+        TEST_ASSERT_NOT_NULL(sv1_transport);
+        int sv1_length = STRATUM_V1_submit_share(
+            sv1_transport, 10, "worker", "job-2", "0000000000000000",
+            0x64658bd8, result->nonce, version_bits, NULL);
+        const char *expected_sv1 =
+            "{\"id\":10,\"method\":\"mining.submit\",\"params\":["
+            "\"worker\",\"job-2\",\"0000000000000000\","
+            "\"64658bd8\",\"0a4c049b\",\"00002000\"]}\n";
+        TEST_ASSERT_EQUAL_INT((int)strlen(expected_sv1), sv1_length);
+        TEST_ASSERT_EQUAL_UINT((size_t)sv1_length, sv1_capture.length);
+        TEST_ASSERT_EQUAL_STRING(expected_sv1, sv1_capture.bytes);
+        esp_transport_destroy(sv1_transport);
+
+        bm13xx_harness_end();
+    }
+}
+
+TEST_CASE("BM1373 computes HCN and partitions chip addresses across nonce space",
+          "[asic][bm1373]")
+{
+    const bm13xx_harness_driver_t *driver = &bm13xx_harness_drivers[3];
+    GlobalState *state = bm13xx_harness_begin(driver);
+    state->DEVICE_CONFIG.family.asic_count = 2;
+    state->DEVICE_CONFIG.family.voltage_domains = 2;
+    state->DEVICE_CONFIG.family.asic.core_count = 432;
+    state->POWER_MANAGEMENT_MODULE.frequency_value = 327.0f;
+    state->POWER_MANAGEMENT_MODULE.actual_frequency = 327.0f;
+
+    TEST_ASSERT_EQUAL_UINT8(2, driver->init(state));
+
+    bool saw_addr_00 = false;
+    bool saw_addr_10 = false;
+    bool saw_io_drive_00 = false;
+    bool saw_io_drive_10 = false;
+    for (size_t i = 0; i < bm13xx_harness_packet_count(); i++) {
+        const bm13xx_harness_packet_t *pkt = bm13xx_harness_packet(i);
+        // SET_ADDRESS command: 55 AA 40 05 <addr> 00 <crc5>
+        if (pkt->length == 7 && pkt->bytes[2] == 0x40 && pkt->bytes[5] == 0x00) {
+            if (pkt->bytes[4] == 0x00) saw_addr_00 = true;
+            if (pkt->bytes[4] == 0x10) saw_addr_10 = true;
+        }
+        // Per-chip domain-end IO drive write (0x58): 55 AA 41 09 <addr> 58 ...
+        if (pkt->length == 11 && pkt->bytes[2] == 0x41 && pkt->bytes[5] == 0x58) {
+            if (pkt->bytes[4] == 0x00) saw_io_drive_00 = true;
+            if (pkt->bytes[4] == 0x10) saw_io_drive_10 = true;
+        }
+    }
+    TEST_ASSERT_TRUE(saw_addr_00);
+    TEST_ASSERT_TRUE(saw_addr_10);
+    TEST_ASSERT_TRUE(saw_io_drive_00);
+    TEST_ASSERT_TRUE(saw_io_drive_10);
+
+    // Exact 327.0 MHz with real asic_count = 2:
+    // floor((2^32 / 512) * (16 / 128) * 25 / 327 * 0.5) - 268 = 40083 - 268 = 39815 (0x00009B87)
+    uint32_t expected_hcn = calculate_bm_hcn(128, 0x10, 1.0, 327.0f, 2, 432);
+    TEST_ASSERT_EQUAL_HEX32(0x00009B87, expected_hcn);
+
+    // Chip address A[6:0] sits in nonce[22:16]; nonce[24] (Core[7]) must not affect asic_nr.
+    bm13xx_harness_set_job(0x20000000, true, true);
+    const uint8_t chip0_resp[] = {0xaa, 0x55, 0x9b, 0x04, 0x4c, 0x0a, 0x00, driver->response_job_id, 0x00, 0x00, 0x80};
+    bm13xx_harness_queue_response(chip0_resp);
+    const task_result *r0 = driver->process_work(state);
+    TEST_ASSERT_NOT_NULL(r0);
+    TEST_ASSERT_EQUAL_UINT8(0, r0->asic_nr);
+
+    bm13xx_harness_set_job(0x20000000, true, true);
+    const uint8_t chip1_resp[] = {0xaa, 0x55, 0x9a, 0x14, 0x4c, 0x0a, 0x00, driver->response_job_id, 0x00, 0x00, 0x80};
+    bm13xx_harness_queue_response(chip1_resp);
+    const task_result *r1 = driver->process_work(state);
+    TEST_ASSERT_NOT_NULL(r1);
+    TEST_ASSERT_EQUAL_UINT8(1, r1->asic_nr);
+
+    bm13xx_harness_end();
+
+    // All four BM13xx drivers emit the exact same 11-byte broadcast HCN wire command.
+    extern void bm1366_test_set_hash_counting_number(uint32_t hcn);
+    extern void bm1368_test_set_hash_counting_number(uint32_t hcn);
+    extern void bm1370_test_set_hash_counting_number(uint32_t hcn);
+    extern bool bm1373_test_set_hash_counting_number(uint32_t hcn);
+
+    for (size_t d = 0; d < BM13XX_HARNESS_DRIVER_COUNT; d++) {
+        bm13xx_harness_begin(&bm13xx_harness_drivers[d]);
+        bm13xx_harness_clear_packets();
+        switch (d) {
+            case 0: bm1366_test_set_hash_counting_number(expected_hcn); break;
+            case 1: bm1368_test_set_hash_counting_number(expected_hcn); break;
+            case 2: bm1370_test_set_hash_counting_number(expected_hcn); break;
+            case 3: TEST_ASSERT_TRUE(bm1373_test_set_hash_counting_number(expected_hcn)); break;
+        }
+        TEST_ASSERT_EQUAL_UINT(1, bm13xx_harness_packet_count());
+        const bm13xx_harness_packet_t *hcn_pkt = bm13xx_harness_packet(0);
+        TEST_ASSERT_EQUAL_UINT(11, hcn_pkt->length);
+        TEST_ASSERT_EQUAL_HEX8(0x51, hcn_pkt->bytes[2]);
+        TEST_ASSERT_EQUAL_HEX8(0x10, hcn_pkt->bytes[5]);
+        uint32_t wire_hcn = ((uint32_t)hcn_pkt->bytes[6] << 24) |
+                            ((uint32_t)hcn_pkt->bytes[7] << 16) |
+                            ((uint32_t)hcn_pkt->bytes[8] << 8) |
+                            (uint32_t)hcn_pkt->bytes[9];
+        TEST_ASSERT_EQUAL_HEX32(0x00009B87, wire_hcn);
+        bm13xx_harness_end();
+    }
+}
+
+TEST_CASE("BM1373 decodes monotonic 9-bit core_id from nonce[31:23]",
+          "[asic][bm1373]")
+{
+    const bm13xx_harness_driver_t *bm1373 = NULL;
+    for (size_t d = 0; d < BM13XX_HARNESS_DRIVER_COUNT; d++) {
+        if (strcmp(bm13xx_harness_drivers[d].name, "BM1373") == 0) {
+            bm1373 = &bm13xx_harness_drivers[d];
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_NULL(bm1373);
+
+    GlobalState *state = bm13xx_harness_begin(bm1373);
+    TEST_ASSERT_EQUAL_UINT8(2, bm1373->init(state));
+
+    static const struct {
+        uint32_t host_nonce;
+        uint16_t expected_core_id;
+    } cases[] = {
+        {0x00000000U, 0},
+        {0x00800000U, 1},                   // Core[0] at nonce[23]
+        {0x01000000U, 2},                   // Core[1] at nonce[24]
+        {0xD7800000U, 431},                 // Last active core (0x1AF << 23)
+        {0x9B801234U, 311},                 // (0x9B801234 >> 23) & 0x1FF
+        {0xFF800000U, 511},                 // All 9 core bits set
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        bm13xx_harness_set_job(0x20000000, true, true);
+        uint32_t n = cases[i].host_nonce;
+        const uint8_t response[] = {
+            0xaa, 0x55,
+            (uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n,
+            0x00, bm1373->response_job_id, 0x00, 0x00, 0x80,
+        };
+        bm13xx_harness_queue_response(response);
+        const task_result *result = bm1373->process_work(state);
+        TEST_ASSERT_NOT_NULL(result);
+        TEST_ASSERT_EQUAL_UINT16(cases[i].expected_core_id, result->core_id);
+    }
+
+    bm13xx_harness_end();
 }
