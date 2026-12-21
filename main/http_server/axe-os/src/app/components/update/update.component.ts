@@ -12,6 +12,7 @@ import { ModalComponent } from '../modal/modal.component';
 import { FirmwareChecksum, SystemInfo } from 'src/app/generated/models';
 import { AsyncPipe } from '@angular/common';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
+import { DropdownComponent } from '../dropdown/dropdown.component';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
@@ -24,7 +25,7 @@ export type FirmwareVerifyStatus = 'idle' | 'checking' | 'match' | 'mismatch' | 
   selector: 'app-update',
   templateUrl: './update.component.html',
   styleUrls: ['./update.component.scss'],
-  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, ReactiveFormsModule, AsyncPipe]
+  imports: [ModalComponent, CheckboxComponent, DropdownComponent, ProgressbarComponent, FormsModule, ReactiveFormsModule, AsyncPipe]
 })
 export class UpdateComponent {
 
