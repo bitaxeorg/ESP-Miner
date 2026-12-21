@@ -557,7 +557,9 @@ void SYSTEM_notify_found_nonce(GlobalState * GLOBAL_STATE, double diff, bool is_
         ESP_LOGI(TAG, "FOUND BLOCK!!!!!!!!!!!!!!!!!!!!!! diff: %f (count: %d)", diff, module->block_found);
     }
 
-    if (diff >= module->pool_difficulty) {
+    PoolSession * session = POOL_get_active_session(GLOBAL_STATE);
+    double pool_diff = session ? session->pool_difficulty : 0.0;
+    if (diff >= pool_diff) {
         if (diff > module->difficulty) {
             module->difficulty = diff;
         }
