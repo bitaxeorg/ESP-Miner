@@ -70,8 +70,7 @@ export class SecurityComponent implements OnInit, OnDestroy {
 
         const buttonRequired = info.otaButtonRequired !== 0;
         this.physicalUnlockRemaining = info.otaUnlockRemaining || 0;
-        if (buttonRequired === this.pendingOtaButtonRequired &&
-            (!buttonRequired || info.otaUnlockRemaining === 0)) {
+        if (buttonRequired === this.pendingOtaButtonRequired) {
           this.pendingOtaButtonRequired = null;
         }
         if (this.pendingOtaButtonRequired === null) {
@@ -249,7 +248,9 @@ export class SecurityComponent implements OnInit, OnDestroy {
         if (status.unlocked) {
           this.physicalUnlockRemaining = status.unlockRemaining;
           this.otaLocked = false;
-          this.otaButtonRequiredControl.enable();
+          if (!this.savingOtaProtection) {
+            this.otaButtonRequiredControl.enable();
+          }
         }
         if (status.pending) {
           this.schedulePinPendingRefresh(status.pendingRemaining);
@@ -310,7 +311,9 @@ export class SecurityComponent implements OnInit, OnDestroy {
         this.clearPinPendingTimer();
         this.otaLocked = false;
         this.physicalUnlockRemaining = res.otaUnlockRemaining;
-        this.otaButtonRequiredControl.enable();
+        if (!this.savingOtaProtection) {
+          this.otaButtonRequiredControl.enable();
+        }
         this.toastr.success('Device physically unlocked for 120 seconds.');
       },
       error: (err) => {
