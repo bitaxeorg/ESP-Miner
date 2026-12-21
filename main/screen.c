@@ -799,9 +799,9 @@ static void screen_update_cb(lv_timer_t * timer)
         lv_label_set_text(pool_url_label, pool_url);
     }
 
-    PoolSession *session = &module->pool_sessions[pool_idx];
-    float response_time = session->response_time;
-    double pool_difficulty = session->pool_difficulty;
+    PoolSession *active_session = &module->pool_sessions[pool_idx];
+    float response_time = active_session->response_time;
+    double pool_difficulty = active_session->pool_difficulty;
 
     if (current_pool_response_time != response_time) {
         if (response_time > 0) {
