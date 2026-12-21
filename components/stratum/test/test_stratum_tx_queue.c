@@ -65,10 +65,11 @@ static int fake_driver_submit_share(GlobalState *gs, const asic_job_t *job,
     return s_fake_submit_ret;
 }
 
-static esp_err_t fake_driver_run(GlobalState *gs, uint16_t pool_idx)
+static esp_err_t fake_driver_run(GlobalState *gs, uint16_t pool_idx, const stratum_connection_info_t *conn_info)
 {
     (void)gs;
     (void)pool_idx;
+    (void)conn_info;
     return ESP_OK;
 }
 
