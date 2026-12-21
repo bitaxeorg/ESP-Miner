@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { HttpClient, provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
-import { of } from 'rxjs';
+import { HttpClient, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideToastr, ToastrService } from 'ngx-toastr';
+import { of, throwError } from 'rxjs';
 
 import { FormControl } from '@angular/forms';
 import { addressValidator, SwarmComponent } from './swarm.component';
@@ -25,11 +25,6 @@ describe('SwarmComponent', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      declarations: [
-        SwarmComponent,
-        ModalComponent,
-        TooltipTextIconComponent
-      ],
       imports: [
         ReactiveFormsModule,
         FormsModule,
@@ -40,14 +35,17 @@ describe('SwarmComponent', () => {
         DiffSuffixPipe,
         DateAgoPipe,
         AddressPipe,
-        SatsPipe
+        SatsPipe,
+        SwarmComponent,
+        ModalComponent,
+        TooltipTextIconComponent
       ],
       providers: [
         provideHttpClient(),
         provideToastr()
       ]
     });
-    
+
     httpClient = TestBed.inject(HttpClient);
     spyOn(httpClient, 'get').and.callFake(((url: string) => {
       if (url.includes('/api/system/info')) {
@@ -63,6 +61,47 @@ describe('SwarmComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('should identify non-hashing devices and calculate totals correctly', () => {
+    const device1 = { IP: '192.168.1.100', hashRate: 1500, power: 120, bestDiff: 2000, miningPaused: false };
+    const device2 = { IP: '192.168.1.101', hashRate: 1600, power: 130, bestDiff: 2500, miningPaused: true }; // paused
+    const device3 = { IP: '192.168.1.102', hashRate: 0, power: 10, bestDiff: 0, miningPaused: false }; // not hashing (0 hashrate)
+    const device4 = { IP: '192.168.1.103', hashRate: 1800, power: 140, bestDiff: 3000, miningPaused: false }; // hashing
+    const device5 = { IP: '192.168.1.104', hashRate: 0, power: 0, bestDiff: 0, miningPaused: false, notAccessible: true }; // non-accessible
+
+    component.swarm = [device1, device2, device3, device4, device5];
+
+    // Check isNotHashing
+    expect(component.isNotHashing(device1)).toBeFalse();
+    expect(component.isNotHashing(device2)).toBeTrue();
+    expect(component.isNotHashing(device3)).toBeTrue();
+    expect(component.isNotHashing(device4)).toBeFalse();
+    expect(component.isNotHashing(device5)).toBeTrue();
+
+    // Call calculateTotals
+    component['calculateTotals']();
+
+    // Totals should only sum device1 and device4:
+    // Hashrate: 1500 + 1800 = 3300
+    // Power: 120 + 140 = 260
+    // BestDiff: max(2000, 3000) = 3000 (excluding 2500 from device2)
+    expect(component.totals.hashRate).toBe(3300);
+    expect(component.totals.power).toBe(260);
+    expect(component.totals.bestDiff).toBe(3000);
+
+    // Hashing: device1, device4 (2 devices)
+    expect(component.totals.hashingDevices).toBe(2);
+    // Idle: device3 (1 device)
+    expect(component.totals.idleDevices).toBe(1);
+    // Paused: device2 (1 device)
+    expect(component.totals.pausedDevices).toBe(1);
+    // Non-accessible: device5 (1 device)
+    expect(component.totals.notAccessibleDevices).toBe(1);
+
+    // Notifications
+    expect(component.getDeviceNotification(device5)).toEqual({ color: 'red', msg: 'Not accessible' });
+    expect(component.getDeviceNotification(device2)).toEqual({ color: 'yellow', msg: 'Paused' });
   });
 
   it('uses each peer\'s own presets for low and normal frequencies', () => {
@@ -102,10 +141,24 @@ describe('SwarmComponent', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement;
-    
-    // Verify that components inside *ngIf are rendered
+
+    // Verify that components inside the @if block are rendered
     expect(element.querySelector('app-slider')).toBeTruthy();
     expect(element.querySelector('app-modal')).toBeTruthy();
+  });
+
+  it('should reset notAccessible to false when a device responds successfully', () => {
+    component.swarm = [{
+      address: '192.168.1.104',
+      connectionAddress: '192.168.1.104',
+      notAccessible: true,
+      hashRate: 0
+    }];
+
+    (component as any).getAllDeviceInfo(['192.168.1.104'], component.refreshErrorHandler, true).subscribe((result: any) => {
+      const device = Array.isArray(result) ? result[0] : result;
+      expect(device.notAccessible).toBeFalse();
+    });
   });
 
   describe('addressValidator', () => {
@@ -177,6 +230,23 @@ describe('SwarmComponent', () => {
     it('should link via bare hostname when dashboard is accessed via bare hostname', () => {
       spyOn(component, 'getCurrentHostname').and.returnValue('bitaxe-gamma-0');
       expect(component.getDeviceLink(mockDevice)).toBe('bitaxe-gamma-1');
+    });
+  });
+
+  describe('postAction', () => {
+    it('shows a password required error instead of success when restart returns 401', () => {
+      const toastr = TestBed.inject(ToastrService);
+      const errorSpy = spyOn(toastr, 'error');
+      const successSpy = spyOn(toastr, 'success');
+      spyOn(window, 'confirm').and.returnValue(true);
+      spyOn(httpClient, 'post').and.returnValue(
+        throwError(() => new HttpErrorResponse({ status: 401, statusText: 'Unauthorized' }))
+      );
+
+      component.postAction({ connectionAddress: '192.168.1.51', hostname: 'bitaxe-1' }, 'restart');
+
+      expect(errorSpy).toHaveBeenCalledWith('Password required', jasmine.any(String));
+      expect(successSpy).not.toHaveBeenCalled();
     });
   });
 });
