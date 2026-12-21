@@ -9,6 +9,7 @@
 #include "display_config.h"
 #include "connect.h"
 #include "nvs_config.h"
+#include "system.h"
 
 static inline bool append_string(char **dst, size_t *remaining, const char *str)
 {
@@ -75,7 +76,40 @@ static void handle_pool_url(GlobalState *GLOBAL_STATE, char *temp, size_t ts, ch
 
 static void handle_pool_diff(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
 {
-    append_formatted(dst, remaining, temp, ts, "%.0f", GLOBAL_STATE->SYSTEM_MODULE.pool_difficulty);
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    append_formatted(dst, remaining, temp, ts, "%.0f", session ? session->pool_difficulty : 0.0);
+}
+
+static void handle_response_time(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
+{
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    append_formatted(dst, remaining, temp, ts, "%.2f", session ? session->response_time : 0.0f);
+}
+
+static void handle_pool_connection_info(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
+{
+    (void)temp;
+    (void)ts;
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    append_string(dst, remaining, session ? session->pool_connection_info : "--");
+}
+
+static void handle_shares_accepted(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
+{
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    append_formatted(dst, remaining, temp, ts, "%llu", (unsigned long long)(session ? session->shares_accepted : 0));
+}
+
+static void handle_shares_rejected(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
+{
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    append_formatted(dst, remaining, temp, ts, "%llu", (unsigned long long)(session ? session->shares_rejected : 0));
+}
+
+static void handle_work_received(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
+{
+    PoolSession *session = POOL_get_active_session(GLOBAL_STATE);
+    append_formatted(dst, remaining, temp, ts, "%llu", (unsigned long long)(session ? session->work_received : 0));
 }
 
 static void handle_rssi(GlobalState *GLOBAL_STATE, char *temp, size_t ts, char **dst, size_t *remaining)
@@ -186,13 +220,13 @@ static const var_entry_t variables[] = {
 
     { "pool_url",          VAR_TYPE_CUSTOM,       0,                                                                NULL,   handle_pool_url },
     { "pool_diff",         VAR_TYPE_CUSTOM,       0,                                                                NULL,   handle_pool_diff },
-    { "response_time",     VAR_TYPE_FLOAT,        offsetof(GlobalState, SYSTEM_MODULE.response_time),               "%.2f", NULL },
-    { "pool_connection_info", VAR_TYPE_STRING_ARRAY, offsetof(GlobalState, SYSTEM_MODULE.pool_connection_info),     NULL,   NULL },
+    { "response_time",     VAR_TYPE_CUSTOM,       0,                                                                NULL,   handle_response_time },
+    { "pool_connection_info", VAR_TYPE_CUSTOM,    0,                                                                NULL,   handle_pool_connection_info },
     { "is_using_fallback_stratum", VAR_TYPE_CUSTOM, 0,                                                              NULL,   handle_is_using_fallback_stratum },
 
-    { "shares_accepted",   VAR_TYPE_UINT64,       offsetof(GlobalState, SYSTEM_MODULE.shares_accepted),             "%llu", NULL },
-    { "shares_rejected",   VAR_TYPE_UINT64,       offsetof(GlobalState, SYSTEM_MODULE.shares_rejected),             "%llu", NULL },
-    { "work_received",     VAR_TYPE_UINT64,       offsetof(GlobalState, SYSTEM_MODULE.work_received),               "%llu", NULL },
+    { "shares_accepted",   VAR_TYPE_CUSTOM,       0,                                                                NULL,   handle_shares_accepted },
+    { "shares_rejected",   VAR_TYPE_CUSTOM,       0,                                                                NULL,   handle_shares_rejected },
+    { "work_received",     VAR_TYPE_CUSTOM,       0,                                                                NULL,   handle_work_received },
     { "error_percentage",  VAR_TYPE_FLOAT,        offsetof(GlobalState, SYSTEM_MODULE.error_percentage),            "%.2f", NULL },
     { "session_diff",      VAR_TYPE_STRING_ARRAY, offsetof(GlobalState, SYSTEM_MODULE.best_session_diff_string),    NULL,   NULL },
     { "best_diff",         VAR_TYPE_STRING_ARRAY, offsetof(GlobalState, SYSTEM_MODULE.best_diff_string),            NULL,   NULL },
