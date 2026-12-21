@@ -799,18 +799,22 @@ static void screen_update_cb(lv_timer_t * timer)
         lv_label_set_text(pool_url_label, pool_url);
     }
 
-    if (current_pool_response_time != module->response_time) {
-        if (module->response_time > 0) {
-            lv_label_set_text_fmt(pool_response_time_label, "Response: %.1fms", module->response_time);
+    PoolSession *session = &module->pool_sessions[pool_idx];
+    float response_time = session->response_time;
+    double pool_difficulty = session->pool_difficulty;
+
+    if (current_pool_response_time != response_time) {
+        if (response_time > 0) {
+            lv_label_set_text_fmt(pool_response_time_label, "Response: %.1fms", response_time);
         } else {
             lv_label_set_text(pool_response_time_label, "Response: -- ms");
         }
-        current_pool_response_time = module->response_time;
+        current_pool_response_time = response_time;
     }
 
-    if (current_pool_difficulty != (int)module->pool_difficulty) {
-        lv_label_set_text_fmt(pool_difficulty_label, "Difficulty: %d", (int)module->pool_difficulty);
-        current_pool_difficulty = (int)module->pool_difficulty;
+    if (current_pool_difficulty != (int)pool_difficulty) {
+        lv_label_set_text_fmt(pool_difficulty_label, "Difficulty: %d", (int)pool_difficulty);
+        current_pool_difficulty = (int)pool_difficulty;
     }
 
     if (current_hashrate != module->current_hashrate) {

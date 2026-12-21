@@ -325,7 +325,7 @@ TEST_CASE("BOOT unlock remains responsive after display power-on fails", "[ota_s
 static void press_boot_while_screen_start_waits(void)
 {
     TEST_ASSERT_EQUAL_INT(0, lock_depth);
-    TEST_ASSERT_NULL(screens[SCR_URLS]);
+    TEST_ASSERT_NULL(screens[SCR_NETWORK]);
     TEST_ASSERT_NULL(GLOBAL_STATE);
     press_boot();
     TEST_ASSERT_TRUE(headless_is_update_allowed());
@@ -337,11 +337,11 @@ TEST_CASE("BOOT unlock works before screen startup acquires the LVGL lock", "[ot
     TEST_ASSERT_TRUE(fixture.SYSTEM_MODULE.is_screen_active);
     before_lock = press_boot_while_screen_start_waits;
     TEST_ASSERT_EQUAL(ESP_OK, screen_start(&fixture));
-    TEST_ASSERT_NOT_NULL(screens[SCR_URLS]);
+    TEST_ASSERT_NOT_NULL(screens[SCR_NETWORK]);
     TEST_ASSERT_TRUE(headless_is_update_allowed());
 
     headless_time_us += 5000000;
-    lv_screen_load(screens[SCR_URLS]);
+    lv_screen_load(screens[SCR_NETWORK]);
     press_boot();
     TEST_ASSERT_EQUAL_UINT32(120, headless_remaining_seconds());
     TEST_ASSERT_EQUAL_INT(delays_ms[SCR_STATS], current_screen_delay_ms);
