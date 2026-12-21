@@ -4,7 +4,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { isFrequencyLow } from 'src/app/utils/common-functions';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { ToastrService } from 'ngx-toastr';
+import { ToastService } from '../../services/toast.service';
 import { DateAgoPipe } from 'src/app/pipes/date-ago.pipe';
 import { HashSuffixPipe } from 'src/app/pipes/hash-suffix.pipe';
 import { ByteSuffixPipe } from 'src/app/pipes/byte-suffix.pipe';
@@ -265,7 +265,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     private quickLinkService: QuicklinkService,
     private titleService: Title,
     private loadingService: LoadingService,
-    private toastr: ToastrService,
+    private toastr: ToastService,
     private liveDataService: LiveDataService,
     private shareRejectReasonsService: ShareRejectionExplanationService,
     private storageService: LocalStorageService,

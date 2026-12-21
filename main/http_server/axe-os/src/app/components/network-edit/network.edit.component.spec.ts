@@ -1,6 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 import { BehaviorSubject, of } from 'rxjs';
 import { NetworkEditComponent } from './network.edit.component';
 import { DialogService } from 'src/app/services/dialog.service';
@@ -26,7 +25,6 @@ describe('NetworkEditComponent', () => {
       imports: [NetworkEditComponent],
       providers: [
         provideHttpClient(),
-        provideToastr(),
         DialogService,
         { provide: LiveDataService, useValue: { info$: info$.asObservable() } }
       ]

@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { Component, Input, OnInit } from '@angular/core';
 import { AbstractControl, FormBuilder, FormGroup, ValidationErrors, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { ToastrService } from 'ngx-toastr';
+import { ToastService } from '../../services/toast.service';
 import { finalize } from 'rxjs/operators';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { DialogService } from 'src/app/services/dialog.service';
@@ -39,7 +39,7 @@ export class NetworkEditComponent implements OnInit {
     private systemService: SystemApiService,
     private liveDataService: LiveDataService,
     private authService: AuthService,
-    private toastr: ToastrService,
+    private toastr: ToastService,
     private loadingService: LoadingService,
     private http: HttpClient,
     private dialogService: DialogService

@@ -6,7 +6,6 @@ import { CheckboxComponent } from '../checkbox/checkbox.component';
 import { FormsModule } from '@angular/forms';
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { LiveDataService } from 'src/app/services/live-data.service';
@@ -23,7 +22,7 @@ describe('UpdateComponent', () => {
     info = new BehaviorSubject<SystemInfo>({ version: 'test', otaButtonRequired: 1, otaUnlockRemaining: 0 } as SystemInfo);
     TestBed.configureTestingModule({
       imports: [CheckboxComponent, ProgressbarComponent, FormsModule, UpdateComponent, ModalComponent],
-      providers: [provideHttpClient(), provideToastr(),
+      providers: [provideHttpClient(),
         { provide: LiveDataService, useValue: { info$: info.asObservable(), connected$: of(false) } }]
     });
     fixture = TestBed.createComponent(UpdateComponent);
