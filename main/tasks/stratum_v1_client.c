@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "esp_transport.h"
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include "utils.h"
 #include "miner_job.h"
@@ -93,7 +94,8 @@ int stratum_v1_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_
     }
 
     int uid = conn->send_uid++;
-    uint64_t now = 0;
+    uint64_t now = esp_timer_get_time();
+    POOL_timing_record(GLOBAL_STATE, active_job->pool_id, (uint32_t)uid, now);
     int ret = STRATUM_V1_submit_share(
         conn->transport,
         uid,
@@ -103,14 +105,15 @@ int stratum_v1_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_
         active_job->ntime,
         nonce,
         version_bits,
-        &now);
+        NULL);
 
     if (ret >= 0) {
-        POOL_timing_record(GLOBAL_STATE, active_job->pool_id, (uint32_t)uid, now);
         if (sent_time_us) {
             *sent_time_us = now;
         }
         POOL_notify_submitted_share(GLOBAL_STATE, active_job->pool_id);
+    } else {
+        POOL_timing_record(GLOBAL_STATE, active_job->pool_id, (uint32_t)uid, 0);
     }
     pthread_mutex_unlock(&s_v1_conn_mutex);
     return ret;
@@ -144,13 +147,13 @@ void stratum_v1_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             esp_transport_destroy(conn->transport);
             conn->transport = NULL;
         }
-        STRATUM_V1_free_conn_buffer(conn);
+        stratum_rx_stream_free(&conn->rx_stream);
         clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         free(conn);
     }
 }
 
-esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
+esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
     if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
@@ -160,12 +163,10 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     char stratum_url[256] = {0};
     char username[256] = {0};
     char password[256] = {0};
-    char cert_buf[512] = {0};
 
     if (pool->url) strlcpy(stratum_url, pool->url, sizeof(stratum_url));
     if (pool->user) strlcpy(username, pool->user, sizeof(username));
     if (pool->pass) strlcpy(password, pool->pass, sizeof(password));
-    if (pool->cert) strlcpy(cert_buf, pool->cert, sizeof(cert_buf));
 
     uint16_t port = pool->port;
     tls_mode tls = (tls_mode)pool->tls;
@@ -191,40 +192,43 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     diff_to_target(1.0, conn->pool_target);
     conn->version_mask = 0;
 
-    if (!STRATUM_V1_initialize_conn_buffer(conn)) {
-        ESP_LOGE(TAG, "Failed to initialize Stratum V1 buffer");
+    if (!stratum_rx_stream_init(&conn->rx_stream)) {
+        ESP_LOGE(TAG, "Failed to initialize Stratum V1 RX stream");
         free(conn);
         return ESP_ERR_NO_MEM;
     }
+    conn->rx_stream.recv_timeout_ms = STRATUM_V1_SETUP_RECV_TIMEOUT_MS;
 
     pthread_mutex_lock(&s_v1_conn_mutex);
     s_v1_conns[pool_idx] = conn;
     pthread_mutex_unlock(&s_v1_conn_mutex);
 
-    stratum_connection_info_t conn_info;
-    if (stratum_socket_resolve(stratum_url, port, &conn_info) != ESP_OK) {
-        ESP_LOGE(TAG, "Address resolution failed for %s", stratum_url);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
-        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
-        return ESP_FAIL;
-    }
+    stratum_connection_info_t conn_info = *addr;
 
-    ESP_LOGI(TAG, "Connecting to: stratum+tcp://%s:%d (%s)", stratum_url, port, conn_info.host_ip);
+    bool bare_ipv6 = strchr(stratum_url, ':') && stratum_url[0] != '[';
+    ESP_LOGI(TAG, "Connecting to: stratum+tcp://%s%s%s:%d (%s)", bare_ipv6 ? "[" : "", stratum_url, bare_ipv6 ? "]" : "", port, conn_info.host_ip);
 
-    esp_transport_handle_t transport = STRATUM_V1_transport_init(tls, cert_buf[0] ? cert_buf : NULL);
+    // Custom CA certificates can be up to 3000 characters, so copy the whole one
+    // instead of truncating it into a fixed buffer. Only needed until connect returns.
+    char *cert_copy = (pool->cert && pool->cert[0]) ? strdup(pool->cert) : NULL;
+    esp_transport_handle_t transport = STRATUM_V1_transport_init(tls, cert_copy);
     if (!transport) {
+        free(cert_copy);
         ESP_LOGE(TAG, "Transport initialization failed.");
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Internal error");
         stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
         return ESP_FAIL;
     }
 
+    // Certificates name IPv6 literals without brackets. The transport keeps this pointer, so it must outlive connect.
+    char tls_host[INET6_ADDRSTRLEN + 16];
     if (tls != DISABLED) {
-        esp_transport_ssl_set_common_name(transport, stratum_url);
+        esp_transport_ssl_set_common_name(transport, stratum_socket_strip_brackets(stratum_url, tls_host, sizeof(tls_host)));
     }
 
     esp_err_t ret = stratum_socket_connect_async(transport, conn_info.host_ip, port,
                                                  TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested);
+    free(cert_copy);
     if (ret == ESP_ERR_INVALID_STATE) {
         ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
         esp_transport_close(transport);
@@ -257,21 +261,38 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     int configure_message_id = stratum_get_next_uid(conn);
     // mining.configure - ID: 1
-    STRATUM_V1_configure_version_rolling(transport, configure_message_id, &conn->version_mask);
+    if (STRATUM_V1_configure_version_rolling(transport, configure_message_id, &conn->version_mask) < 0) {
+        ESP_LOGE(TAG, "Failed to send mining.configure");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
+        return ESP_FAIL;
+    }
 
     int subscribe_message_id = stratum_get_next_uid(conn);
     // mining.subscribe - ID: 2
-    STRATUM_V1_subscribe(transport, subscribe_message_id, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name);
+    if (STRATUM_V1_subscribe(transport, subscribe_message_id, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name) < 0) {
+        ESP_LOGE(TAG, "Failed to send mining.subscribe");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
+        return ESP_FAIL;
+    }
 
     int authorize_message_id = stratum_get_next_uid(conn);
     int suggest_diff_message_id = -1;
     int extranonce_sub_message_id = -1;
 
     // mining.authorize - ID: 3
-    STRATUM_V1_authorize(transport, authorize_message_id, username, password);
+    if (STRATUM_V1_authorize(transport, authorize_message_id, username, password) < 0) {
+        ESP_LOGE(TAG, "Failed to send mining.authorize");
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Connection lost");
+        stratum_v1_close_connection(GLOBAL_STATE, pool_idx);
+        return ESP_FAIL;
+    }
 
     StratumApiV1Message v1_msg = {0};
     esp_err_t run_result = ESP_OK;
+    uint8_t last_notified_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
+    uint8_t next_slot = 0;
 
     while (1) {
         if (stratum_reconnect_requested()) {
@@ -286,8 +307,22 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             break;
         }
 
-        char *line = STRATUM_V1_receive_jsonrpc_line(conn);
-        if (!line) {
+        int64_t receive_time_us = 0;
+        bool reconnect_requested = false;
+
+        uint8_t active_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
+        while (next_slot == active_slot || next_slot == last_notified_slot) {
+            next_slot = (uint8_t)((next_slot + 1U) % 3U);
+        }
+        uint8_t target_slot = next_slot;
+        miner_job_t *target_job = POOL_get_job_slot(GLOBAL_STATE, pool_idx, target_slot);
+        if (!target_job) {
+            ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
+            continue;
+        }
+
+        stratum_v1_rx_status_t rx_status = STRATUM_V1_receive_message(conn->transport, &conn->rx_stream, &v1_msg, target_job, &receive_time_us);
+        if (rx_status == STRATUM_V1_RX_TRANSPORT_ERROR) {
             if (stratum_reconnect_requested()) {
                 ESP_LOGI(TAG, "Reconnect requested during read");
                 run_result = ESP_OK;
@@ -298,22 +333,9 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             }
             break;
         }
-
-        int64_t receive_time_us = esp_timer_get_time();
-        bool reconnect_requested = false;
-
-        uint8_t target_slot = (GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx + 1) % 2;
-        miner_job_t *target_job = POOL_get_job_slot(GLOBAL_STATE, pool_idx, target_slot);
-        if (!target_job) {
-            ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
-            free(line);
-            continue;
-        }
-
-        if (!STRATUM_V1_parse(&v1_msg, line, target_job)) {
+        if (rx_status == STRATUM_V1_RX_PARSE_ERROR) {
             ESP_LOGE(TAG, "Failed to parse Stratum message, ignoring");
             STRATUM_V1_reset_message(&v1_msg);
-            free(line);
             continue;
         }
 
@@ -322,6 +344,7 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                 break;
 
             case MINING_NOTIFY: {
+                int64_t notify_start_us = esp_timer_get_time();
                 bool is_duplicate = false;
                 if (target_job->job_id[0] != '\0') {
                     if (target_job->clean_jobs) {
@@ -333,8 +356,16 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                 if (is_duplicate) {
                     ESP_LOGW(TAG, "Ignoring duplicate notify for job %s", target_job->job_id);
                 } else {
+                    conn->rx_stream.recv_timeout_ms = STRATUM_V1_RECV_TIMEOUT_MS;
                     POOL_notify_work_received(GLOBAL_STATE, pool_idx);
                     bool is_active_pool = stratum_check_primary_handover(GLOBAL_STATE, pool_idx);
+                    int64_t notify_dt = esp_timer_get_time() - notify_start_us;
+                    if (notify_dt > 0) {
+                        uint64_t total_parse = (uint64_t)target_job->parse_time_us + (uint64_t)notify_dt;
+                        target_job->parse_time_us = (total_parse > UINT32_MAX) ? UINT32_MAX : (uint32_t)total_parse;
+                    }
+                    last_notified_slot = target_slot;
+                    next_slot = (uint8_t)((target_slot + 1U) % 3U);
 
                     target_job->pool_id = (uint8_t)pool_idx;
                     memcpy(target_job->pool_target, conn->pool_target, 32);
@@ -456,8 +487,10 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                         ESP_LOGE(TAG, "setup message rejected: %s", v1_msg.error_str);
                         if (v1_msg.message_id == authorize_message_id) {
                             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Auth rejected");
+                            reconnect_requested = true;
                         } else if (v1_msg.message_id == subscribe_message_id) {
                             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Subscribe rejected");
+                            reconnect_requested = true;
                         } else {
                             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Setup rejected");
                         }
@@ -487,8 +520,6 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             }
         }
 
-        ESP_LOGI(TAG, "rx: %s", line);
-        free(line);
         STRATUM_V1_reset_message(&v1_msg);
         if (reconnect_requested) {
             run_result = ESP_FAIL;
