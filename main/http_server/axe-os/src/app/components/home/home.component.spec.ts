@@ -1,4 +1,4 @@
-import 'chartjs-adapter-moment';
+import 'chartjs-adapter-date-fns';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HomeComponent } from './home.component';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
@@ -37,6 +37,8 @@ import { LayoutService } from 'src/app/layout/service/app.layout.service';
 import { SystemInfo as ISystemInfo, SystemStatistics as ISystemStatistics } from 'src/app/generated/models';
 
 const mockSystemInfo: ISystemInfo = {
+  otaButtonRequired: 1,
+  otaUnlockRemaining: 0,
   ASICModel: 'BM1370',
   apEnabled: 0,
   autofanspeed: 1,
@@ -56,6 +58,9 @@ const mockSystemInfo: ISystemInfo = {
   miningPaused: false,
   overclockEnabled: 0,
   overheat_mode: 0,
+  isFirmwareUpdate: 0,
+  firmwareUpdatePercent: 0,
+  firmwareUpdateStatus: '',
   partitions: [],
   pools: [],
   primaryPoolIndex: 0,
@@ -159,7 +164,9 @@ const mockSystemInfo: ISystemInfo = {
   fallbackStratumPort: 3333,
   fallbackStratumProtocol: 'SV1',
   isUsingFallbackStratum: 0,
-  useFallbackStratum: 0
+  useFallbackStratum: 0,
+  authEnabled: 0,
+  authReadRequired: 0
 };
 
 const mockSystemStatistics: ISystemStatistics = {

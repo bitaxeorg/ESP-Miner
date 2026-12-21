@@ -11,12 +11,16 @@
 #include "utils.h"
 #include "asic_init.h"
 #include "asic_reset.h"
+#include "create_jobs_task.h"
 #include "driver/uart.h"
 
 #define POLL_RATE 100
 #define MAX_TEMP 90.0
 #define THROTTLE_TEMP 75.0
 #define SAFE_TEMP 45.0
+// A failed temperature read returns -1, which no overheat check can catch. While
+// the ASIC is running, a sensor that keeps failing this long stops mining.
+#define SENSOR_LOSS_MS 3000
 
 #define VOLTAGE_START_THROTTLE 4900
 #define VOLTAGE_MIN_THROTTLE 3500
@@ -40,7 +44,6 @@ static void mining_stop(GlobalState * GLOBAL_STATE)
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate = 0;
 
     ASIC_set_frequency(GLOBAL_STATE);
-    ASIC_set_nonce_space(GLOBAL_STATE);
 
     // Cut ASIC power and hold in reset
     VCORE_set_voltage(GLOBAL_STATE, 0.0f);
@@ -140,6 +143,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
     uint16_t last_known_asic_voltage = 0;
     float last_known_asic_frequency = 0.0;
     bool is_paused = false;
+    int sensor_lost_ms = 0;
 
     while (1) {
         if (GLOBAL_STATE->SELF_TEST_MODULE.is_finished) {
@@ -172,6 +176,20 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             continue;
         }
 
+        if (GLOBAL_STATE->ASIC_initalized && !GLOBAL_STATE->SELF_TEST_MODULE.is_active && power_management->chip_temp_avg < 0) {
+            sensor_lost_ms += POLL_RATE;
+            if (sensor_lost_ms >= SENSOR_LOSS_MS) {
+                ESP_LOGE(TAG, "ASIC temperature sensor not responding for %d ms, stopping", sensor_lost_ms);
+                sys_module->hardware_fault = true;
+                snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg), "ASIC temperature sensor not responding");
+                sensor_lost_ms = 0;
+                vTaskDelay(POLL_RATE / portTICK_PERIOD_MS);
+                continue;
+            }
+        } else {
+            sensor_lost_ms = 0;
+        }
+
         bool asic_overheat =
             power_management->chip_temp_avg > THROTTLE_TEMP
             || power_management->chip_temp2_avg > THROTTLE_TEMP;
@@ -185,6 +203,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
 
             last_known_asic_voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
             last_known_asic_frequency = nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
+            // Intentionally left in manual at 100% after recovery, so the user notices the device overheated.
             nvs_config_set_bool(NVS_CONFIG_AUTO_FAN_SPEED, false);
             nvs_config_set_u16(NVS_CONFIG_MANUAL_FAN_SPEED, 100);
             nvs_config_set_bool(NVS_CONFIG_OVERHEAT_MODE, true);
@@ -270,9 +289,11 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             power_management->expected_hashrate = expected_hashrate(GLOBAL_STATE);
 
             ASIC_set_frequency(GLOBAL_STATE);
-            ASIC_set_nonce_space(GLOBAL_STATE);
             uint8_t difficulty_power = calculate_effective_asic_difficulty(power_management->expected_hashrate);
             ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
+            if (GLOBAL_STATE->create_jobs_task_handle != NULL) {
+                xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithOverwrite);
+            }
             
             last_asic_frequency = asic_frequency;
         }

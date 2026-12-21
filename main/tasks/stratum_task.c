@@ -11,6 +11,8 @@
 #include "stratum_v1_client.h"
 #include "stratum_v2_client.h"
 #include "connect.h"
+#include "stratum_socket.h"
+#include "esp_timer.h"
 #include "system.h"
 #include <inttypes.h>
 #include <string.h>
@@ -19,6 +21,7 @@
 #define MAX_RETRY_ATTEMPTS 3
 #define RECOVERY_PROBE_INTERVAL_MS 30000
 #define SHARE_TX_QUEUE_LEN 16
+#define IPV6_RETRY_INTERVAL_US (5 * 60 * 1000000LL)
 
 typedef struct {
     asic_job_t job;
@@ -32,6 +35,7 @@ static TaskHandle_t s_primary_task_handle = NULL;
 static TaskHandle_t s_fallback_task_handle = NULL;
 static GlobalState *s_global_state = NULL;
 static volatile bool s_should_reconnect[MAX_POOLS] = {false};
+static int64_t s_ipv6_retry_after_us[MAX_POOLS] = {0};
 static volatile uint32_t s_pool_session_id[MAX_POOLS] = {0};
 static QueueHandle_t s_tx_worker_queue = NULL;
 static QueueHandle_t s_share_tx_queue = NULL;
@@ -158,9 +162,9 @@ bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
         if (gs->SYSTEM_MODULE.is_using_fallback) {
             ESP_LOGI(TAG, "Primary pool %u received work! Switching from fallback.", pool_idx);
             uint16_t sec_idx = gs->SYSTEM_MODULE.secondary_pool_index;
-            stratum_abort_pool(sec_idx);
             POOL_reset_session(gs, sec_idx);
             gs->SYSTEM_MODULE.is_using_fallback = false;
+            stratum_abort_pool(sec_idx);
         }
         gs->SYSTEM_MODULE.pools_unavailable = false;
         POOL_set_error(gs, pool_idx, NULL);
@@ -190,7 +194,42 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
 
     s_pool_session_id[pool_idx]++;
     s_should_reconnect[pool_idx] = false;
-    return driver->run(gs, pool_idx);
+
+    // Prefer IPv6 for hostnames with an AAAA record the device can reach, unless
+    // IPv4 recently worked after IPv6 failed for this pool.
+    stratum_connection_info_t addr;
+    bool ipv6_preferred;
+    if (stratum_socket_resolve_preferred(pool->url, pool->port,
+                                         esp_timer_get_time() >= s_ipv6_retry_after_us[pool_idx],
+                                         &addr, &ipv6_preferred) != ESP_OK) {
+        ESP_LOGE(TAG, "Address resolution failed for %s", pool->url);
+        stratum_set_pool_error(gs, pool_idx, "Pool unreachable");
+        return ESP_FAIL;
+    }
+    if (!ipv6_preferred) {
+        return driver->run(gs, pool_idx, &addr);
+    }
+
+    uint64_t work_before = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received;
+    esp_err_t err = driver->run(gs, pool_idx, &addr);
+    bool had_work = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received > work_before;
+    if (err != ESP_FAIL || had_work || stratum_reconnect_requested()) {
+        return err;
+    }
+
+    // IPv6 failed before the pool sent work: try IPv4 for the same host. If
+    // that works, skip IPv6 for a while so a broken route is not retried on
+    // every reconnect.
+    if (stratum_socket_resolve(pool->url, pool->port, AF_INET, &addr) != ESP_OK) {
+        return err;
+    }
+    ESP_LOGW(TAG, "Pool %u (%s) gave no work over IPv6, trying IPv4", pool_idx, pool->url);
+    s_ipv6_retry_after_us[pool_idx] = esp_timer_get_time() + IPV6_RETRY_INTERVAL_US;
+    err = driver->run(gs, pool_idx, &addr);
+    if (gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received <= work_before) {
+        s_ipv6_retry_after_us[pool_idx] = 0;
+    }
+    return err;
 }
 
 static void start_fallback_if_needed(GlobalState *gs)
@@ -224,6 +263,7 @@ void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx)
 
     POOL_clear_status(gs, pool_idx);
     gs->SYSTEM_MODULE.pools_unavailable = false;
+    s_ipv6_retry_after_us[pool_idx] = 0;
 
     stratum_abort_pool(pool_idx);
 
