@@ -181,6 +181,7 @@ const mockSystemStatistics: ISystemStatistics = {
 const mockLiveDataService = {
   info$: new BehaviorSubject<ISystemInfo>(mockSystemInfo),
   connected$: of(true),
+  connectionError$: new BehaviorSubject<{ duration: number; startTime: number | null }>({ duration: 0, startTime: null }),
   domainHistory: []
 };
 
@@ -211,6 +212,7 @@ describe('HomeComponent', () => {
 
   beforeEach(() => {
     mockLiveDataService.info$ = new BehaviorSubject<ISystemInfo>(structuredClone(mockSystemInfo));
+    mockLiveDataService.connectionError$ = new BehaviorSubject<{ duration: number; startTime: number | null }>({ duration: 0, startTime: null });
     TestBed.configureTestingModule({
       imports: [
         ReactiveFormsModule,
@@ -552,42 +554,6 @@ describe('HomeComponent', () => {
   });
 
   describe('stale data and visibility state', () => {
-    it('should set stale data error when visible and last message is old', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
-
-      component['lastMessageTime'] = Date.now() - 10000;
-      component.systemInfoError$.next({ duration: 0, startTime: null });
-
-      component['checkStaleData']();
-
-      expect(component.systemInfoError$.value.duration).toBe(10);
-    });
-
-    it('should NOT set stale data error when hidden and last message is old', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('hidden');
-
-      component['lastMessageTime'] = Date.now() - 10000;
-      component.systemInfoError$.next({ duration: 0, startTime: null });
-
-      component['checkStaleData']();
-
-      expect(component.systemInfoError$.value.duration).toBe(0);
-    });
-
-    it('should reset lastMessageTime and clear stale error when transitioning to visible', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
-
-      const initialTime = Date.now() - 10000;
-      component['lastMessageTime'] = initialTime;
-      component.systemInfoError$.next({ duration: 10, startTime: initialTime });
-
-      component.onVisibilityChange();
-
-      expect(component.systemInfoError$.value.duration).toBe(0);
-      expect(component.systemInfoError$.value.startTime).toBeNull();
-      expect(component['lastMessageTime']).toBeGreaterThan(initialTime);
-    });
-
     it('should call loadPreviousData and not prematurely updateChart when awayTime exceeds threshold', () => {
       spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
       const loadSpy = spyOn<any>(component, 'loadPreviousData');
@@ -787,6 +753,22 @@ describe('HomeComponent', () => {
       expect(component.getMinForLabel('hashrate')).toBeUndefined();
       expect(component.getMinForLabel('none')).toBeUndefined();
       expect(component.getMinForLabel(undefined)).toBeUndefined();
+    });
+
+    describe('connection error handling via LiveDataService', () => {
+      it('updates the page title from LiveDataService.connectionError$ and does not clear it on focus', () => {
+        const titleService = TestBed.inject(Title);
+        spyOn(component as any, 'loadPreviousData').and.stub();
+
+        mockLiveDataService.connectionError$.next({ duration: 60, startTime: Date.now() - 60_000 });
+        expect(titleService.getTitle()).toContain('Unable to reach the device');
+
+        component.onVisibilityChange();
+        expect(titleService.getTitle()).toContain('Unable to reach the device');
+
+        mockLiveDataService.connectionError$.next({ duration: 0, startTime: null });
+        expect(titleService.getTitle()).not.toContain('Unable to reach the device');
+      });
     });
   });
 });

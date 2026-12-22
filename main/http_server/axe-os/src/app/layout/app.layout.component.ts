@@ -1,7 +1,10 @@
 import { Component, OnDestroy, Renderer2, ViewChild } from '@angular/core';
+import { AsyncPipe } from '@angular/common';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
-import { filter, Subscription, Subject, takeUntil } from 'rxjs';
+import { filter, Observable, Subscription, Subject, takeUntil } from 'rxjs';
 import { SensitiveData } from 'src/app/services/sensitive-data.service';
+import { IConnectionError, LiveDataService } from 'src/app/services/live-data.service';
+import { DateAgoPipe } from '../pipes/date-ago.pipe';
 import { LayoutService } from "./service/app.layout.service";
 import { AppSidebarComponent } from "./app.sidebar.component";
 import { AppTopBarComponent } from './app.topbar.component';
@@ -11,12 +14,13 @@ import { LoadingComponent } from '../components/loading/loading.component';
 @Component({
   selector: 'app-layout',
   templateUrl: './app.layout.component.html',
-  imports: [AppTopBarComponent, AppSidebarComponent, RouterOutlet, AppFooterComponent, LoadingComponent]
+  imports: [AsyncPipe, DateAgoPipe, AppTopBarComponent, AppSidebarComponent, RouterOutlet, AppFooterComponent, LoadingComponent]
 })
 export class AppLayoutComponent implements OnDestroy {
     private destroy$ = new Subject<void>();
 
     public sensitiveDataHidden: boolean = false;
+    public connectionError$: Observable<IConnectionError>;
 
     overlayMenuOpenSubscription: Subscription;
 
@@ -33,7 +37,9 @@ export class AppLayoutComponent implements OnDestroy {
       public renderer: Renderer2,
       public router: Router,
       private sensitiveData: SensitiveData,
+      private liveDataService: LiveDataService,
     ) {
+        this.connectionError$ = this.liveDataService.connectionError$;
         this.overlayMenuOpenSubscription = this.layoutService.overlayOpen$.subscribe(() => {
             if (!this.menuOutsideClickListener) {
                 this.menuOutsideClickListener = this.renderer.listen('document', 'click', event => {
