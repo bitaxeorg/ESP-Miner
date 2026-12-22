@@ -128,8 +128,8 @@ static void reset_tx_fixture(GlobalState *gs)
     s_primary_task_handle = NULL;
     s_fallback_task_handle = NULL;
     s_global_state = gs;
-    s_share_tx_dropped = 0;
-    s_share_tx_failed = 0;
+    atomic_store(&s_share_tx_dropped, 0);
+    atomic_store(&s_share_tx_failed, 0);
     s_fail_next_task_create = false;
     memset((void *)s_should_reconnect, 0, sizeof(s_should_reconnect));
     memset((void *)s_pool_session_id, 0, sizeof(s_pool_session_id));

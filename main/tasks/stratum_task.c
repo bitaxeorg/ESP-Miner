@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "system.h"
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #define TAG "stratum_task"
@@ -39,8 +40,8 @@ static int64_t s_ipv6_retry_after_us[MAX_POOLS] = {0};
 static volatile uint32_t s_pool_session_id[MAX_POOLS] = {0};
 static QueueHandle_t s_tx_worker_queue = NULL;
 static QueueHandle_t s_share_tx_queue = NULL;
-static volatile uint32_t s_share_tx_dropped = 0;
-static volatile uint32_t s_share_tx_failed = 0;
+static _Atomic uint32_t s_share_tx_dropped = 0;
+static _Atomic uint32_t s_share_tx_failed = 0;
 
 static bool stratum_is_job_for_active_pool(const GlobalState *gs, const asic_job_t *active_job)
 {
@@ -79,9 +80,9 @@ static int stratum_dispatch_share_tx(GlobalState *GLOBAL_STATE, const asic_job_t
     int ret = driver->submit_share(GLOBAL_STATE, active_job, nonce, rolled_version, &sent_time_us);
 
     if (ret < 0) {
-        s_share_tx_failed++;
+        uint32_t total_failed = atomic_fetch_add_explicit(&s_share_tx_failed, 1, memory_order_relaxed) + 1;
         ESP_LOGW(TAG, "Failed to submit share to socket for pool %u (ret: %d, total failed: %" PRIu32 ")",
-                 active_job->pool_id, ret, (uint32_t)s_share_tx_failed);
+                 active_job->pool_id, ret, total_failed);
         return ret;
     }
 
@@ -465,8 +466,8 @@ void stratum_get_tx_stats(stratum_tx_stats_t *out_stats)
     if (!out_stats) {
         return;
     }
-    out_stats->queue_dropped = s_share_tx_dropped;
-    out_stats->tx_failed = s_share_tx_failed;
+    out_stats->queue_dropped = atomic_load_explicit(&s_share_tx_dropped, memory_order_relaxed);
+    out_stats->tx_failed = atomic_load_explicit(&s_share_tx_failed, memory_order_relaxed);
 }
 
 int stratum_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job,
@@ -497,9 +498,9 @@ int stratum_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job
     };
 
     if (xQueueSend(s_share_tx_queue, &item, 0) != pdTRUE) {
-        s_share_tx_dropped++;
+        uint32_t total_dropped = atomic_fetch_add_explicit(&s_share_tx_dropped, 1, memory_order_relaxed) + 1;
         ESP_LOGW(TAG, "Share TX queue full, dropping share for job %s (total dropped: %" PRIu32 ")",
-                 active_job->job_id, (uint32_t)s_share_tx_dropped);
+                 active_job->job_id, total_dropped);
         return -1;
     }
 
