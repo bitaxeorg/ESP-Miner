@@ -106,8 +106,8 @@ export class LiveDataService {
     const initialInfo$ = this.systemService.getInfo().pipe(
       tap(() => this.markConnected()),
       catchError(err => {
-        console.error('Initial info fetch failed', err);
         if (err?.status !== 401) {
+          console.error('Initial info fetch failed', err);
           this.markDisconnected();
         }
         return EMPTY;
