@@ -22,6 +22,7 @@ typedef struct GlobalState {
             uint16_t asic_count;
             uint8_t voltage_domains;
             struct {
+                const char *name;
                 uint32_t hw_version_mask;
                 uint8_t packet_midstates;
                 uint16_t difficulty;
@@ -44,6 +45,8 @@ typedef struct GlobalState {
         float process_time;
         Scoreboard scoreboard;
         uint8_t current_difficulty_power;
+        bool mining_fault;
+        char mining_fault_msg[96];
     } SYSTEM_MODULE;
     struct {
         bool is_active;
