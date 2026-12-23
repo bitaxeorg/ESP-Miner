@@ -82,8 +82,11 @@ void stratum_set_pool_error(GlobalState *gs, uint16_t pool_idx, const char *err_
 bool stratum_is_pool_configured(const GlobalState *gs, uint16_t pool_idx)
 {
     if (!gs || pool_idx >= MAX_POOLS) return false;
+    SYSTEM_pool_config_lock();
     const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[pool_idx];
-    return (pool->url != NULL && pool->url[0] != '\0' && pool->port != 0);
+    bool configured = (pool->url != NULL && pool->url[0] != '\0' && pool->port != 0);
+    SYSTEM_pool_config_unlock();
+    return configured;
 }
 
 bool stratum_check_primary_handover(GlobalState *gs, uint16_t pool_idx)
@@ -282,9 +285,11 @@ static void start_fallback_if_needed(GlobalState *gs)
     }
 
     if (s_fallback_task_handle == NULL) {
-        const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[sec_idx];
         uint32_t caps = esp_psram_is_initialized() ? MALLOC_CAP_SPIRAM : MALLOC_CAP_8BIT;
-        ESP_LOGI(TAG, "Starting stratum_task for fallback pool %u (%s)", sec_idx, pool->url);
+        SYSTEM_pool_config_lock();
+        const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[sec_idx];
+        ESP_LOGI(TAG, "Starting stratum_task for fallback pool %u (%s)", sec_idx, pool->url ? pool->url : "");
+        SYSTEM_pool_config_unlock();
         if (xTaskCreateWithCaps(stratum_task, "stratum_fb", 16384, (void *)gs, 16, &s_fallback_task_handle, caps) != pdPASS) {
             ESP_LOGE(TAG, "Failed to start fallback stratum task");
             gs->SYSTEM_MODULE.is_using_fallback = false;
@@ -413,7 +418,10 @@ void stratum_task(void *pvParameters)
             continue;
         }
 
-        ESP_LOGI(TAG, "%s worker running pool %u (%s)", is_primary ? "Primary" : "Fallback", pool_idx, pool->url);
+        SYSTEM_pool_config_lock();
+        ESP_LOGI(TAG, "%s worker running pool %u (%s)",
+                 is_primary ? "Primary" : "Fallback", pool_idx, pool->url ? pool->url : "");
+        SYSTEM_pool_config_unlock();
         uint64_t work_before = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].work_received;
         esp_err_t err = run_pool_session(GLOBAL_STATE, pool_idx);
 
@@ -441,8 +449,11 @@ void stratum_task(void *pvParameters)
         } else {
 
             retry_attempts++;
+            SYSTEM_pool_config_lock();
             ESP_LOGW(TAG, "%s pool %u (%s) failed (attempt %d/%d)",
-                     is_primary ? "Primary" : "Fallback", pool_idx, pool->url, retry_attempts, MAX_RETRY_ATTEMPTS);
+                     is_primary ? "Primary" : "Fallback", pool_idx, pool->url ? pool->url : "",
+                     retry_attempts, MAX_RETRY_ATTEMPTS);
+            SYSTEM_pool_config_unlock();
 
             if (retry_attempts >= MAX_RETRY_ATTEMPTS) {
                 retry_attempts = 0;
