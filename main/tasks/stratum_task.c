@@ -203,6 +203,8 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
         return ESP_ERR_INVALID_ARG;
     }
 
+    s_should_reconnect[pool_idx] = false;
+
     PoolConfig pool;
     if (!snapshot_pool_config(gs, pool_idx, &pool)) {
         return ESP_ERR_NO_MEM;
@@ -215,8 +217,6 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
         err = ESP_ERR_NOT_FOUND;
         goto done;
     }
-
-    s_should_reconnect[pool_idx] = false;
 
     // Prefer IPv6 for hostnames with an AAAA record the device can reach, unless
     // IPv4 recently worked after IPv6 failed for this pool.
