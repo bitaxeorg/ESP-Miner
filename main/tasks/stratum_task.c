@@ -156,6 +156,13 @@ static bool snapshot_pool_config(const GlobalState *gs, uint16_t pool_idx, PoolC
     return true;
 }
 
+static bool should_abort_connect(void)
+{
+    return stratum_reconnect_requested() ||
+           (s_global_state && (s_global_state->SYSTEM_MODULE.mining_paused ||
+                               s_global_state->SYSTEM_MODULE.hardware_fault));
+}
+
 static esp_err_t open_and_run_driver(GlobalState *gs, uint16_t pool_idx,
                                      const PoolConfig *pool,
                                      const stratum_driver_t *driver,
@@ -176,9 +183,9 @@ static esp_err_t open_and_run_driver(GlobalState *gs, uint16_t pool_idx,
     const char *cert = (tls != DISABLED && pool->cert && pool->cert[0]) ? pool->cert : NULL;
     esp_transport_handle_t transport = NULL;
     esp_err_t ret = stratum_socket_open(host, port, addr, tls, cert,
-                                        TRANSPORT_TIMEOUT_MS, stratum_reconnect_requested, &transport);
+                                        TRANSPORT_TIMEOUT_MS, should_abort_connect, &transport);
     if (ret == ESP_ERR_INVALID_STATE) {
-        ESP_LOGI(TAG, "Reconnect requested during connection attempt, aborting");
+        ESP_LOGI(TAG, "Stop requested during connection attempt, aborting");
         return ESP_ERR_INVALID_STATE;
     }
     if (ret != ESP_OK) {
@@ -192,7 +199,7 @@ static esp_err_t open_and_run_driver(GlobalState *gs, uint16_t pool_idx,
     pthread_mutex_unlock(&s_transport_mutex);
 
     const char *conn_info = stratum_socket_format_connection_info(addr->addr_family, tls);
-    esp_err_t err = stratum_reconnect_requested()
+    esp_err_t err = should_abort_connect()
         ? ESP_ERR_INVALID_STATE
         : driver->run(gs, pool_idx, pool, transport, conn_info);
 
@@ -243,7 +250,7 @@ static esp_err_t run_pool_session(GlobalState *gs, uint16_t pool_idx)
     uint64_t work_before = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received;
     err = open_and_run_driver(gs, pool_idx, &pool, driver, &addr);
     bool had_work = gs->SYSTEM_MODULE.pool_sessions[pool_idx].work_received > work_before;
-    if (err != ESP_FAIL || had_work || stratum_reconnect_requested()) {
+    if (err != ESP_FAIL || had_work || should_abort_connect()) {
         goto done;
     }
 

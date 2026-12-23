@@ -13,7 +13,7 @@
 #include "stratum_task.h"
 
 /* ---- Test state & stubs ---- */
-static GlobalState s_test_gs;
+static GlobalState *s_test_gs = NULL;
 static int s_dummy_transport_a;
 static int s_dummy_transport_b;
 
@@ -53,7 +53,11 @@ static const stratum_driver_t *s_active_driver;
 
 static void reset_stratum_task_test_state(void)
 {
-    memset(&s_test_gs, 0, sizeof(s_test_gs));
+    if (!s_test_gs) {
+        s_test_gs = calloc(1, sizeof(*s_test_gs));
+        TEST_ASSERT_NOT_NULL(s_test_gs);
+    }
+    memset(s_test_gs, 0, sizeof(*s_test_gs));
     s_now_us = 1000;
     s_open_count = 0;
     s_open_result_idx = 0;
@@ -176,7 +180,7 @@ static esp_err_t test_stratum_socket_open(const char *hostname, uint16_t port, c
     }
     if (s_mutate_pool_on_open) {
         static char new_user[] = "new_user";
-        s_test_gs.SYSTEM_MODULE.pools[0].user = new_user;
+        s_test_gs->SYSTEM_MODULE.pools[0].user = new_user;
     }
     return ESP_OK;
 }
@@ -273,7 +277,7 @@ static const stratum_driver_t s_fake_plain_driver = {
 
 static void init_task_globals(void)
 {
-    s_global_state = &s_test_gs;
+    s_global_state = s_test_gs;
     s_primary_task_handle = xTaskGetCurrentTaskHandle();
     s_fallback_task_handle = NULL;
     memset((void *)s_should_reconnect, 0, sizeof(s_should_reconnect));
@@ -285,15 +289,15 @@ static void configure_pool0(stratum_protocol_t proto, tls_mode tls, char *cert)
 {
     static char url[] = "pool.example.com";
     static char user[] = "old_user";
-    PoolConfig *p = &s_test_gs.SYSTEM_MODULE.pools[0];
+    PoolConfig *p = &s_test_gs->SYSTEM_MODULE.pools[0];
     p->url = url;
     p->user = user;
     p->port = 3333;
     p->protocol = proto;
     p->tls = tls;
     p->cert = cert;
-    s_test_gs.SYSTEM_MODULE.primary_pool_index = 0;
-    s_test_gs.SYSTEM_MODULE.secondary_pool_index = 1;
+    s_test_gs->SYSTEM_MODULE.primary_pool_index = 0;
+    s_test_gs->SYSTEM_MODULE.secondary_pool_index = 1;
 }
 
 TEST_CASE("open_and_run_driver gates TLS, forwards conn_info, and closes transport", "[stratum_task]")
@@ -306,7 +310,7 @@ TEST_CASE("open_and_run_driver gates TLS, forwards conn_info, and closes transpo
     stratum_connection_info_t addr6 = {.addr_family = AF_INET6};
     strlcpy(addr6.host_ip, "2001:db8::1", sizeof(addr6.host_ip));
 
-    TEST_ASSERT_EQUAL(ESP_OK, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr6));
+    TEST_ASSERT_EQUAL(ESP_OK, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr6));
     TEST_ASSERT_EQUAL(BUNDLED_CRT, s_last_open_tls);
     TEST_ASSERT_TRUE(s_last_open_had_cert);
     TEST_ASSERT_EQUAL_PTR(&s_dummy_transport_a, s_last_run_transport);
@@ -322,7 +326,7 @@ TEST_CASE("open_and_run_driver gates TLS, forwards conn_info, and closes transpo
     stratum_connection_info_t addr4 = {.addr_family = AF_INET};
     strlcpy(addr4.host_ip, "192.0.2.1", sizeof(addr4.host_ip));
 
-    TEST_ASSERT_EQUAL(ESP_OK, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_plain_driver, &addr4));
+    TEST_ASSERT_EQUAL(ESP_OK, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_plain_driver, &addr4));
     TEST_ASSERT_EQUAL(DISABLED, s_last_open_tls);
     TEST_ASSERT_FALSE(s_last_open_had_cert);
     TEST_ASSERT_EQUAL_STRING("IPv4", s_last_run_conn_info);
@@ -338,7 +342,17 @@ TEST_CASE("open_and_run_driver skips driver and closes transport if aborted duri
     stratum_connection_info_t addr = {.addr_family = AF_INET};
     strlcpy(addr.host_ip, "192.0.2.1", sizeof(addr.host_ip));
 
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
+    TEST_ASSERT_EQUAL(0, s_run_count);
+    TEST_ASSERT_EQUAL(1, s_close_count);
+    TEST_ASSERT_NULL(s_pool_transports[0]);
+
+    reset_stratum_task_test_state();
+    init_task_globals();
+    configure_pool0(STRATUM_PROTOCOL_V1, DISABLED, NULL);
+    s_test_gs->SYSTEM_MODULE.mining_paused = true;
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
     TEST_ASSERT_EQUAL(0, s_run_count);
     TEST_ASSERT_EQUAL(1, s_close_count);
     TEST_ASSERT_NULL(s_pool_transports[0]);
@@ -353,21 +367,21 @@ TEST_CASE("open_and_run_driver maps open errors cleanly", "[stratum_task]")
     init_task_globals();
     configure_pool0(STRATUM_PROTOCOL_V1, DISABLED, NULL);
     s_open_results[0] = ESP_FAIL;
-    TEST_ASSERT_EQUAL(ESP_FAIL, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
+    TEST_ASSERT_EQUAL(ESP_FAIL, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
     TEST_ASSERT_EQUAL_STRING("Connection failed", s_last_error);
 
     reset_stratum_task_test_state();
     init_task_globals();
     configure_pool0(STRATUM_PROTOCOL_V1, DISABLED, NULL);
     s_open_results[0] = ESP_ERR_NO_MEM;
-    TEST_ASSERT_EQUAL(ESP_FAIL, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
+    TEST_ASSERT_EQUAL(ESP_FAIL, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
     TEST_ASSERT_EQUAL_STRING("Internal error", s_last_error);
 
     reset_stratum_task_test_state();
     init_task_globals();
     configure_pool0(STRATUM_PROTOCOL_V1, DISABLED, NULL);
     s_open_results[0] = ESP_ERR_INVALID_STATE;
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
     TEST_ASSERT_EQUAL(0, s_error_count);
 }
 
@@ -381,7 +395,7 @@ TEST_CASE("stratum_abort_pool targets active transport only while driver runs", 
     stratum_connection_info_t addr = {.addr_family = AF_INET};
     strlcpy(addr.host_ip, "192.0.2.1", sizeof(addr.host_ip));
 
-    TEST_ASSERT_EQUAL(ESP_OK, open_and_run_driver(&s_test_gs, 0, &s_test_gs.SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
+    TEST_ASSERT_EQUAL(ESP_OK, open_and_run_driver(s_test_gs, 0, &s_test_gs->SYSTEM_MODULE.pools[0], &s_fake_tls_driver, &addr));
     TEST_ASSERT_EQUAL_PTR(&s_dummy_transport_a, s_abort_seen_inside_run);
 
     stratum_abort_pool(0);
@@ -396,7 +410,7 @@ TEST_CASE("run_pool_session snapshots pool config before dialing", "[stratum_tas
     s_active_driver = &s_fake_tls_driver;
     s_mutate_pool_on_open = true;
 
-    TEST_ASSERT_EQUAL(ESP_OK, run_pool_session(&s_test_gs, 0));
+    TEST_ASSERT_EQUAL(ESP_OK, run_pool_session(s_test_gs, 0));
     TEST_ASSERT_EQUAL(1, s_run_count);
     TEST_ASSERT_EQUAL_STRING("old_user", s_last_run_user);
 }
@@ -413,7 +427,7 @@ TEST_CASE("run_pool_session falls back to IPv4 when IPv6 fails without work", "[
     s_run_results[1] = ESP_OK;
     s_run_adds_work[1] = true;
 
-    TEST_ASSERT_EQUAL(ESP_OK, run_pool_session(&s_test_gs, 0));
+    TEST_ASSERT_EQUAL(ESP_OK, run_pool_session(s_test_gs, 0));
     TEST_ASSERT_EQUAL(2, s_open_count);
     TEST_ASSERT_EQUAL(2, s_run_count);
     TEST_ASSERT_EQUAL(1, s_resolve_v4_count);
@@ -431,7 +445,7 @@ TEST_CASE("run_pool_session skips IPv4 fallback after work or abort", "[stratum_
     s_run_adds_work[0] = true;
     s_run_results[0] = ESP_FAIL;
 
-    TEST_ASSERT_EQUAL(ESP_FAIL, run_pool_session(&s_test_gs, 0));
+    TEST_ASSERT_EQUAL(ESP_FAIL, run_pool_session(s_test_gs, 0));
     TEST_ASSERT_EQUAL(1, s_open_count);
     TEST_ASSERT_EQUAL(0, s_resolve_v4_count);
 
@@ -443,7 +457,7 @@ TEST_CASE("run_pool_session skips IPv4 fallback after work or abort", "[stratum_
     s_resolve_pref_ipv6 = true;
     s_run_results[0] = ESP_ERR_INVALID_STATE;
 
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, run_pool_session(&s_test_gs, 0));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, run_pool_session(s_test_gs, 0));
     TEST_ASSERT_EQUAL(1, s_open_count);
     TEST_ASSERT_EQUAL(0, s_resolve_v4_count);
 }
@@ -452,16 +466,16 @@ TEST_CASE("stratum_should_stop checks reconnect, pause, and hardware fault", "[s
 {
     reset_stratum_task_test_state();
     init_task_globals();
-    TEST_ASSERT_FALSE(stratum_should_stop(&s_test_gs));
+    TEST_ASSERT_FALSE(stratum_should_stop(s_test_gs));
 
-    s_test_gs.SYSTEM_MODULE.mining_paused = true;
-    TEST_ASSERT_TRUE(stratum_should_stop(&s_test_gs));
-    s_test_gs.SYSTEM_MODULE.mining_paused = false;
+    s_test_gs->SYSTEM_MODULE.mining_paused = true;
+    TEST_ASSERT_TRUE(stratum_should_stop(s_test_gs));
+    s_test_gs->SYSTEM_MODULE.mining_paused = false;
 
-    s_test_gs.SYSTEM_MODULE.hardware_fault = true;
-    TEST_ASSERT_TRUE(stratum_should_stop(&s_test_gs));
-    s_test_gs.SYSTEM_MODULE.hardware_fault = false;
+    s_test_gs->SYSTEM_MODULE.hardware_fault = true;
+    TEST_ASSERT_TRUE(stratum_should_stop(s_test_gs));
+    s_test_gs->SYSTEM_MODULE.hardware_fault = false;
 
     stratum_abort_pool(0);
-    TEST_ASSERT_TRUE(stratum_should_stop(&s_test_gs));
+    TEST_ASSERT_TRUE(stratum_should_stop(s_test_gs));
 }
