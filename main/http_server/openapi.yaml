@@ -620,6 +620,9 @@ components:
         hardware_fault:
           type: string
           description: Hardware/Peripheral fault reason, if any
+        mining_fault:
+          type: string
+          description: Mining fault reason, if any
         resetReason:
           type: string
           description: Reason for the last system reset
