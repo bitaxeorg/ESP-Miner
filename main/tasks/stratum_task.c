@@ -365,7 +365,7 @@ void stratum_task(void *pvParameters)
         }
 
         // If primary was probing while fallback is active and failed to recover, sleep before next probe
-        if (err != ESP_OK && is_primary && GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE && is_primary && GLOBAL_STATE->SYSTEM_MODULE.is_using_fallback) {
             start_fallback_if_needed(GLOBAL_STATE);
             ESP_LOGI(TAG, "Primary pool %u probe failed, waiting %d seconds...",
                      pool_idx, RECOVERY_PROBE_INTERVAL_MS / 1000);
@@ -377,6 +377,9 @@ void stratum_task(void *pvParameters)
         if (err == ESP_OK || session_had_work) {
             retry_attempts = 0;
             POOL_reset_session(GLOBAL_STATE, pool_idx);
+        } else if (err == ESP_ERR_INVALID_STATE) {
+            // Deliberate stop (reconnect, pause, or hardware fault): not a pool failure.
+            continue;
         } else {
 
             retry_attempts++;
