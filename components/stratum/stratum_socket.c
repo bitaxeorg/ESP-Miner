@@ -2,6 +2,9 @@
 
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_transport_ssl.h"
+#include "esp_transport_tcp.h"
+#include "esp_crt_bundle.h"
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 #include "freertos/FreeRTOS.h"
@@ -37,6 +40,7 @@ static void dns_found_cb(const char *name, const ip_addr_t *ipaddr, void *callba
     }
 }
 
+// Not static so the unit test can reach it; not part of the public header.
 const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len)
 {
     size_t len = strlen(hostname);
@@ -46,6 +50,26 @@ const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_
     memcpy(buf, hostname + 1, len - 2);
     buf[len - 2] = '\0';
     return buf;
+}
+
+const char *stratum_socket_format_host(const char *hostname, char *buf, size_t buf_len)
+{
+    if (!hostname || !strchr(hostname, ':') || hostname[0] == '[') {
+        return hostname;
+    }
+    int n = snprintf(buf, buf_len, "[%s]", hostname);
+    if (n < 0 || (size_t)n >= buf_len) {
+        return hostname;
+    }
+    return buf;
+}
+
+const char *stratum_socket_format_connection_info(int addr_family, tls_mode tls)
+{
+    bool v6 = (addr_family == AF_INET6);
+    if (tls == BUNDLED_CRT) return v6 ? "IPv6 (TLS)" : "IPv4 (TLS)";
+    if (tls == CUSTOM_CRT) return v6 ? "IPv6 (TLS Cert)" : "IPv4 (TLS Cert)";
+    return v6 ? "IPv6" : "IPv4";
 }
 
 static bool is_ip_literal(const char *hostname)
@@ -229,7 +253,7 @@ esp_err_t stratum_socket_resolve_preferred(const char *hostname, uint16_t port, 
     return err;
 }
 
-void stratum_socket_set_options(esp_transport_handle_t transport)
+static void stratum_socket_set_options(esp_transport_handle_t transport)
 {
     int sock = esp_transport_get_socket(transport);
     if (sock < 0) {
@@ -283,7 +307,7 @@ void stratum_socket_set_options(esp_transport_handle_t transport)
     }
 }
 
-esp_err_t stratum_socket_connect_async(esp_transport_handle_t transport,
+static esp_err_t stratum_socket_connect_async(esp_transport_handle_t transport,
                                       const char *host_ip,
                                       uint16_t port,
                                       int timeout_ms,
@@ -332,4 +356,75 @@ int stratum_socket_send_all(esp_transport_handle_t transport, const void *buf, i
         sent += ret;
     }
     return len;
+}
+
+esp_err_t stratum_socket_open(const char *hostname,
+                              uint16_t port,
+                              const stratum_connection_info_t *addr,
+                              tls_mode tls,
+                              const char *cert,
+                              int timeout_ms,
+                              bool (*should_shutdown_fn)(void),
+                              esp_transport_handle_t *out_transport)
+{
+    if (!hostname || !addr || !out_transport || port == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out_transport = NULL;
+
+    if (tls == CUSTOM_CRT && (!cert || cert[0] == '\0')) {
+        ESP_LOGE(TAG, "Error: no TLS certificate");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (tls != DISABLED && tls != BUNDLED_CRT && tls != CUSTOM_CRT) {
+        ESP_LOGE(TAG, "Invalid TLS mode");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_transport_handle_t transport = (tls == DISABLED) ? esp_transport_tcp_init() : esp_transport_ssl_init();
+    if (!transport) {
+        ESP_LOGE(TAG, "Failed to initialize %s transport", (tls == DISABLED) ? "TCP" : "SSL");
+        return ESP_ERR_NO_MEM;
+    }
+
+    char tls_host[INET6_ADDRSTRLEN + 16];
+    if (tls == BUNDLED_CRT) {
+        esp_transport_ssl_crt_bundle_attach(transport, esp_crt_bundle_attach);
+    } else if (tls == CUSTOM_CRT) {
+        esp_transport_ssl_set_cert_data(transport, cert, strlen(cert));
+    }
+    if (tls != DISABLED) {
+        esp_transport_ssl_set_common_name(transport, stratum_socket_strip_brackets(hostname, tls_host, sizeof(tls_host)));
+    }
+
+    esp_err_t ret = stratum_socket_connect_async(transport, addr->host_ip, port, timeout_ms, should_shutdown_fn);
+    if (ret != ESP_OK) {
+        stratum_socket_close(&transport);
+        return (ret == ESP_ERR_INVALID_STATE) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
+    }
+
+    stratum_socket_set_options(transport);
+    *out_transport = transport;
+    return ESP_OK;
+}
+
+void stratum_socket_abort(esp_transport_handle_t transport)
+{
+    if (!transport) {
+        return;
+    }
+    int sock = esp_transport_get_socket(transport);
+    if (sock >= 0) {
+        shutdown(sock, SHUT_RDWR);
+    }
+}
+
+void stratum_socket_close(esp_transport_handle_t *transport)
+{
+    if (!transport || !*transport) {
+        return;
+    }
+    esp_transport_close(*transport);
+    esp_transport_destroy(*transport);
+    *transport = NULL;
 }
