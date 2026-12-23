@@ -13,6 +13,7 @@ export interface ChartMetricConfig {
   label: string;
   min?: number;
   statsDivisor?: number;
+  optional?: boolean;
   getValue: (info: ISystemInfo) => number;
   getSuggestedMax: (info: ISystemInfo, bounds: ChartScaleBounds) => number;
   format: ChartValueFormatter;
@@ -72,12 +73,14 @@ export const CHART_METRIC_CONFIG = {
   },
   asicTemp2: {
     label: 'ASIC Temp 2',
+    optional: true,
     getValue: (info: ISystemInfo) => info.temp2,
     getSuggestedMax: (_info: ISystemInfo, bounds: ChartScaleBounds) => bounds.maxTemp,
     format: formatTemp
   },
   vrTemp: {
     label: 'VR Temp',
+    optional: true,
     getValue: (info: ISystemInfo) => info.vrTemp,
     getSuggestedMax: (_info: ISystemInfo, bounds: ChartScaleBounds) => bounds.maxTemp + 25,
     format: formatTemp
@@ -117,12 +120,14 @@ export const CHART_METRIC_CONFIG = {
   },
   fanRpm: {
     label: 'Fan RPM',
+    optional: true,
     getValue: (info: ISystemInfo) => info.fanrpm,
     getSuggestedMax: () => 7000,
     format: formatRpm
   },
   fan2Rpm: {
     label: 'Fan 2 RPM',
+    optional: true,
     getValue: (info: ISystemInfo) => info.fan2rpm,
     getSuggestedMax: () => 7000,
     format: formatRpm

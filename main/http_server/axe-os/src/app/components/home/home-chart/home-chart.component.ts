@@ -9,6 +9,9 @@ import { LiveDataService } from 'src/app/services/live-data.service';
 import { SystemApiService } from 'src/app/services/system.service';
 import { ThemeService } from 'src/app/services/theme.service';
 import {
+  CHART_METRIC_CONFIG,
+  ChartMetric,
+  ChartMetricConfig,
   ChartUnitGroups,
   formatChartMetricValue,
   getChartMetricDivisor,
@@ -71,10 +74,7 @@ export class HomeChartComponent implements OnInit, OnDestroy {
   private maxTemp = 75;
   private statsLimit = 720;
 
-  private lastHasVrTemp = false;
-  private lastHasAsicTemp2 = false;
-  private lastHasFanRpm = false;
-  private lastHasFan2Rpm = false;
+  private detectedSensors = new Set<ChartMetric>();
   private sensorGroupsInitialized = false;
 
   private lastSharesAcceptedCount = -1;
@@ -246,35 +246,22 @@ export class HomeChartComponent implements OnInit, OnDestroy {
       });
   }
 
-  private isSensorSupported(labelKey: string, info?: ISystemInfo): boolean {
-    switch (labelKey) {
-      case 'vrTemp': return info ? (this.lastHasVrTemp || !!info.vrTemp) : this.lastHasVrTemp;
-      case 'asicTemp2': return info ? (this.lastHasAsicTemp2 || !!(info.temp2 && info.temp2 !== -1)) : this.lastHasAsicTemp2;
-      case 'fanRpm': return info ? (this.lastHasFanRpm || !!info.fanrpm) : this.lastHasFanRpm;
-      case 'fan2Rpm': return info ? (this.lastHasFan2Rpm || !!info.fan2rpm) : this.lastHasFan2Rpm;
-      default: return true;
-    }
+  private isSensorSupported(metric: ChartMetric): boolean {
+    const config = CHART_METRIC_CONFIG[metric] as ChartMetricConfig;
+    return !config.optional || this.detectedSensors.has(metric);
   }
 
   private updateSupportedSensors(info: ISystemInfo): void {
-    const hasVrTemp = this.isSensorSupported('vrTemp', info);
-    const hasAsicTemp2 = this.isSensorSupported('asicTemp2', info);
-    const hasFanRpm = this.isSensorSupported('fanRpm', info);
-    const hasFan2Rpm = this.isSensorSupported('fan2Rpm', info);
+    let changed = !this.sensorGroupsInitialized;
+    for (const [metric, config] of Object.entries(CHART_METRIC_CONFIG) as [ChartMetric, ChartMetricConfig][]) {
+      if (config.optional && !this.detectedSensors.has(metric) && config.getValue(info) > 0) {
+        this.detectedSensors.add(metric);
+        changed = true;
+      }
+    }
 
-    if (
-      !this.sensorGroupsInitialized ||
-      this.lastHasVrTemp !== hasVrTemp ||
-      this.lastHasAsicTemp2 !== hasAsicTemp2 ||
-      this.lastHasFanRpm !== hasFanRpm ||
-      this.lastHasFan2Rpm !== hasFan2Rpm
-    ) {
+    if (changed) {
       this.sensorGroupsInitialized = true;
-      this.lastHasVrTemp = hasVrTemp;
-      this.lastHasAsicTemp2 = hasAsicTemp2;
-      this.lastHasFanRpm = hasFanRpm;
-      this.lastHasFan2Rpm = hasFan2Rpm;
-
       this.chartUnitGroups = ChartUnitGroups.map(group => ({
         ...group,
         labels: group.labels.filter(label => this.isSensorSupported(label))
@@ -305,7 +292,7 @@ export class HomeChartComponent implements OnInit, OnDestroy {
     const mixColor = documentStyle.getPropertyValue('--color-text-main').trim() || '#ffffff';
 
     const entries = labels
-      .filter(label => this.isSensorSupported(label, this.latestInfo))
+      .filter(label => this.isSensorSupported(label))
       .map((labelKey, index) => {
         const label = getChartMetricLabel(labelKey);
         return {
