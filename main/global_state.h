@@ -56,9 +56,9 @@ typedef struct SystemModule
     float error_percentage;
     int64_t start_time_us;
     int screen_page;
-    uint64_t best_nonce_diff;
+    double best_nonce_diff;
     char best_diff_string[DIFF_STRING_SIZE];
-    uint64_t best_session_nonce_diff;
+    double best_session_nonce_diff;
     char best_session_diff_string[DIFF_STRING_SIZE];
     int block_found;
     bool show_new_block;

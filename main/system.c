@@ -202,8 +202,8 @@ void SYSTEM_init_system(GlobalState * GLOBAL_STATE)
     SystemModule * module = &GLOBAL_STATE->SYSTEM_MODULE;
 
     module->screen_page = 0;
-    module->best_nonce_diff = nvs_config_get_u64(NVS_CONFIG_BEST_DIFF);
-    module->best_session_nonce_diff = 0;
+    module->best_nonce_diff = nvs_config_get_double(NVS_CONFIG_BEST_DIFF);
+    module->best_session_nonce_diff = 0.0;
     module->start_time_us = esp_timer_get_time();
     module->lastClockSync = 0;
     module->block_found = 0;
@@ -555,20 +555,24 @@ void SYSTEM_notify_found_nonce(GlobalState * GLOBAL_STATE, double diff, bool is_
         ESP_LOGI(TAG, "FOUND BLOCK!!!!!!!!!!!!!!!!!!!!!! diff: %f (count: %d)", diff, module->block_found);
     }
 
-    if ((uint64_t) diff > module->best_session_nonce_diff) {
-        module->best_session_nonce_diff = (uint64_t) diff;
-        suffixString((uint64_t) diff, module->best_session_diff_string, DIFF_STRING_SIZE, 0);
-    }
-
-    if ((uint64_t) diff <= module->best_nonce_diff) {
+    if (!isfinite(diff) || diff <= 0.0) {
         return;
     }
-    module->best_nonce_diff = (uint64_t) diff;
 
-    nvs_config_set_u64(NVS_CONFIG_BEST_DIFF, module->best_nonce_diff);
+    if (diff > module->best_session_nonce_diff) {
+        module->best_session_nonce_diff = diff;
+        suffixString(diff, module->best_session_diff_string, DIFF_STRING_SIZE, 0);
+    }
+
+    if (diff <= module->best_nonce_diff) {
+        return;
+    }
+    module->best_nonce_diff = diff;
+
+    nvs_config_set_double(NVS_CONFIG_BEST_DIFF, module->best_nonce_diff);
 
     // make the best_nonce_diff into a string
-    suffixString((uint64_t) diff, module->best_diff_string, DIFF_STRING_SIZE, 0);
+    suffixString(diff, module->best_diff_string, DIFF_STRING_SIZE, 0);
 
     ESP_LOGI(TAG, "New best difficulty: %s", module->best_diff_string);
 }
