@@ -115,6 +115,14 @@ static void test_POOL_clear_status(GlobalState *gs, uint16_t pool_idx)
     (void)gs; (void)pool_idx;
 }
 
+static void test_SYSTEM_pool_config_lock(void)
+{
+}
+
+static void test_SYSTEM_pool_config_unlock(void)
+{
+}
+
 static esp_err_t test_stratum_socket_resolve_preferred(const char *hostname, uint16_t port, bool try_ipv6,
                                                        stratum_connection_info_t *conn_info, bool *ipv6_preferred)
 {
@@ -239,6 +247,8 @@ static const stratum_driver_t s_fake_plain_driver = {
 #define POOL_set_error                    test_POOL_set_error
 #define POOL_reset_session                test_POOL_reset_session
 #define POOL_clear_status                 test_POOL_clear_status
+#define SYSTEM_pool_config_lock           test_SYSTEM_pool_config_lock
+#define SYSTEM_pool_config_unlock         test_SYSTEM_pool_config_unlock
 #define stratum_socket_resolve_preferred  test_stratum_socket_resolve_preferred
 #define stratum_socket_resolve            test_stratum_socket_resolve
 #define stratum_socket_open               test_stratum_socket_open
@@ -251,6 +261,8 @@ static const stratum_driver_t s_fake_plain_driver = {
 #undef POOL_set_error
 #undef POOL_reset_session
 #undef POOL_clear_status
+#undef SYSTEM_pool_config_lock
+#undef SYSTEM_pool_config_unlock
 #undef stratum_socket_resolve_preferred
 #undef stratum_socket_resolve
 #undef stratum_socket_open

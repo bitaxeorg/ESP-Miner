@@ -126,8 +126,11 @@ static bool snapshot_pool_config(const GlobalState *gs, uint16_t pool_idx, PoolC
 {
     memset(out, 0, sizeof(*out));
     if (!gs || pool_idx >= MAX_POOLS) return false;
+
+    SYSTEM_pool_config_lock();
     const PoolConfig *src = &gs->SYSTEM_MODULE.pools[pool_idx];
     if (!src->url || src->url[0] == '\0' || src->port == 0) {
+        SYSTEM_pool_config_unlock();
         return false;
     }
 
@@ -139,11 +142,14 @@ static bool snapshot_pool_config(const GlobalState *gs, uint16_t pool_idx, PoolC
     out->sv2_authority_pubkey = (src->sv2_authority_pubkey && src->sv2_authority_pubkey[0])
                                 ? strdup(src->sv2_authority_pubkey) : NULL;
 
-    if (!out->url ||
-        (src->user && !out->user) ||
-        (src->pass && !out->pass) ||
-        (src->cert && src->cert[0] && !out->cert) ||
-        (src->sv2_authority_pubkey && src->sv2_authority_pubkey[0] && !out->sv2_authority_pubkey)) {
+    bool ok = out->url &&
+              (!src->user || out->user) &&
+              (!src->pass || out->pass) &&
+              (!(src->cert && src->cert[0]) || out->cert) &&
+              (!(src->sv2_authority_pubkey && src->sv2_authority_pubkey[0]) || out->sv2_authority_pubkey);
+    SYSTEM_pool_config_unlock();
+
+    if (!ok) {
         free_pool_snapshot(out);
         return false;
     }
