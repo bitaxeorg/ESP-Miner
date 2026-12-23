@@ -959,94 +959,15 @@ components:
           description: Index of the secondary pool (fallback)
         pools:
           type: array
-          description: Configured stratum pools
+          description: >-
+            Stratum pools to update. Each item requires `id` (0 to 7). Omitted
+            fields merge with the existing saved pool for that slot (including
+            `stratumPassword`, which is preserved when omitted or set to
+            `*****`), and fall back to defaults for an empty slot. `stratumURL`,
+            `stratumPort`, and `stratumUser` are required when not already
+            stored in the target slot.
           items:
             $ref: '#/components/schemas/Pool'
-        stratumURL:
-          type: string
-          description: Primary stratum server URL
-          examples:
-            - "stratum+tcp://pool.example.com"
-        fallbackStratumURL:
-          type: string
-          description: Fallback stratum server URL used when primary is unavailable
-          examples:
-            - "stratum+tcp://backup.example.com"
-        stratumUser:
-          type: string
-          description: Username for primary stratum server
-          examples:
-            - "worker1"
-        stratumPassword:
-          type: string
-          description: Password for primary stratum server
-          writeOnly: true
-          examples:
-            - "x"
-        fallbackStratumUser:
-          type: string
-          description: Username for fallback stratum server
-          examples:
-            - "worker1"
-        fallbackStratumPassword:
-          type: string
-          description: Password for fallback stratum server
-          writeOnly: true
-          examples:
-            - "x"
-        stratumPort:
-          type: integer
-          description: Port number for primary stratum server
-          minimum: 1
-          maximum: 65535
-          examples:
-            - 3333
-        stratumProtocol:
-          type: string
-          description: Stratum protocol
-          enum: [SV1, SV2]
-          examples:
-            - "SV1"
-        stratumV2ChannelType:
-          type: string
-          description: SV2 channel type
-          enum: [standard, extended]
-          examples:
-            - "standard"
-        stratumV2AuthorityPubkey:
-          type: string
-          description: Optional SV2 authority public key for certificate verification (base58-encoded)
-          pattern: "^[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]*$"
-          maxLength: 52
-          examples:
-            - ""
-            - "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72"
-        fallbackStratumPort:
-          type: integer
-          description: Port number for fallback stratum server
-          minimum: 1
-          maximum: 65535
-          examples:
-            - 3333
-        fallbackStratumProtocol:
-          type: string
-          description: Fallback stratum protocol
-          enum: [SV1, SV2]
-          examples:
-            - "SV1"
-        fallbackStratumV2ChannelType:
-          type: string
-          description: Fallback SV2 channel type
-          enum: [standard, extended]
-          examples:
-            - "standard"
-        fallbackStratumV2AuthorityPubkey:
-          type: string
-          description: Optional fallback SV2 authority public key for certificate verification (base58-encoded)
-          pattern: "^[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]*$"
-          maxLength: 52
-          examples:
-            - ""
         ssid:
           type: string
           description: WiFi network SSID
@@ -1464,7 +1385,11 @@ paths:
   /api/system:
     patch:
       summary: Update system settings
-      description: Updates system configuration settings
+      description: >-
+        Updates system configuration settings. Legacy top-level `stratum*` and
+        `fallbackStratum*` fields are rejected with HTTP 400; use `pools`
+        instead. Each entry in `pools` requires `id` and merges omitted fields
+        with the existing saved pool for that slot.
       operationId: updateSystemSettings
       tags:
         - system
