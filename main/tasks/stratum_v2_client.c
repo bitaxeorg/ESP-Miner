@@ -474,13 +474,13 @@ static void stratum_v2_handle_set_extranonce_prefix(sv2_conn_t *conn,
     }
 }
 
-esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, esp_transport_handle_t transport, const char *conn_info)
+esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const PoolConfig *pool,
+                         esp_transport_handle_t transport, const char *conn_info)
 {
-    if (!GLOBAL_STATE || !transport || !conn_info || pool_idx >= MAX_POOLS) {
+    if (!GLOBAL_STATE || !pool || !transport || !conn_info || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     char stratum_url[256] = {0};
     char user[256] = {0};
     char auth_pubkey[128] = {0};

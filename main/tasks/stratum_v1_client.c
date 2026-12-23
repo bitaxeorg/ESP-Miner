@@ -128,13 +128,13 @@ static void stratum_v1_close_connection(GlobalState *GLOBAL_STATE, uint16_t pool
     }
 }
 
-esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, esp_transport_handle_t transport, const char *conn_info)
+esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const PoolConfig *pool,
+                         esp_transport_handle_t transport, const char *conn_info)
 {
-    if (!GLOBAL_STATE || !transport || !conn_info || pool_idx >= MAX_POOLS) {
+    if (!GLOBAL_STATE || !pool || !transport || !conn_info || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     char username[256] = {0};
     char password[256] = {0};
 
