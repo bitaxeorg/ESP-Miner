@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <pthread.h>
 #include <fcntl.h>
 #include <string.h>
@@ -783,6 +784,10 @@ static bool validate_pool_json(const cJSON *pool_item, int i, const char **err_m
             return false;
         }
     }
+    if (strncasecmp(url->valuestring, "stratum-local://", 16) == 0 ||
+        strncasecmp(url->valuestring, "stratum-local+tls://", 20) == 0) {
+        parsed_proto = STRATUM_PROTOCOL_LOCAL;
+    }
 
     if (!validate_string_field(url, "stratumURL", 255, i)) {
         if (err_msg) *err_msg = "Pool URL exceeds 255 bytes";
@@ -833,6 +838,16 @@ static bool validate_pool_json(const cJSON *pool_item, int i, const char **err_m
     }
     if (payout_item && cJSON_IsString(payout_item) && payout_item->valuestring[0] != '\0' &&
         parsed_proto == STRATUM_PROTOCOL_LOCAL) {
+        size_t plen = strlen(payout_item->valuestring);
+        bool all_hex = plen >= 44 && plen <= 80 && (plen % 2 == 0);
+        for (size_t k = 0; all_hex && k < plen; k++) {
+            all_hex = isxdigit((unsigned char)payout_item->valuestring[k]) != 0;
+        }
+        if (all_hex) {
+            ESP_LOGW(TAG, "Pool %d: raw hex scriptPubKey is not allowed in payoutAddress", i);
+            if (err_msg) *err_msg = "Invalid payout address";
+            return false;
+        }
         uint8_t script[MAX_SCRIPTPUBKEY_LEN];
         if (coinbase_address_to_scriptpubkey(payout_item->valuestring, script, sizeof(script)) == 0) {
             ESP_LOGW(TAG, "Pool %d: payoutAddress is not a valid address", i);
