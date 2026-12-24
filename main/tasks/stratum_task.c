@@ -203,24 +203,6 @@ void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx)
     }
 }
 
-void stratum_notify_pool_payout_updated(GlobalState *gs, uint16_t pool_idx)
-{
-    if (!gs || pool_idx >= MAX_POOLS) return;
-
-    uint16_t active_idx = gs->SYSTEM_MODULE.is_using_fallback
-        ? gs->SYSTEM_MODULE.secondary_pool_index
-        : gs->SYSTEM_MODULE.primary_pool_index;
-
-    if (pool_idx == active_idx) {
-        const PoolConfig *pool = &gs->SYSTEM_MODULE.pools[pool_idx];
-        const stratum_driver_t *driver = stratum_get_driver(pool->protocol);
-        if (driver && driver->apply_payout_update && driver->apply_payout_update(gs, pool_idx)) {
-            return;
-        }
-        stratum_notify_pool_modified(gs, pool_idx);
-    }
-}
-
 void stratum_notify_pool_selection_changed(GlobalState *gs)
 {
     if (!gs) return;

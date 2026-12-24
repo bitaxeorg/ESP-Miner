@@ -20,9 +20,6 @@ void stratum_local_abort_connection(uint16_t pool_idx);
 // Submit a solved ASIC share to the active Stratum Local pool connection
 int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_job, uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us);
 
-// Apply an updated payout address or graffiti in-place to the active Stratum Local job without reconnecting
-bool stratum_local_apply_payout_update(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
-
 struct stratum_driver;
 extern const struct stratum_driver g_stratum_local_driver;
 

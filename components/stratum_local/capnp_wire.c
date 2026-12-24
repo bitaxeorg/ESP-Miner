@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_psram.h"
+#include "esp_timer.h"
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
@@ -57,7 +58,7 @@ bool capnp_resolve_struct(const uint64_t *words, size_t total_words, size_t ptr_
 
     int32_t offset = capnp_ptr_offset(ptr);
     int64_t target = (int64_t)ptr_idx + 1 + offset;
-    if (target < 0 || (size_t)target >= total_words) {
+    if (target < 0 || (size_t)target > total_words) {
         return false;
     }
 
@@ -102,7 +103,7 @@ bool capnp_resolve_data_ptr(const uint64_t *words, size_t total_words, size_t pt
 
     int32_t offset = capnp_ptr_offset(ptr);
     int64_t target = (int64_t)ptr_idx + 1 + offset;
-    if (target < 0 || (size_t)target >= total_words) {
+    if (target < 0 || (size_t)target > total_words) {
         return false;
     }
 
@@ -221,11 +222,14 @@ bool capnp_append_text(uint64_t *words, size_t total_words, size_t ptr_idx,
     return capnp_append_data(words, total_words, ptr_idx, cur_word, (const uint8_t *)str, len_with_null);
 }
 
-int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len, int timeout_ms)
+static int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len, int64_t deadline_us)
 {
     size_t total = 0;
     while (total < len) {
-        int r = esp_transport_read(transport, (char *)(buf + total), len - total, timeout_ms);
+        int64_t remaining_us = deadline_us - esp_timer_get_time();
+        if (remaining_us <= 0) return -1;
+        int rem_ms = (int)((remaining_us + 999) / 1000);
+        int r = esp_transport_read(transport, (char *)(buf + total), len - total, rem_ms);
         if (r <= 0) return -1;
         total += r;
     }
@@ -236,12 +240,14 @@ static esp_err_t capnp_read_header(esp_transport_handle_t transport,
                                    uint8_t header[8],
                                    size_t max_bytes,
                                    int timeout_ms,
-                                   size_t *out_body_len)
+                                   size_t *out_body_len,
+                                   int64_t *out_deadline_us)
 {
     int r = esp_transport_read(transport, (char *)header, 8, timeout_ms);
     if (r <= 0) return (r == 0) ? ESP_ERR_TIMEOUT : ESP_FAIL;
+    int64_t deadline_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
     if (r < 8) {
-        if (capnp_read_exact(transport, header + r, 8 - r, timeout_ms) < 0) {
+        if (capnp_read_exact(transport, header + r, 8 - r, deadline_us) < 0) {
             ESP_LOGE(TAG, "Failed reading Cap'n Proto stream header; framing desynced");
             return ESP_FAIL;
         }
@@ -263,6 +269,7 @@ static esp_err_t capnp_read_header(esp_transport_handle_t transport,
     }
 
     *out_body_len = (size_t)seg_words * 8;
+    *out_deadline_us = deadline_us;
     return ESP_OK;
 }
 
@@ -276,12 +283,13 @@ esp_err_t capnp_read_frame(esp_transport_handle_t transport,
 
     size_t max_bytes = (buf_cap < CAPNP_MAX_FRAME_SIZE) ? buf_cap : CAPNP_MAX_FRAME_SIZE;
     size_t body_len = 0;
-    esp_err_t err = capnp_read_header(transport, buf, max_bytes, timeout_ms, &body_len);
+    int64_t deadline_us = 0;
+    esp_err_t err = capnp_read_header(transport, buf, max_bytes, timeout_ms, &body_len, &deadline_us);
     if (err != ESP_OK) {
         return err;
     }
 
-    if (capnp_read_exact(transport, buf + 8, body_len, timeout_ms) < 0) {
+    if (capnp_read_exact(transport, buf + 8, body_len, deadline_us) < 0) {
         ESP_LOGE(TAG, "Failed reading complete frame body (len=%zu) - framing desynced, connection must be dropped", body_len);
         return ESP_FAIL;
     }
@@ -302,7 +310,8 @@ esp_err_t capnp_read_frame_dynamic(esp_transport_handle_t transport,
     size_t max_bytes = (max_frame_size < CAPNP_MAX_FRAME_SIZE) ? max_frame_size : CAPNP_MAX_FRAME_SIZE;
     uint8_t header[8];
     size_t body_len = 0;
-    esp_err_t err = capnp_read_header(transport, header, max_bytes, timeout_ms, &body_len);
+    int64_t deadline_us = 0;
+    esp_err_t err = capnp_read_header(transport, header, max_bytes, timeout_ms, &body_len, &deadline_us);
     if (err != ESP_OK) {
         return err;
     }
@@ -330,7 +339,7 @@ esp_err_t capnp_read_frame_dynamic(esp_transport_handle_t transport,
     }
 
     memcpy(*buf, header, 8);
-    if (capnp_read_exact(transport, *buf + 8, body_len, timeout_ms) < 0) {
+    if (capnp_read_exact(transport, *buf + 8, body_len, deadline_us) < 0) {
         ESP_LOGE(TAG, "Failed reading complete frame body (len=%zu) - framing desynced, connection must be dropped", body_len);
         return ESP_FAIL;
     }

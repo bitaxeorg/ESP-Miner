@@ -1043,12 +1043,6 @@ components:
           examples:
             - ""
             - "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72"
-        graffiti:
-          type: string
-          description: Custom graffiti for primary stratum pool
-        payoutAddress:
-          type: string
-          description: Payout address for primary stratum pool
         fallbackStratumPort:
           type: integer
           description: Port number for fallback stratum server
@@ -1075,12 +1069,6 @@ components:
           maxLength: 52
           examples:
             - ""
-        fallbackGraffiti:
-          type: string
-          description: Custom graffiti for fallback stratum pool
-        fallbackPayoutAddress:
-          type: string
-          description: Payout address for fallback stratum pool
         ssid:
           type: string
           description: WiFi network SSID

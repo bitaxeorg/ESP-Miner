@@ -35,12 +35,6 @@ static const char *TAG = "stratum_local";
 // its slot is reused. Keep the stale check within that same window.
 #define STRATUM_LOCAL_MAX_ACTIVE_JOB_IDS MINER_JOB_POOL_SIZE
 
-typedef enum {
-    STRATUM_LOCAL_JOB_EMIT_NEW = 0,
-    STRATUM_LOCAL_JOB_EMIT_RETARGET,
-    STRATUM_LOCAL_JOB_EMIT_PAYOUT_UPDATE,
-} stratum_local_job_emit_mode_t;
-
 typedef struct stratum_local_conn {
     esp_transport_handle_t transport;
     bool registered;
@@ -305,11 +299,27 @@ static void cache_last_job_frame(stratum_local_conn_t *conn, const uint8_t *rx_b
     if (conn->last_job_frame && conn->last_job_frame_cap >= rx_len) {
         memcpy(conn->last_job_frame, rx_buf, rx_len);
         conn->last_job_frame_len = rx_len;
+    } else {
+        conn->last_job_frame_len = 0;
     }
 }
 
+static uint8_t pick_free_job_slot(GlobalState *GLOBAL_STATE, const stratum_local_conn_t *conn, uint16_t pool_idx)
+{
+    uint8_t active_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
+    uint8_t slot = (uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE);
+    for (uint8_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
+        bool in_use = (slot == active_slot) || (conn->has_notified_slot && slot == conn->last_notified_slot);
+        if (!in_use) {
+            break;
+        }
+        slot = (uint8_t)((slot + 1U) % MINER_JOB_POOL_SIZE);
+    }
+    return slot;
+}
+
 static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx,
-                                   const uint8_t *rx_buf, size_t rx_len, stratum_local_job_emit_mode_t emit_mode)
+                                   const uint8_t *rx_buf, size_t rx_len)
 {
     if (!conn || !conn->registered) {
         ESP_LOGW(TAG, "Ignoring MiningJob: miner not yet registered");
@@ -329,19 +339,24 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     if (!conn->has_target) {
-        if (emit_mode == STRATUM_LOCAL_JOB_EMIT_NEW) {
-            cache_last_job_frame(conn, rx_buf, rx_len);
-            ESP_LOGI(TAG, "Caching MiningJob %" PRIu32 " until SetTarget arrives", job.job_id);
-        }
+        cache_last_job_frame(conn, rx_buf, rx_len);
+        ESP_LOGI(TAG, "Caching MiningJob %" PRIu32 " until SetTarget arrives", job.job_id);
         return ESP_OK;
     }
 
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
     uint8_t payout_buf[128];
+    char graffiti_buf[128];
+    graffiti_buf[0] = '\0';
+    SYSTEM_pool_config_lock();
     size_t payout_len = build_miner_payout_output(pool, job.unallocated_sats, payout_buf, sizeof(payout_buf));
+    if (pool && pool->graffiti) {
+        strlcpy(graffiti_buf, pool->graffiti, sizeof(graffiti_buf));
+    }
+    SYSTEM_pool_config_unlock();
     size_t payout_count = (payout_len > 0) ? 1 : 0;
 
-    const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
+    const char *graffiti = graffiti_buf;
     size_t graffiti_len = strlen(graffiti);
     if (graffiti_len > job.graffiti_budget) {
         graffiti_len = 0;
@@ -423,54 +438,27 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     }
 
     bool is_initial_activation = !conn->has_received_job;
-    bool is_clean = false;
-    bool notify_work = false;
-    if (emit_mode == STRATUM_LOCAL_JOB_EMIT_PAYOUT_UPDATE) {
-        is_clean = true;
-    } else if (emit_mode == STRATUM_LOCAL_JOB_EMIT_RETARGET) {
-        is_clean = is_initial_activation;
-        notify_work = is_initial_activation;
-    } else {
-        is_clean = is_initial_activation || (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
-        notify_work = true;
-    }
+    bool is_clean = is_initial_activation || (memcmp(conn->last_prev_hash, job.prev_hash, 32) != 0);
 
-    if (emit_mode != STRATUM_LOCAL_JOB_EMIT_RETARGET &&
-        !is_clean &&
-        is_active_job_id(conn->active_job_ids, conn->active_job_ids_count, job.job_id)) {
+    pthread_mutex_lock(&s_local_conn_mutex);
+    if (!is_clean && is_active_job_id(conn->active_job_ids, conn->active_job_ids_count, job.job_id)) {
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGW(TAG, "Ignoring duplicate Local Job %" PRIu32, job.job_id);
         return ESP_OK;
     }
 
-    uint8_t active_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
-    uint8_t slot = (uint8_t)(conn->job_slot_idx % MINER_JOB_POOL_SIZE);
-    for (uint8_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
-        bool in_use = (slot == active_slot) || (conn->has_notified_slot && slot == conn->last_notified_slot);
-        if (!in_use) {
-            break;
-        }
-        slot = (uint8_t)((slot + 1U) % MINER_JOB_POOL_SIZE);
-    }
+    uint8_t slot = pick_free_job_slot(GLOBAL_STATE, conn, pool_idx);
     miner_job_t *mjob = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
     if (!mjob) {
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
         return ESP_FAIL;
     }
     if (!miner_job_resize_coinbase_suffix(mjob, sfx_len)) {
+        pthread_mutex_unlock(&s_local_conn_mutex);
         ESP_LOGE(TAG, "Failed to resize coinbase suffix to %zu bytes; dropping job", sfx_len);
         return ESP_OK;
     }
-    conn->job_slot_idx = slot;
-
-    if (is_clean) {
-        clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
-    }
-    (void)add_active_job_id(conn->active_job_ids, &conn->active_job_ids_count, job.job_id);
-    if (emit_mode == STRATUM_LOCAL_JOB_EMIT_NEW) {
-        cache_last_job_frame(conn, rx_buf, rx_len);
-    }
-    memcpy(conn->last_prev_hash, job.prev_hash, 32);
-    conn->has_received_job = true;
 
     uint8_t *p_buf = mjob->coinbase_prefix;
     uint8_t *s_buf = mjob->coinbase_suffix;
@@ -494,6 +482,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
     mjob->extranonce1_len = (uint8_t)session_en_len;
     memcpy(mjob->extranonce1, conn->session_extranonce, session_en_len);
     mjob->extranonce2_len = (uint8_t)en2_len;
+    mjob->miner_graffiti_off = (uint16_t)tmpl_graf_len;
     mjob->miner_graffiti_len = (uint8_t)graffiti_len;
 
     mjob->merkle_path_count = (uint8_t)job.merkle_path_count;
@@ -550,10 +539,15 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         size_t total_outs = payout_count + job.template_vout_count;
         sfx_off += write_compact_size(sfx + sfx_off, total_outs);
 
+        size_t vouts_off = sfx_off;
         if (payout_count > 0 && payout_len > 0) {
             memcpy(sfx + sfx_off, payout_buf, payout_len);
             sfx_off += payout_len;
         }
+        mjob->miner_vouts_off = (uint16_t)vouts_off;
+        mjob->miner_vouts_len = (uint16_t)(payout_count > 0 ? payout_len : 0);
+        mjob->miner_vout_count = (uint16_t)payout_count;
+
         if (job.template_vouts && job.template_vouts_len > 0) {
             memcpy(sfx + sfx_off, job.template_vouts, job.template_vouts_len);
             sfx_off += job.template_vouts_len;
@@ -568,9 +562,18 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
         mjob->coinbase_suffix_len = 0;
     }
 
-    if (notify_work) {
-        POOL_notify_work_received(GLOBAL_STATE, pool_idx);
+    if (is_clean) {
+        clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
     }
+    (void)add_active_job_id(conn->active_job_ids, &conn->active_job_ids_count, job.job_id);
+    conn->job_slot_idx = (slot + 1) % MINER_JOB_POOL_SIZE;
+    pthread_mutex_unlock(&s_local_conn_mutex);
+
+    conn->last_job_frame_len = 0;
+    memcpy(conn->last_prev_hash, job.prev_hash, 32);
+    conn->has_received_job = true;
+
+    POOL_notify_work_received(GLOBAL_STATE, pool_idx);
     bool is_active_pool = stratum_check_primary_handover(GLOBAL_STATE, pool_idx);
     if (GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].pool_difficulty == 0.0) {
         POOL_set_difficulty(GLOBAL_STATE, pool_idx, target_to_diff(conn->pool_target));
@@ -593,10 +596,7 @@ static esp_err_t handle_mining_job(GlobalState *GLOBAL_STATE, stratum_local_conn
              mjob->job_id, mjob->target_id, target_to_diff(mjob->pool_target), mjob->clean_jobs, job.height,
              payout_count + job.template_vout_count);
 
-    conn->job_slot_idx = (conn->job_slot_idx + 1) % MINER_JOB_POOL_SIZE;
-    if (notify_work) {
-        conn->last_job_time_us = esp_timer_get_time();
-    }
+    conn->last_job_time_us = esp_timer_get_time();
     return ESP_OK;
 }
 
@@ -647,7 +647,8 @@ static esp_err_t handle_share_response(GlobalState *GLOBAL_STATE, uint16_t pool_
     return ESP_OK;
 }
 
-static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx, const uint8_t *rx_buf, size_t rx_len)
+static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn_t *conn, uint16_t pool_idx,
+                                   const uint8_t *rx_buf, size_t rx_len)
 {
     stratum_local_set_target_t target_msg;
     esp_err_t err = stratum_local_decode_set_target(rx_buf, rx_len, &target_msg);
@@ -672,11 +673,65 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
         POOL_set_difficulty(GLOBAL_STATE, pool_idx, pdiff);
         ESP_LOGI(TAG, "Set pool difficulty: %g (targetId: %" PRIu8 ")", pdiff, target_msg.target_id);
 
-        if ((target_changed || !conn->has_received_job) &&
-            conn->registered && conn->last_job_frame && conn->last_job_frame_len > 0) {
-            return handle_mining_job(GLOBAL_STATE, conn, pool_idx,
-                                     conn->last_job_frame, conn->last_job_frame_len,
-                                     STRATUM_LOCAL_JOB_EMIT_RETARGET);
+        if (!conn->has_received_job) {
+            if (conn->registered && conn->last_job_frame && conn->last_job_frame_len > 0) {
+                return handle_mining_job(GLOBAL_STATE, conn, pool_idx,
+                                         conn->last_job_frame, conn->last_job_frame_len);
+            }
+            return ESP_OK;
+        }
+
+        if (target_changed && conn->registered) {
+            pthread_mutex_lock(&s_local_conn_mutex);
+            uint8_t prev_slot = (uint8_t)((conn->job_slot_idx + MINER_JOB_POOL_SIZE - 1) % MINER_JOB_POOL_SIZE);
+            const miner_job_t *prev = POOL_get_job_slot(GLOBAL_STATE, pool_idx, prev_slot);
+            if (!prev || prev->coinbase_prefix_len == 0) {
+                pthread_mutex_unlock(&s_local_conn_mutex);
+                return ESP_OK;
+            }
+
+            uint8_t slot = pick_free_job_slot(GLOBAL_STATE, conn, pool_idx);
+            miner_job_t *mjob = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
+            if (!mjob || mjob == prev) {
+                pthread_mutex_unlock(&s_local_conn_mutex);
+                return ESP_OK;
+            }
+            if (!miner_job_resize_coinbase_suffix(mjob, prev->coinbase_suffix_len)) {
+                pthread_mutex_unlock(&s_local_conn_mutex);
+                ESP_LOGE(TAG, "Failed to resize coinbase suffix to %" PRIu32 " bytes on retarget", prev->coinbase_suffix_len);
+                return ESP_OK;
+            }
+
+            uint8_t *p_buf = mjob->coinbase_prefix;
+            uint8_t *s_buf = mjob->coinbase_suffix;
+            *mjob = *prev;
+            mjob->coinbase_prefix = p_buf;
+            mjob->coinbase_suffix = s_buf;
+            if (p_buf && prev->coinbase_prefix && prev->coinbase_prefix_len > 0) {
+                memcpy(p_buf, prev->coinbase_prefix, prev->coinbase_prefix_len);
+            }
+            if (s_buf && prev->coinbase_suffix && prev->coinbase_suffix_len > 0) {
+                memcpy(s_buf, prev->coinbase_suffix, prev->coinbase_suffix_len);
+            }
+            mjob->target_id = conn->target_id;
+            memcpy(mjob->pool_target, conn->pool_target, 32);
+            mjob->clean_jobs = false;
+
+            conn->job_slot_idx = (slot + 1) % MINER_JOB_POOL_SIZE;
+            pthread_mutex_unlock(&s_local_conn_mutex);
+
+            bool is_active_pool = stratum_check_primary_handover(GLOBAL_STATE, pool_idx);
+            if (is_active_pool) {
+                conn->last_notified_slot = slot;
+                conn->has_notified_slot = true;
+                if (GLOBAL_STATE->create_jobs_task_handle) {
+                    xTaskNotify(GLOBAL_STATE->create_jobs_task_handle,
+                                POOL_encode_job_notification(pool_idx, slot),
+                                eSetValueWithOverwrite);
+                }
+            }
+            ESP_LOGI(TAG, "Retargeted Local Job %s (targetId: %" PRIu8 ", diff: %.2f)",
+                     mjob->job_id, mjob->target_id, pdiff);
         }
     }
     return ESP_OK;
@@ -711,14 +766,6 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
     }
     hex2bin(active_job->extranonce2, en2_bin, en2_len);
 
-    const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[active_job->pool_id];
-
-    // Dynamically construct payout output on the fly from active_job reward and pool config
-    uint8_t payout_buf[128];
-    size_t payout_len = build_miner_payout_output(pool, active_job->unallocated_reward_sats, payout_buf, sizeof(payout_buf));
-    size_t payout_count = (payout_len > 0) ? 1 : 0;
-
-    const char *graffiti = (pool && pool->graffiti) ? pool->graffiti : "";
     const miner_job_t *job_slot = NULL;
     for (size_t step = 0; step < MINER_JOB_POOL_SIZE; step++) {
         size_t idx = (conn->job_slot_idx + MINER_JOB_POOL_SIZE - 1 - step) % MINER_JOB_POOL_SIZE;
@@ -733,7 +780,31 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         ESP_LOGW(TAG, "Dropping share for job %" PRIu32 " (coinbase no longer reconstructible)", job_id);
         return -1;
     }
+
     size_t graffiti_len = job_slot->miner_graffiti_len;
+    const uint8_t *miner_graffiti = NULL;
+    if (graffiti_len > 0) {
+        if (!job_slot->coinbase_suffix ||
+            (size_t)job_slot->miner_graffiti_off + graffiti_len > job_slot->coinbase_suffix_len) {
+            pthread_mutex_unlock(&s_local_conn_mutex);
+            ESP_LOGW(TAG, "Dropping share for job %" PRIu32 " (invalid graffiti slice)", job_id);
+            return -1;
+        }
+        miner_graffiti = job_slot->coinbase_suffix + job_slot->miner_graffiti_off;
+    }
+
+    uint16_t payout_count = job_slot->miner_vout_count;
+    size_t payout_len = job_slot->miner_vouts_len;
+    const uint8_t *miner_vouts = NULL;
+    if (payout_count > 0 && payout_len > 0) {
+        if (!job_slot->coinbase_suffix ||
+            (size_t)job_slot->miner_vouts_off + payout_len > job_slot->coinbase_suffix_len) {
+            pthread_mutex_unlock(&s_local_conn_mutex);
+            ESP_LOGW(TAG, "Dropping share for job %" PRIu32 " (invalid payout slice)", job_id);
+            return -1;
+        }
+        miner_vouts = job_slot->coinbase_suffix + job_slot->miner_vouts_off;
+    }
 
     uint8_t miner_en[ASIC_JOB_EXTRANONCE2_SIZE + 32];
     size_t session_en_len = conn->session_extranonce_len;
@@ -761,10 +832,10 @@ int stratum_local_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *acti
         .version = rolled_version,
         .miner_extranonce = miner_en,
         .miner_extranonce_len = miner_en_len,
-        .miner_vout_count = (uint16_t)payout_count,
-        .miner_graffiti = (graffiti_len > 0) ? (const uint8_t *)graffiti : NULL,
+        .miner_vout_count = payout_count,
+        .miner_graffiti = miner_graffiti,
         .miner_graffiti_len = graffiti_len,
-        .miner_vouts = (payout_count > 0) ? payout_buf : NULL,
+        .miner_vouts = miner_vouts,
         .miner_vouts_len = payout_len,
         .coinbase_weight_need = coinbase_weight_need
     };
@@ -807,14 +878,19 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const 
 
     char stratum_url[256] = {0};
     char username[256] = {0};
+    SYSTEM_pool_config_lock();
     if (pool->url) strlcpy(stratum_url, pool->url, sizeof(stratum_url));
     if (pool->user) strlcpy(username, pool->user, sizeof(username));
     uint16_t port = pool->port;
     tls_mode tls = (tls_mode)pool->tls;
-
-    if (stratum_url[0] == '\0' || port == 0) return ESP_ERR_INVALID_ARG;
-
     char *cert_copy = (tls == CUSTOM_CRT && pool->cert) ? strdup(pool->cert) : NULL;
+    SYSTEM_pool_config_unlock();
+
+    if (stratum_url[0] == '\0' || port == 0) {
+        free(cert_copy);
+        return ESP_ERR_INVALID_ARG;
+    }
+
     if (tls == CUSTOM_CRT && (!cert_copy || cert_copy[0] == '\0')) {
         free(cert_copy);
         stratum_set_pool_error(GLOBAL_STATE, pool_idx, "No TLS cert");
@@ -916,13 +992,19 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const 
         goto cleanup;
     }
 
-    stratum_local_register_resp_t reg_resp;
+    stratum_local_register_resp_t reg_resp = {0};
     err = stratum_local_decode_register_response(rx_buf, rx_len, &reg_resp);
-    if (err != ESP_OK || reg_resp.status != STRATUM_LOCAL_REG_ACCEPTED) {
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to decode RegisterResponse: %s", esp_err_to_name(err));
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Reg decode error");
+        run_result = ESP_FAIL;
+        goto cleanup;
+    }
+    if (reg_resp.status != STRATUM_LOCAL_REG_ACCEPTED) {
         const char *reason = reg_resp.reject_reason[0] ? reg_resp.reject_reason : "Admission rejected";
         ESP_LOGE(TAG, "Registration rejected: status %u (%s)", reg_resp.status, reason);
         stratum_set_pool_error(GLOBAL_STATE, pool_idx,
-                               (err == ESP_OK && reg_resp.status == STRATUM_LOCAL_REG_UNAUTHORIZED)
+                               (reg_resp.status == STRATUM_LOCAL_REG_UNAUTHORIZED)
                                    ? "Unauthorized" : "Reg rejected");
         run_result = ESP_FAIL;
         goto cleanup;
@@ -972,19 +1054,20 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const 
             break;
         }
 
+        if (conn->last_job_time_us > 0 &&
+            (esp_timer_get_time() - conn->last_job_time_us) > STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US) {
+            ESP_LOGW(TAG, "Job watchdog timeout (no new jobs in 60s), reconnecting...");
+            stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Job timeout");
+            run_result = ESP_FAIL;
+            break;
+        }
+
         rx_len = 0;
         err = capnp_read_frame_dynamic(transport, &rx_buf, &rx_buf_cap, CAPNP_MAX_FRAME_SIZE, TRANSPORT_TIMEOUT_MS, &rx_len);
         if (err == ESP_ERR_TIMEOUT) {
             if (stratum_reconnect_requested()) {
                 ESP_LOGI(TAG, "Reconnect requested");
                 run_result = ESP_OK;
-                break;
-            }
-            if (conn->last_job_time_us > 0 &&
-                (esp_timer_get_time() - conn->last_job_time_us) > STRATUM_LOCAL_JOB_WATCHDOG_TIMEOUT_US) {
-                ESP_LOGW(TAG, "Job watchdog timeout (no new jobs in 60s), reconnecting...");
-                stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Job timeout");
-                run_result = ESP_FAIL;
                 break;
             }
             continue;
@@ -1005,9 +1088,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const 
         stratum_local_msg_type_t msg_type = stratum_local_get_msg_type(rx_buf, rx_len);
         switch (msg_type) {
             case STRATUM_LOCAL_MSG_MINING_JOB:
-                pthread_mutex_lock(&s_local_conn_mutex);
-                err = handle_mining_job(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len, STRATUM_LOCAL_JOB_EMIT_NEW);
-                pthread_mutex_unlock(&s_local_conn_mutex);
+                err = handle_mining_job(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len);
                 if (err != ESP_OK) run_result = err;
                 break;
 
@@ -1016,9 +1097,7 @@ esp_err_t stratum_local_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const 
                 break;
 
             case STRATUM_LOCAL_MSG_SET_TARGET:
-                pthread_mutex_lock(&s_local_conn_mutex);
                 err = handle_set_target(GLOBAL_STATE, conn, pool_idx, rx_buf, rx_len);
-                pthread_mutex_unlock(&s_local_conn_mutex);
                 if (err != ESP_OK) run_result = err;
                 break;
 
@@ -1041,24 +1120,6 @@ cleanup:
     return run_result;
 }
 
-bool stratum_local_apply_payout_update(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
-{
-    if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) return false;
-    pthread_mutex_lock(&s_local_conn_mutex);
-    stratum_local_conn_t *conn = s_local_conns[pool_idx];
-    if (!conn || !conn->registered || !conn->has_target || !conn->last_job_frame || conn->last_job_frame_len == 0) {
-        pthread_mutex_unlock(&s_local_conn_mutex);
-        return false;
-    }
-
-    ESP_LOGI(TAG, "Applying immediate payout update for active Stratum Local job on pool %u", pool_idx);
-    esp_err_t err = handle_mining_job(GLOBAL_STATE, conn, pool_idx,
-                                      conn->last_job_frame, conn->last_job_frame_len,
-                                      STRATUM_LOCAL_JOB_EMIT_PAYOUT_UPDATE);
-    pthread_mutex_unlock(&s_local_conn_mutex);
-    return (err == ESP_OK);
-}
-
 const stratum_driver_t g_stratum_local_driver = {
     .protocol = STRATUM_PROTOCOL_LOCAL,
     .name = "Stratum Local",
@@ -1066,5 +1127,4 @@ const stratum_driver_t g_stratum_local_driver = {
     .close_connection = stratum_local_close_connection,
     .abort_connection = stratum_local_abort_connection,
     .submit_share = stratum_local_submit_share,
-    .apply_payout_update = stratum_local_apply_payout_update,
 };

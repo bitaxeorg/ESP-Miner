@@ -176,6 +176,17 @@ export class PoolComponent implements OnInit {
       certControl?.updateValueAndValidity();
     });
     poolGroup.get('stratumTLS')?.updateValueAndValidity();
+
+    poolGroup.get('stratumProtocol')?.valueChanges.subscribe(protocol => {
+      if (protocol === 'SL' || protocol === 'SV2') {
+        const diffControl = poolGroup.get('stratumSuggestedDifficulty');
+        const val = diffControl?.value;
+        if (val === null || val === undefined || val === '') {
+          diffControl?.setValue(0);
+          diffControl?.updateValueAndValidity();
+        }
+      }
+    });
   }
 
   toggleCard(index: number) {
@@ -339,7 +350,8 @@ export class PoolComponent implements OnInit {
       { prefix: 'stratum-local+tls://', tlsMode: true, protocol: 'SL', defaultPort: 4332 },
       { prefix: 'stratum-local://', tlsMode: false, protocol: 'SL', defaultPort: 3332 },
       { prefix: 'stratum+tcp://', tlsMode: false, protocol: 'SV1', defaultPort: 3333 },
-      { prefix: 'stratum+tls://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 }
+      { prefix: 'stratum+tls://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 },
+      { prefix: 'stratum+ssl://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 }
     ] as const;
 
     const matched = prefixes.find(({ prefix }) => urlValue.toLowerCase().startsWith(prefix));

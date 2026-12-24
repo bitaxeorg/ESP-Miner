@@ -801,7 +801,7 @@ static bool validate_pool_json(const cJSON *pool_item, int i) {
     return true;
 }
 
-static pool_change_type_t update_pool_nvs(const cJSON *pool_item, int i, GlobalState *GLOBAL_STATE)
+static bool update_pool_nvs(const cJSON *pool_item, int i, GlobalState *GLOBAL_STATE)
 {
     cJSON *p_obj = cJSON_CreateObject();
     
@@ -860,9 +860,11 @@ static pool_change_type_t update_pool_nvs(const cJSON *pool_item, int i, GlobalS
     if (old_json_str) free(old_json_str);
 
     if (modified) {
-        return SYSTEM_load_pool_from_nvs(GLOBAL_STATE, i);
+        bool reconnect_required = false;
+        SYSTEM_load_pool_from_nvs(GLOBAL_STATE, i, &reconnect_required);
+        return reconnect_required;
     }
-    return POOL_CHANGE_NONE;
+    return false;
 }
 
 bool check_settings_and_update(const cJSON * const root, char **redirect_url, GlobalState * GLOBAL_STATE)
@@ -1067,7 +1069,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
             websocket_close_all_clients();
         }
 
-        pool_change_type_t pool_changes[MAX_POOLS] = {POOL_CHANGE_NONE};
+        bool pool_reconnect[MAX_POOLS] = {false};
         // Save pools array to NVS
         if (pools_item && cJSON_IsArray(pools_item)) {
             int size = cJSON_GetArraySize(pools_item);
@@ -1077,7 +1079,9 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 if (id_item && cJSON_IsNumber(id_item)) {
                     int idx = id_item->valueint;
                     if (idx >= 0 && idx < MAX_POOLS) {
-                        pool_changes[idx] = update_pool_nvs(pool_item, idx, GLOBAL_STATE);
+                        if (update_pool_nvs(pool_item, idx, GLOBAL_STATE)) {
+                            pool_reconnect[idx] = true;
+                        }
                     }
                 }
             }
@@ -1100,9 +1104,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 stratum_notify_pool_selection_changed(GLOBAL_STATE);
             } else {
                 for (int i = 0; i < MAX_POOLS; i++) {
-                    if (pool_changes[i] == POOL_CHANGE_LOCAL_INBAND) {
-                        stratum_notify_pool_payout_updated(GLOBAL_STATE, i);
-                    } else if (pool_changes[i] == POOL_CHANGE_RECONNECT) {
+                    if (pool_reconnect[i]) {
                         stratum_notify_pool_modified(GLOBAL_STATE, i);
                     }
                 }
@@ -1346,13 +1348,11 @@ static esp_err_t PUT_system_pool(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid pool configuration payload");
     }
 
-    pool_change_type_t change = update_pool_nvs(root, idx, GLOBAL_STATE);
+    bool reconnect_required = update_pool_nvs(root, idx, GLOBAL_STATE);
     cJSON_Delete(root);
 
     SYSTEM_reload_pool_config(GLOBAL_STATE);
-    if (change == POOL_CHANGE_LOCAL_INBAND) {
-        stratum_notify_pool_payout_updated(GLOBAL_STATE, idx);
-    } else if (change == POOL_CHANGE_RECONNECT) {
+    if (reconnect_required) {
         stratum_notify_pool_modified(GLOBAL_STATE, idx);
     }
 
@@ -1387,7 +1387,7 @@ static esp_err_t DELETE_system_pool(httpd_req_t *req)
     nvs_config_set_string_indexed(NVS_CONFIG_POOL, idx, "");
 
     // Reload in global state memory
-    SYSTEM_load_pool_from_nvs(GLOBAL_STATE, idx);
+    SYSTEM_load_pool_from_nvs(GLOBAL_STATE, idx, NULL);
     SYSTEM_reload_pool_config(GLOBAL_STATE);
 
     cJSON *resp = cJSON_CreateObject();

@@ -117,7 +117,7 @@ stratum_local_msg_type_t stratum_local_get_msg_type(const uint8_t *payload, size
     }
 
     const uint64_t *words = (const uint64_t *)payload;
-    size_t total_words = payload_len / 8;
+    size_t total_words = seg_words + 1;
 
     // Word 1: Root Struct Pointer (points to StratumMessage struct: data >= 1)
     size_t root_data_idx = 0;
@@ -430,7 +430,7 @@ esp_err_t stratum_local_decode_set_target(const uint8_t *payload, size_t payload
 size_t stratum_local_encode_register_request(const stratum_local_register_req_t *req,
                                              uint8_t *out_buf, size_t out_cap)
 {
-    if (!req || !out_buf || out_cap < 80 || ((uintptr_t)out_buf & 0x7) != 0) return 0;
+    if (!req || !out_buf || ((uintptr_t)out_buf & 0x7) != 0) return 0;
 
     const char *user = req->user_identity ? req->user_identity : "worker";
     const char *agent = req->user_agent ? req->user_agent : "ESP-Miner/2.0";

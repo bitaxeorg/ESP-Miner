@@ -240,17 +240,6 @@ bool capnp_append_text(uint64_t *words, size_t total_words, size_t ptr_idx,
 // --- Framing & Transport I/O ---
 
 /**
- * @brief Read an exact number of bytes from transport.
- *
- * @param transport ESP transport handle.
- * @param buf Output buffer.
- * @param len Exact length to read.
- * @param timeout_ms Timeout in milliseconds.
- * @return int Total bytes read, or -1 on error/timeout.
- */
-int capnp_read_exact(esp_transport_handle_t transport, uint8_t *buf, size_t len, int timeout_ms);
-
-/**
  * @brief Read a single-segment Cap'n Proto frame directly from transport.
  *
  * Reads the 8-byte stream header first and validates segmentCount == 1,

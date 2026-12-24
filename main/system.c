@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <pthread.h>
 #include <sys/time.h>
 #include "cJSON.h"
 
@@ -101,6 +102,11 @@ static void parse_pool_config_json(const char *json_str, PoolConfig *cfg, int in
         if (p != STRATUM_PROTOCOL_UNKNOWN) cfg->protocol = p;
     }
 
+    item = cJSON_GetObjectItem(root, "stratumTLS");
+    if (item && cJSON_IsNumber(item)) {
+        cfg->tls = item->valueint;
+    }
+
     item = cJSON_GetObjectItem(root, "stratumURL");
     if (item && cJSON_IsString(item)) {
         const char *u = item->valuestring;
@@ -108,6 +114,7 @@ static void parse_pool_config_json(const char *json_str, PoolConfig *cfg, int in
         const char *local_tcp = "stratum-local://";
         const char *s_tcp = "stratum+tcp://";
         const char *s_tls = "stratum+tls://";
+        const char *s_ssl = "stratum+ssl://";
         if (strncasecmp(u, local_tls, strlen(local_tls)) == 0) {
             u += strlen(local_tls);
             cfg->protocol = STRATUM_PROTOCOL_LOCAL;
@@ -120,6 +127,10 @@ static void parse_pool_config_json(const char *json_str, PoolConfig *cfg, int in
             cfg->protocol = STRATUM_PROTOCOL_V1;
         } else if (strncasecmp(u, s_tls, strlen(s_tls)) == 0) {
             u += strlen(s_tls);
+            cfg->protocol = STRATUM_PROTOCOL_V1;
+            if (cfg->tls == DISABLED) cfg->tls = BUNDLED_CRT;
+        } else if (strncasecmp(u, s_ssl, strlen(s_ssl)) == 0) {
+            u += strlen(s_ssl);
             cfg->protocol = STRATUM_PROTOCOL_V1;
             if (cfg->tls == DISABLED) cfg->tls = BUNDLED_CRT;
         }
@@ -159,11 +170,6 @@ static void parse_pool_config_json(const char *json_str, PoolConfig *cfg, int in
     item = cJSON_GetObjectItem(root, "stratumExtranonceSubscribe");
     if (item && (cJSON_IsBool(item) || cJSON_IsNumber(item))) {
         cfg->extranonce_subscribe = cJSON_IsTrue(item) || (cJSON_IsNumber(item) && item->valueint != 0);
-    }
-
-    item = cJSON_GetObjectItem(root, "stratumTLS");
-    if (item && cJSON_IsNumber(item)) {
-        cfg->tls = item->valueint;
     }
 
     item = cJSON_GetObjectItem(root, "stratumCert");
@@ -290,7 +296,7 @@ void SYSTEM_init_system(GlobalState * GLOBAL_STATE)
         module->pools[i].graffiti = NULL;
         module->pools[i].payout_address = NULL;
         POOL_reset_session(GLOBAL_STATE, i);
-        SYSTEM_load_pool_from_nvs(GLOBAL_STATE, i);
+        SYSTEM_load_pool_from_nvs(GLOBAL_STATE, i, NULL);
     }
 
     // load primary and secondary pool index selectors and fallback preference
@@ -514,10 +520,16 @@ void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_jo
 
     uint16_t pool_idx = (job->pool_id < MAX_POOLS) ? job->pool_id : 0;
     const PoolConfig *pool = &GLOBAL_STATE->SYSTEM_MODULE.pools[pool_idx];
-    const char *user = (job->type == JOB_TYPE_LOCAL) ? pool->payout_address : pool->user;
+    char user_buf[256] = {0};
+    SYSTEM_pool_config_lock();
+    const char *src_user = (job->type == JOB_TYPE_LOCAL) ? pool->payout_address : pool->user;
+    if (src_user) {
+        strlcpy(user_buf, src_user, sizeof(user_buf));
+    }
     bool decode_coinbase_tx = pool->decode_coinbase_tx;
+    SYSTEM_pool_config_unlock();
 
-    if (coinbase_process_miner_job(job, user, decode_coinbase_tx, result) != ESP_OK) {
+    if (coinbase_process_miner_job(job, user_buf, decode_coinbase_tx, result) != ESP_OK) {
         ESP_LOGW(TAG, "Failed to decode coinbase for job %s", job->job_id);
         SYSTEM_reset_coinbase_ui_state(GLOBAL_STATE);
         snprintf(GLOBAL_STATE->coinbase.scriptsig, sizeof(GLOBAL_STATE->coinbase.scriptsig), "[decode error]");
@@ -742,56 +754,36 @@ static inline bool pool_str_equal(const char *a, const char *b) {
     return strcmp(a ? a : "", b ? b : "") == 0;
 }
 
-static pool_change_type_t pool_config_classify_change(const PoolConfig *old_cfg, const PoolConfig *new_cfg)
+static bool pool_config_needs_reconnect(const PoolConfig *old_cfg, const PoolConfig *new_cfg)
 {
     if (!old_cfg || !new_cfg) {
-        return POOL_CHANGE_RECONNECT;
+        return true;
     }
 
     if (old_cfg->protocol != new_cfg->protocol ||
         old_cfg->port != new_cfg->port ||
         !pool_str_equal(old_cfg->url, new_cfg->url)) {
-        return POOL_CHANGE_RECONNECT;
+        return true;
     }
 
     switch (new_cfg->protocol) {
         case STRATUM_PROTOCOL_LOCAL:
-            if (old_cfg->tls != new_cfg->tls ||
-                old_cfg->difficulty != new_cfg->difficulty ||
-                old_cfg->extranonce_subscribe != new_cfg->extranonce_subscribe ||
-                !pool_str_equal(old_cfg->user, new_cfg->user) ||
-                !pool_str_equal(old_cfg->pass, new_cfg->pass) ||
-                !pool_str_equal(old_cfg->cert, new_cfg->cert)) {
-                return POOL_CHANGE_RECONNECT;
-            }
-            if (!pool_str_equal(old_cfg->payout_address, new_cfg->payout_address) ||
-                !pool_str_equal(old_cfg->graffiti, new_cfg->graffiti)) {
-                return POOL_CHANGE_LOCAL_INBAND;
-            }
-            return POOL_CHANGE_NONE;
-
         case STRATUM_PROTOCOL_V1:
-            if (old_cfg->tls != new_cfg->tls ||
-                old_cfg->difficulty != new_cfg->difficulty ||
-                old_cfg->extranonce_subscribe != new_cfg->extranonce_subscribe ||
-                !pool_str_equal(old_cfg->user, new_cfg->user) ||
-                !pool_str_equal(old_cfg->pass, new_cfg->pass) ||
-                !pool_str_equal(old_cfg->cert, new_cfg->cert)) {
-                return POOL_CHANGE_RECONNECT;
-            }
-            return POOL_CHANGE_NONE;
+            return old_cfg->tls != new_cfg->tls ||
+                   old_cfg->difficulty != new_cfg->difficulty ||
+                   old_cfg->extranonce_subscribe != new_cfg->extranonce_subscribe ||
+                   !pool_str_equal(old_cfg->user, new_cfg->user) ||
+                   !pool_str_equal(old_cfg->pass, new_cfg->pass) ||
+                   !pool_str_equal(old_cfg->cert, new_cfg->cert);
 
         case STRATUM_PROTOCOL_V2:
-            if (old_cfg->sv2_channel_type != new_cfg->sv2_channel_type ||
-                old_cfg->sv2_require_auth != new_cfg->sv2_require_auth ||
-                !pool_str_equal(old_cfg->user, new_cfg->user) ||
-                !pool_str_equal(old_cfg->sv2_authority_pubkey, new_cfg->sv2_authority_pubkey)) {
-                return POOL_CHANGE_RECONNECT;
-            }
-            return POOL_CHANGE_NONE;
+            return old_cfg->sv2_channel_type != new_cfg->sv2_channel_type ||
+                   old_cfg->sv2_require_auth != new_cfg->sv2_require_auth ||
+                   !pool_str_equal(old_cfg->user, new_cfg->user) ||
+                   !pool_str_equal(old_cfg->sv2_authority_pubkey, new_cfg->sv2_authority_pubkey);
 
         default:
-            return POOL_CHANGE_RECONNECT;
+            return true;
     }
 }
 
@@ -807,8 +799,21 @@ void SYSTEM_free_pool_config(PoolConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
 }
 
-pool_change_type_t SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i) {
-    if (i < 0 || i >= MAX_POOLS) return POOL_CHANGE_NONE;
+static pthread_mutex_t s_pool_config_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+void SYSTEM_pool_config_lock(void) {
+    pthread_mutex_lock(&s_pool_config_mutex);
+}
+
+void SYSTEM_pool_config_unlock(void) {
+    pthread_mutex_unlock(&s_pool_config_mutex);
+}
+
+void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i, bool *reconnect_required) {
+    if (reconnect_required) {
+        *reconnect_required = false;
+    }
+    if (i < 0 || i >= MAX_POOLS) return;
     
     PoolConfig *cfg = &GLOBAL_STATE->SYSTEM_MODULE.pools[i];
     PoolConfig new_cfg;
@@ -818,12 +823,14 @@ pool_change_type_t SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i) 
     parse_pool_config_json(json_str, &new_cfg, i);
     free(json_str);
 
-    pool_change_type_t change = pool_config_classify_change(cfg, &new_cfg);
+    SYSTEM_pool_config_lock();
+    if (reconnect_required) {
+        *reconnect_required = pool_config_needs_reconnect(cfg, &new_cfg);
+    }
 
     SYSTEM_free_pool_config(cfg);
     *cfg = new_cfg;
-
-    return change;
+    SYSTEM_pool_config_unlock();
 }
 
 void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE)

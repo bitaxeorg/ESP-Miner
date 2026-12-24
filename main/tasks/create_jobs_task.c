@@ -240,10 +240,11 @@ void create_jobs_task(void *pvParameters)
                 if (!same_job) {
                     job_scheduler_state.sw_versions_rolled = 0;
                     job_scheduler_state.extranonce_2 = 0;
-                } else if (job_scheduler_state.sw_versions_rolled != 0 &&
-                           miner_job_is_rollable(new_work)) {
+                } else if (job_scheduler_state.sw_versions_rolled != 0) {
                     job_scheduler_state.sw_versions_rolled = 0;
-                    job_scheduler_state.extranonce_2++;
+                    if (miner_job_is_rollable(new_work)) {
+                        job_scheduler_state.extranonce_2++;
+                    }
                 }
                 job_scheduler_state.need_build = true;
                 job_scheduler_state.exhausted = false;
