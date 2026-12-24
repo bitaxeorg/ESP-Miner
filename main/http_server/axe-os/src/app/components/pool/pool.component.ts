@@ -354,10 +354,20 @@ export class PoolComponent implements OnInit {
       { prefix: 'stratum+ssl://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 }
     ] as const;
 
+    const prevProtocol = protoControl?.value;
+    const prevTls = Number(tlsControl.value || 0);
+    const prevDefaultPort = prevProtocol === 'SL' ? (prevTls > 0 ? 4332 : 3332) : 3333;
+
     const matched = prefixes.find(({ prefix }) => urlValue.toLowerCase().startsWith(prefix));
     if (matched) {
       urlValue = urlValue.slice(matched.prefix.length);
-      tlsControl.setValue(+matched.tlsMode);
+      if (matched.tlsMode) {
+        if (prevTls === 0) {
+          tlsControl.setValue(1);
+        }
+      } else {
+        tlsControl.setValue(0);
+      }
       if (protoControl && matched.protocol) {
         protoControl.setValue(matched.protocol);
       }
@@ -367,7 +377,7 @@ export class PoolComponent implements OnInit {
 
     if (port !== undefined) {
       portControl.setValue(port);
-    } else if (matched && matched.defaultPort && (!portControl.value || portControl.value === 3333 || portControl.value === 3332 || portControl.value === 4332)) {
+    } else if (matched && matched.defaultPort && (!portControl.value || Number(portControl.value) === prevDefaultPort)) {
       portControl.setValue(matched.defaultPort);
     }
     urlControl.setValue(cleanUrl);

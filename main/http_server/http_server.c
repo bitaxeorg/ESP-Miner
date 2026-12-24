@@ -39,6 +39,7 @@
 #include "display.h"
 #include "http_server.h"
 #include "embedded_web_ui.h"
+#include "coinbase_decoder.h"
 #include "sv2_protocol.h"
 #include "tasks/stratum_task.h"
 #include "websocket.h"
@@ -740,63 +741,105 @@ static void add_bool_field_default(cJSON *obj, const cJSON *pool_item, const cha
     cJSON_AddBoolToObject(obj, field, item ? (cJSON_IsTrue(item) || (cJSON_IsNumber(item) && item->valueint != 0)) : default_val);
 }
 
-static bool validate_pool_json(const cJSON *pool_item, int i) {
+static bool validate_pool_json(const cJSON *pool_item, int i, const char **err_msg) {
     if (!cJSON_IsObject(pool_item)) {
         ESP_LOGW(TAG, "Pool index %d is not an object", i);
+        if (err_msg) *err_msg = "Invalid pool configuration payload";
         return false;
     }
 
     cJSON *url = cJSON_GetObjectItem(pool_item, "stratumURL");
     if (!url || !cJSON_IsString(url) || strlen(url->valuestring) == 0) {
         ESP_LOGW(TAG, "Pool %d: stratumURL is required and cannot be empty", i);
+        if (err_msg) *err_msg = "Pool URL is required";
         return false;
     }
 
     cJSON *port = cJSON_GetObjectItem(pool_item, "stratumPort");
     if (!port || !cJSON_IsNumber(port)) {
         ESP_LOGW(TAG, "Pool %d: stratumPort is required", i);
+        if (err_msg) *err_msg = "Pool port is required";
         return false;
     }
 
     cJSON *user = cJSON_GetObjectItem(pool_item, "stratumUser");
     if (!user || !cJSON_IsString(user) || strlen(user->valuestring) == 0) {
         ESP_LOGW(TAG, "Pool %d: stratumUser is required and cannot be empty", i);
+        if (err_msg) *err_msg = "Pool user is required";
         return false;
     }
 
     cJSON *proto = cJSON_GetObjectItem(pool_item, "stratumProtocol");
+    stratum_protocol_t parsed_proto = STRATUM_PROTOCOL_V1;
     if (proto) {
-        if (!validate_string_field(proto, "stratumProtocol", 255, i)) return false;
-        if (stratum_protocol_from_string(proto->valuestring) == STRATUM_PROTOCOL_UNKNOWN) {
+        if (!validate_string_field(proto, "stratumProtocol", 255, i)) {
+            if (err_msg) *err_msg = "Invalid stratum protocol";
+            return false;
+        }
+        parsed_proto = stratum_protocol_from_string(proto->valuestring);
+        if (parsed_proto == STRATUM_PROTOCOL_UNKNOWN) {
             ESP_LOGW(TAG, "Pool %d: invalid stratumProtocol: '%s'", i, proto->valuestring);
+            if (err_msg) *err_msg = "Invalid stratum protocol";
             return false;
         }
     }
 
-    if (!validate_string_field(url, "stratumURL", 255, i)) return false;
-    if (!validate_number_range(port, "stratumPort", 1, 65535, i)) return false;
-    if (!validate_string_field(user, "stratumUser", 255, i)) return false;
+    if (!validate_string_field(url, "stratumURL", 255, i)) {
+        if (err_msg) *err_msg = "Pool URL exceeds 255 bytes";
+        return false;
+    }
+    if (!validate_number_range(port, "stratumPort", 1, 65535, i)) {
+        if (err_msg) *err_msg = "Invalid pool port";
+        return false;
+    }
+    if (!validate_string_field(user, "stratumUser", 255, i)) {
+        if (err_msg) *err_msg = "Pool user exceeds 255 bytes";
+        return false;
+    }
     if (!validate_string_field(cJSON_GetObjectItem(pool_item, "stratumPassword"), "stratumPassword", 255, i)) return false;
     if (!validate_number_range(cJSON_GetObjectItem(pool_item, "stratumSuggestedDifficulty"), "stratumSuggestedDifficulty", 0, 1e18, i)) return false;
     if (!validate_bool_or_num(cJSON_GetObjectItem(pool_item, "stratumExtranonceSubscribe"), "stratumExtranonceSubscribe", i)) return false;
     if (!validate_number_range(cJSON_GetObjectItem(pool_item, "stratumTLS"), "stratumTLS", 0, 2, i)) return false;
-    if (!validate_string_field(cJSON_GetObjectItem(pool_item, "stratumCert"), "stratumCert", 3000, i)) return false;
+    if (!validate_string_field(cJSON_GetObjectItem(pool_item, "stratumCert"), "stratumCert", 3000, i)) {
+        if (err_msg) *err_msg = "TLS certificate exceeds 3000 bytes";
+        return false;
+    }
     if (!validate_bool_or_num(cJSON_GetObjectItem(pool_item, "stratumDecodeCoinbase"), "stratumDecodeCoinbase", i)) return false;
     if (!validate_bool_or_num(cJSON_GetObjectItem(pool_item, "stratumShareWarning"), "stratumShareWarning", i)) return false;
 
     cJSON *v2chan = cJSON_GetObjectItem(pool_item, "stratumV2ChannelType");
     if (v2chan) {
-        if (!validate_string_field(v2chan, "stratumV2ChannelType", 255, i)) return false;
+        if (!validate_string_field(v2chan, "stratumV2ChannelType", 255, i)) {
+            if (err_msg) *err_msg = "Invalid SV2 channel type";
+            return false;
+        }
         if (sv2_channel_type_from_string(v2chan->valuestring) == SV2_CHANNEL_UNKNOWN) {
             ESP_LOGW(TAG, "Pool %d: invalid stratumV2ChannelType: '%s'", i, v2chan->valuestring);
+            if (err_msg) *err_msg = "Invalid SV2 channel type";
             return false;
         }
     }
 
     if (!validate_string_field(cJSON_GetObjectItem(pool_item, "stratumV2AuthorityPubkey"), "stratumV2AuthorityPubkey", 128, i)) return false;
     if (!validate_bool_or_num(cJSON_GetObjectItem(pool_item, "stratumV2RequireAuth"), "stratumV2RequireAuth", i)) return false;
-    if (!validate_string_field(cJSON_GetObjectItem(pool_item, "graffiti"), "graffiti", 100, i)) return false;
-    if (!validate_string_field(cJSON_GetObjectItem(pool_item, "payoutAddress"), "payoutAddress", 128, i)) return false;
+    if (!validate_string_field(cJSON_GetObjectItem(pool_item, "graffiti"), "graffiti", 100, i)) {
+        if (err_msg) *err_msg = "Graffiti exceeds 100 bytes";
+        return false;
+    }
+    cJSON *payout_item = cJSON_GetObjectItem(pool_item, "payoutAddress");
+    if (!validate_string_field(payout_item, "payoutAddress", 128, i)) {
+        if (err_msg) *err_msg = "Invalid payout address";
+        return false;
+    }
+    if (payout_item && cJSON_IsString(payout_item) && payout_item->valuestring[0] != '\0' &&
+        parsed_proto == STRATUM_PROTOCOL_LOCAL) {
+        uint8_t script[MAX_SCRIPTPUBKEY_LEN];
+        if (coinbase_address_to_scriptpubkey(payout_item->valuestring, script, sizeof(script)) == 0) {
+            ESP_LOGW(TAG, "Pool %d: payoutAddress is not a valid address", i);
+            if (err_msg) *err_msg = "Invalid payout address";
+            return false;
+        }
+    }
 
     return true;
 }
@@ -867,7 +910,7 @@ static bool update_pool_nvs(const cJSON *pool_item, int i, GlobalState *GLOBAL_S
     return false;
 }
 
-bool check_settings_and_update(const cJSON * const root, char **redirect_url, GlobalState * GLOBAL_STATE)
+bool check_settings_and_update(const cJSON * const root, char **redirect_url, GlobalState * GLOBAL_STATE, const char **err_msg)
 {
     bool result = true;
     char *old_hostname = NULL;
@@ -987,7 +1030,7 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                     result = false;
                     break;
                 }
-                if (!validate_pool_json(pool_item, idx)) {
+                if (!validate_pool_json(pool_item, idx, err_msg)) {
                     result = false;
                     break;
                 }
@@ -1184,12 +1227,13 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
     free(current_hostname);
 
     char *redirect_url = NULL;
-    if (!check_settings_and_update(root, &redirect_url, GLOBAL_STATE)) {
+    const char *err_msg = NULL;
+    if (!check_settings_and_update(root, &redirect_url, GLOBAL_STATE, &err_msg)) {
         cJSON_Delete(root);
         if (redirect_url) {
             free(redirect_url);
         }
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Wrong API input");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_msg ? err_msg : "Wrong API input");
         return ESP_OK;
     }
 
@@ -1343,9 +1387,10 @@ static esp_err_t PUT_system_pool(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
     }
 
-    if (!validate_pool_json(root, idx)) {
+    const char *err_msg = NULL;
+    if (!validate_pool_json(root, idx, &err_msg)) {
         cJSON_Delete(root);
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid pool configuration payload");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_msg ? err_msg : "Invalid pool configuration payload");
     }
 
     bool reconnect_required = update_pool_nvs(root, idx, GLOBAL_STATE);

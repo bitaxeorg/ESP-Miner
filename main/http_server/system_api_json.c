@@ -216,6 +216,7 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_uint(doc, root, "secondaryPoolIndex", sec_idx);
     yyjson_mut_obj_add_int(doc, root, "useFallbackStratum", g->SYSTEM_MODULE.use_fallback_stratum ? 1 : 0);
 
+    SYSTEM_pool_config_lock();
     yyjson_mut_val *pools_arr = yyjson_mut_obj_add_arr(doc, root, "pools");
     for (int i = 0; i < MAX_POOLS; i++) {
         PoolConfig *p = &g->SYSTEM_MODULE.pools[i];
@@ -276,6 +277,7 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_str(doc, root, "fallbackStratumV2ChannelType", sv2_channel_type_to_string(sec_pool->sv2_channel_type));
     yyjson_mut_obj_add_strcpy(doc, root, "fallbackGraffiti", sec_pool->graffiti ? sec_pool->graffiti : "");
     yyjson_mut_obj_add_strcpy(doc, root, "fallbackPayoutAddress", sec_pool->payout_address ? sec_pool->payout_address : "");
+    SYSTEM_pool_config_unlock();
 
     // User Preferences
     yyjson_mut_obj_add_int(doc, root, "otaButtonRequired", nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED) ? 1 : 0);

@@ -699,7 +699,7 @@ static esp_err_t handle_set_target(GlobalState *GLOBAL_STATE, stratum_local_conn
             if (!miner_job_resize_coinbase_suffix(mjob, prev->coinbase_suffix_len)) {
                 pthread_mutex_unlock(&s_local_conn_mutex);
                 ESP_LOGE(TAG, "Failed to resize coinbase suffix to %" PRIu32 " bytes on retarget", prev->coinbase_suffix_len);
-                return ESP_OK;
+                return ESP_ERR_NO_MEM;
             }
 
             uint8_t *p_buf = mjob->coinbase_prefix;
