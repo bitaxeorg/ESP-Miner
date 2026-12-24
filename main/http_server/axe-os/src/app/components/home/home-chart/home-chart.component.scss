@@ -1,0 +1,26 @@
+:host {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+form {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+
+    app-chart {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+
+        ::ng-deep > div {
+            flex: 1;
+            min-height: 0;
+            position: relative;
+        }
+    }
+}

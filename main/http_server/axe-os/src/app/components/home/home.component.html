@@ -216,22 +216,7 @@
       <div class="grid-stack-item-content">
         @if (!info.power_fault) {
           <div class="card">
-            <form [formGroup]="form">
-              <div class="flex flex-nowrap justify-between mb-3">
-                <app-dropdown
-                  formControlName="chartY1Unit"
-                  [options]="chartUnitGroups"
-                  class="w-48 text-sm">
-                </app-dropdown>
-                <app-dropdown
-                  formControlName="chartY2Unit"
-                  [options]="chartUnitGroups"
-                  class="w-48 text-sm">
-                </app-dropdown>
-              </div>
-
-              <app-chart #chart id="chart" [data]="chartData" [options]="chartOptions"></app-chart>
-            </form>
+            <app-home-chart #homeChart></app-home-chart>
           </div>
         }
       </div>
