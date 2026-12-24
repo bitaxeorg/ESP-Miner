@@ -11,6 +11,7 @@ static asic_job_t make_job(mining_job_source_t source_type)
 {
     asic_job_t job = (asic_job_t) {
         .version = 0x20000004, .version_mask = 0x1fffe000,
+        .hw_version_mask = 0x1fffe000,
         .ntime = 0x64658bd8, .nbits = 0x1705dd01,
         .starting_nonce = 0x12345678, .pool_id = UINT8_MAX,
         .source_type = source_type,
