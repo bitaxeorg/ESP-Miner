@@ -81,6 +81,7 @@ INCLUDE_DIRS
 
 REQUIRES
     "asic"
+    "freq_governor"
     "connect"
     "dns_server"
     "mining_job"
