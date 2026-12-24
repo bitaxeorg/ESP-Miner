@@ -115,24 +115,23 @@ void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
     }
 }
 
-void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask)
+void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t hw_version_mask)
 {
-    uint32_t hw_mask = mask & GLOBAL_STATE->DEVICE_CONFIG.family.asic.hw_version_mask;
     switch (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id) {
         case BM1397:
-            BM1397_set_version_mask(hw_mask);
+            BM1397_set_version_mask(hw_version_mask);
             break;
         case BM1366:
-            BM1366_set_version_mask(hw_mask);
+            BM1366_set_version_mask(hw_version_mask);
             break;
         case BM1368:
-            BM1368_set_version_mask(hw_mask);
+            BM1368_set_version_mask(hw_version_mask);
             break;
         case BM1370:
-            BM1370_set_version_mask(hw_mask);
+            BM1370_set_version_mask(hw_version_mask);
             break;
         case BM1373:
-            BM1373_set_version_mask(hw_mask);
+            BM1373_set_version_mask(hw_version_mask);
             break;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set version mask", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
@@ -214,14 +213,13 @@ static bool asic_apply_nonce_space(GlobalState * GLOBAL_STATE)
     return true;
 }
 
-float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t version_mask)
+float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t hw_version_mask)
 {
     const AsicConfig *asic = &GLOBAL_STATE->DEVICE_CONFIG.family.asic;
     int asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
 
-    uint32_t hw_bits = version_mask & asic->hw_version_mask;
     uint8_t midstates = (asic->packet_midstates > 0) ? asic->packet_midstates : 1;
-    uint64_t versions_per_packet = (uint64_t)midstates << __builtin_popcount(hw_bits);
+    uint64_t versions_per_packet = (uint64_t)midstates << __builtin_popcount(hw_version_mask);
 
     if (asic->id != BM1397 && s_active_hcn > 0) {
         return calculate_bm_hcn_timeout_ms(s_active_hcn, asic->small_core_count, asic->core_count, versions_per_packet, 0.95f);

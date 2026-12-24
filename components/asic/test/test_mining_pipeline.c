@@ -136,11 +136,11 @@ TEST_CASE("SV1 notify produces expected Bitmain job fields",
         events, sizeof(events) / sizeof(events[0]), &result);
     TEST_ASSERT_EQUAL_UINT32(1, result.job_count);
     TEST_ASSERT_EQUAL_UINT32(1, result.version_mask_count);
-    TEST_ASSERT_EQUAL_HEX32(BIP320_VERSION_ROLLING_MASK,
-                            result.version_masks[0]);
+    TEST_ASSERT_EQUAL_HEX32(0, result.version_masks[0]);
     TEST_ASSERT_EQUAL_UINT32(1, result.coinbase_decode_count);
     asic_job_t *asic_job = result.jobs[0];
     TEST_ASSERT_NOT_NULL(asic_job);
+    TEST_ASSERT_EQUAL_HEX32(0, asic_job->hw_version_mask);
 
     assert_bitmain_job_fields(
         asic_job, 0x20000004, JOB_TYPE_V1, 3, 2048.0,
@@ -268,9 +268,13 @@ TEST_CASE("SV2 standard messages produce expected Bitmain job fields",
         sizeof(hardware_events) / sizeof(hardware_events[0]), &result);
     TEST_ASSERT_EQUAL_UINT32(1, result.job_count);
     TEST_ASSERT_EQUAL_UINT32(1, result.version_mask_count);
+    TEST_ASSERT_EQUAL_HEX32(BIP320_VERSION_ROLLING_MASK,
+                            result.version_masks[0]);
     TEST_ASSERT_EQUAL_UINT32(1, result.coinbase_decode_count);
     asic_job_t *asic_job = result.jobs[0];
     TEST_ASSERT_NOT_NULL(asic_job);
+    TEST_ASSERT_EQUAL_HEX32(BIP320_VERSION_ROLLING_MASK,
+                            asic_job->hw_version_mask);
 
     assert_bitmain_job_fields(
         asic_job, 0x20000004, JOB_TYPE_SV2_STANDARD, 3, 2048.0,
@@ -499,7 +503,9 @@ TEST_CASE("job task harness preserves idle and staged work behavior",
     TEST_ASSERT_EQUAL_UINT32(portMAX_DELAY, result.wait_ticks[2]);
     TEST_ASSERT_EQUAL_UINT32(1, result.job_count);
     TEST_ASSERT_EQUAL_UINT32(1, result.coinbase_decode_count);
-    TEST_ASSERT_EQUAL_UINT32(0, result.version_mask_count);
+    TEST_ASSERT_EQUAL_UINT32(1, result.version_mask_count);
+    TEST_ASSERT_EQUAL_HEX32(0, result.version_masks[0]);
+    TEST_ASSERT_EQUAL_HEX32(0, result.jobs[0]->hw_version_mask);
     TEST_ASSERT_EQUAL_UINT8(5, result.active_job_slot);
     TEST_ASSERT_EQUAL_STRING("staged", result.jobs[0]->job_id);
     job_pipeline_harness_result_free(&result);
