@@ -176,6 +176,25 @@ const lv_font_t ui_font_DigitalNumbers28 = {0};
 const lv_font_t ui_font_OpenSansBold13 = {0};
 const lv_font_t ui_font_OpenSansBold14 = {0};
 const lv_font_t ui_font_AngelWish40 = {0};
+const lv_font_t lv_font_nix8810_m15 = {0};
+const lv_font_t lv_font_portfolio_6x8 = {0};
+
+static char * headless_get_string_indexed(NvsConfigKey key, int index)
+{
+    (void)key;
+    (void)index;
+    return strdup("");
+}
+
+static esp_err_t headless_display_config_format_string(GlobalState * gs, const char * input, char * output, size_t max_len)
+{
+    (void)gs;
+    (void)input;
+    if (output && max_len > 0) {
+        output[0] = '\0';
+    }
+    return ESP_OK;
+}
 
 #define ota_security_unlock_from_button headless_unlock_from_button
 #define ota_security_lock headless_lock
@@ -200,12 +219,16 @@ const lv_font_t ui_font_AngelWish40 = {0};
 #include "../../main/display.c"
 #undef TAG
 #define nvs_config_get_i32 headless_get_i32
+#define nvs_config_get_string_indexed headless_get_string_indexed
+#define display_config_format_string headless_display_config_format_string
 #define get_wifi_current_rssi headless_get_rssi
 #define POOL_get_active_session headless_active_session
 #define TAG headless_screen_tag
 #include "../../main/screen.c"
 #undef TAG
 #undef POOL_get_active_session
+#undef display_config_format_string
+#undef nvs_config_get_string_indexed
 #define gpio_config headless_gpio_config
 #define gpio_isr_handler_add headless_add_gpio_handler
 #define TAG headless_input_tag
@@ -325,7 +348,7 @@ TEST_CASE("BOOT unlock remains responsive after display power-on fails", "[ota_s
 static void press_boot_while_screen_start_waits(void)
 {
     TEST_ASSERT_EQUAL_INT(0, lock_depth);
-    TEST_ASSERT_NULL(screens[SCR_URLS]);
+    TEST_ASSERT_NULL(screens[SCR_WELCOME]);
     TEST_ASSERT_NULL(GLOBAL_STATE);
     press_boot();
     TEST_ASSERT_TRUE(headless_is_update_allowed());
@@ -337,13 +360,13 @@ TEST_CASE("BOOT unlock works before screen startup acquires the LVGL lock", "[ot
     TEST_ASSERT_TRUE(fixture.SYSTEM_MODULE.is_screen_active);
     before_lock = press_boot_while_screen_start_waits;
     TEST_ASSERT_EQUAL(ESP_OK, screen_start(&fixture));
-    TEST_ASSERT_NOT_NULL(screens[SCR_URLS]);
+    TEST_ASSERT_NOT_NULL(screens[SCR_WELCOME]);
     TEST_ASSERT_TRUE(headless_is_update_allowed());
 
     headless_time_us += 5000000;
-    lv_screen_load(screens[SCR_URLS]);
+    lv_screen_load(screens[SCR_WELCOME]);
     press_boot();
     TEST_ASSERT_EQUAL_UINT32(120, headless_remaining_seconds());
-    TEST_ASSERT_EQUAL_INT(delays_ms[SCR_STATS], current_screen_delay_ms);
+    TEST_ASSERT_EQUAL_INT(delays_ms[SCR_OSMU_LOGO], current_screen_delay_ms);
     end_fixture();
 }
