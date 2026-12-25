@@ -7,6 +7,17 @@
   }
   <div class="layout-main-container">
     <div class="layout-main">
+      @if (!isAPMode) {
+        @if (connectionError$ | async; as connectionError) {
+          @if (connectionError.duration > 0) {
+            <div class="flex items-center justify-center gap-2 p-4 rounded-lg border w-full mb-3 text-center"
+              style="background-color: var(--color-message-error-bg); color: var(--color-message-error-text); border-color: var(--color-message-error-border);">
+              <i class="pi pi-times-circle"></i>
+              <span>Unable to reach the device for {{ connectionError.duration | dateAgo : { strict: true } }}</span>
+            </div>
+          }
+        }
+      }
       <router-outlet></router-outlet>
     </div>
     <app-footer></app-footer>

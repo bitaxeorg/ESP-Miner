@@ -1,11 +1,16 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, Observable, Subject, EMPTY, timer, merge, fromEvent, defer, race } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, EMPTY, of, timer, merge, fromEvent, defer, race } from 'rxjs';
 import { catchError, retry, share, tap, switchMap, startWith, scan, shareReplay, map, timeout, bufferTime, filter, distinctUntilChanged, exhaustMap, take } from 'rxjs/operators';
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
 import { SystemInfo as ISystemInfo } from 'src/app/generated/models';
 import { SystemApiService } from './system.service';
 import { AuthService } from './auth.service';
 import { environment } from 'src/environments/environment';
+
+export interface IConnectionError {
+  duration: number;
+  startTime: number | null;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -17,6 +22,7 @@ export class LiveDataService {
   // Connection diagnostics, read only by the close log below.
   private openedAt = 0;
   private lastMessageAt = 0;
+  private lastContactAt = 0;
 
   // Shared info stream for the whole app
   public readonly info$: Observable<ISystemInfo>;
@@ -24,6 +30,27 @@ export class LiveDataService {
   // Connection status for the UI
   private connectedSubject = new BehaviorSubject<boolean>(false);
   public connected$ = this.connectedSubject.asObservable();
+
+  private static readonly DISCONNECT_GRACE_SECONDS = 5;
+
+  private disconnectedSinceSubject = new BehaviorSubject<number | null>(null);
+  public readonly connectionError$: Observable<IConnectionError> = this.disconnectedSinceSubject.pipe(
+    switchMap(startTime => {
+      if (startTime === null) {
+        return of({ duration: 0, startTime: null });
+      }
+      return timer(0, 1000).pipe(
+        map(() => {
+          const elapsed = Math.floor((Date.now() - startTime) / 1000);
+          return elapsed >= LiveDataService.DISCONNECT_GRACE_SECONDS
+            ? { duration: elapsed, startTime }
+            : { duration: 0, startTime: null };
+        })
+      );
+    }),
+    distinctUntilChanged((a, b) => a.duration === b.duration && a.startTime === b.startTime),
+    shareReplay(1)
+  );
 
   // Persistent rolling sparkline history across tabs (last 30 samples per domain)
   public domainHistory: number[][][] = [];
@@ -50,11 +77,14 @@ export class LiveDataService {
             if (this.connectedSubject.value && state === 'visible') return EMPTY;
             return this.systemService.getInfo().pipe(
               tap(() => {
-                if (!this.connectedSubject.value) {
-                  this.connectedSubject.next(true);
-                }
+                this.markConnected();
               }),
-              catchError(() => EMPTY)
+              catchError(err => {
+                if (err?.status !== 401) {
+                  this.markDisconnected();
+                }
+                return EMPTY;
+              })
             );
           })
         );
@@ -74,8 +104,12 @@ export class LiveDataService {
     );
 
     const initialInfo$ = this.systemService.getInfo().pipe(
+      tap(() => this.markConnected()),
       catchError(err => {
-        console.error('Initial info fetch failed', err);
+        if (err?.status !== 401) {
+          console.error('Initial info fetch failed', err);
+          this.markDisconnected();
+        }
         return EMPTY;
       })
     );
@@ -115,6 +149,28 @@ export class LiveDataService {
     }
   }
 
+  private markConnected(): void {
+    this.lastContactAt = Date.now();
+    if (!this.connectedSubject.value) {
+      this.connectedSubject.next(true);
+    }
+    if (this.disconnectedSinceSubject.value !== null) {
+      this.disconnectedSinceSubject.next(null);
+    }
+  }
+
+  private markDisconnected(): void {
+    if (environment.mock) {
+      return;
+    }
+    if (this.connectedSubject.value) {
+      this.connectedSubject.next(false);
+    }
+    if (this.disconnectedSinceSubject.value === null) {
+      this.disconnectedSinceSubject.next(this.lastContactAt || Date.now());
+    }
+  }
+
   private connect(): Observable<any> {
     if (environment.mock || this.socket$ || !window.location.host) {
       return EMPTY;
@@ -136,7 +192,7 @@ export class LiveDataService {
             this.openedAt = Date.now();
             this.lastMessageAt = 0;
             console.log('Live WebSocket connected');
-            this.connectedSubject.next(true);
+            this.markConnected();
           }
         },
         closeObserver: {
@@ -146,7 +202,7 @@ export class LiveDataService {
               ` afterMs=${this.openedAt ? Date.now() - this.openedAt : -1}` +
               ` lastMsgAgoMs=${this.lastMessageAt ? Date.now() - this.lastMessageAt : -1})`
             );
-            this.connectedSubject.next(false);
+            this.markDisconnected();
             this.socket$ = null;
           }
         }
@@ -155,10 +211,17 @@ export class LiveDataService {
       return this.socket$;
     }).pipe(
       timeout(10000),
-      tap(msg => {
-        this.lastMessageAt = Date.now();
-        if (msg.event === 'update' && msg.data) {
-          this.updates$.next(msg.data);
+      tap({
+        next: msg => {
+          this.lastMessageAt = Date.now();
+          this.markConnected();
+          if (msg.event === 'update' && msg.data) {
+            this.updates$.next(msg.data);
+          }
+        },
+        error: () => {
+          this.markDisconnected();
+          this.socket$ = null;
         }
       }),
       retry({
