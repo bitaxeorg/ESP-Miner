@@ -19,6 +19,7 @@ typedef enum {
 typedef struct asic_job {
     uint32_t version;
     uint32_t version_mask;
+    uint32_t hw_version_mask;
     uint8_t prev_hash[32];
     uint8_t merkle_root[32];
     uint32_t ntime;
