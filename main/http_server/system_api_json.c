@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <inttypes.h>
 #include <string.h>
 #include <math.h>
 #include "esp_partition.h"
@@ -20,6 +21,22 @@
 #include "asic.h"
 #include "asic_common.h"
 #include "yyjson_utils.h"
+
+static const char *format_pool_network(uint32_t magic, char *buf, size_t buf_size)
+{
+    switch (magic) {
+        case 0:           return "";
+        case 0xd9b4bef9U: return "mainnet";
+        case 0x0709110bU: return "testnet3";
+        case 0x283f161cU: return "testnet4";
+        case 0x45564946U: return "testnet5";
+        case 0x40cf030aU: return "signet";
+        case 0xdab5bffaU: return "regtest";
+        default:
+            snprintf(buf, buf_size, "0x%08" PRIx32, magic);
+            return buf;
+    }
+}
 
 static const char *get_reset_reason_str(esp_reset_reason_t reason)
 {
@@ -190,19 +207,23 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
         : "";
     yyjson_mut_obj_add_strcpy(doc, root, "primaryPoolError", prim_err);
     yyjson_mut_obj_add_strcpy(doc, root, "poolBanner", session ? session->pool_banner : "");
+    char network_buf[16];
+    yyjson_mut_obj_add_strcpy(doc, root, "poolNetwork",
+                              format_pool_network(session ? session->network_magic : 0, network_buf, sizeof(network_buf)));
     yyjson_mut_obj_add_int(doc, root, "isUsingFallbackStratum", g->SYSTEM_MODULE.is_using_fallback ? 1 : 0);
     
     yyjson_mut_obj_add_uint(doc, root, "primaryPoolIndex", prim_idx);
     yyjson_mut_obj_add_uint(doc, root, "secondaryPoolIndex", sec_idx);
     yyjson_mut_obj_add_int(doc, root, "useFallbackStratum", g->SYSTEM_MODULE.use_fallback_stratum ? 1 : 0);
 
+    SYSTEM_pool_config_lock();
     yyjson_mut_val *pools_arr = yyjson_mut_obj_add_arr(doc, root, "pools");
     for (int i = 0; i < MAX_POOLS; i++) {
         PoolConfig *p = &g->SYSTEM_MODULE.pools[i];
         if (p->url && strlen(p->url) > 0) {
             yyjson_mut_val *p_obj = yyjson_mut_arr_add_obj(doc, pools_arr);
             yyjson_mut_obj_add_uint(doc, p_obj, "id", i);
-            yyjson_mut_obj_add_str(doc, p_obj, "stratumProtocol", p->protocol == STRATUM_PROTOCOL_V2 ? STRATUM_V2 : STRATUM_V1);
+            yyjson_mut_obj_add_str(doc, p_obj, "stratumProtocol", stratum_protocol_to_string(p->protocol));
             yyjson_mut_obj_add_strcpy(doc, p_obj, "stratumURL", p->url);
             yyjson_mut_obj_add_uint(doc, p_obj, "stratumPort", p->port);
             yyjson_mut_obj_add_strcpy(doc, p_obj, "stratumUser", p->user ? p->user : "");
@@ -218,6 +239,8 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
             yyjson_mut_obj_add_str(doc, p_obj, "stratumV2ChannelType", sv2_channel_type_to_string(p->sv2_channel_type));
             yyjson_mut_obj_add_strcpy(doc, p_obj, "stratumV2AuthorityPubkey", p->sv2_authority_pubkey ? p->sv2_authority_pubkey : "");
             yyjson_mut_obj_add_bool(doc, p_obj, "stratumV2RequireAuth", p->sv2_require_auth);
+            yyjson_mut_obj_add_strcpy(doc, p_obj, "graffiti", p->graffiti ? p->graffiti : "");
+            yyjson_mut_obj_add_strcpy(doc, p_obj, "payoutAddress", p->payout_address ? p->payout_address : "");
         }
     }
 
@@ -234,9 +257,11 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_strcpy(doc, root, "stratumCert", prim_pool->cert ? prim_pool->cert : "");
     yyjson_mut_obj_add_bool(doc, root, "stratumDecodeCoinbase", prim_pool->decode_coinbase_tx);
     yyjson_mut_obj_add_bool(doc, root, "stratumShareWarning", prim_pool->share_warning);
-    yyjson_mut_obj_add_str(doc, root, "stratumProtocol", prim_pool->protocol == STRATUM_PROTOCOL_V2 ? STRATUM_V2 : STRATUM_V1);
+    yyjson_mut_obj_add_str(doc, root, "stratumProtocol", stratum_protocol_to_string(prim_pool->protocol));
     yyjson_mut_obj_add_strcpy(doc, root, "stratumV2AuthorityPubkey", prim_pool->sv2_authority_pubkey ? prim_pool->sv2_authority_pubkey : "");
     yyjson_mut_obj_add_str(doc, root, "stratumV2ChannelType", sv2_channel_type_to_string(prim_pool->sv2_channel_type));
+    yyjson_mut_obj_add_strcpy(doc, root, "graffiti", prim_pool->graffiti ? prim_pool->graffiti : "");
+    yyjson_mut_obj_add_strcpy(doc, root, "payoutAddress", prim_pool->payout_address ? prim_pool->payout_address : "");
 
     yyjson_mut_obj_add_strcpy(doc, root, "fallbackStratumURL", sec_pool->url ? sec_pool->url : "");
     yyjson_mut_obj_add_uint(doc, root, "fallbackStratumPort", sec_pool->port);
@@ -247,9 +272,12 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_strcpy(doc, root, "fallbackStratumCert", sec_pool->cert ? sec_pool->cert : "");
     yyjson_mut_obj_add_bool(doc, root, "fallbackStratumDecodeCoinbase", sec_pool->decode_coinbase_tx);
     yyjson_mut_obj_add_bool(doc, root, "fallbackStratumShareWarning", sec_pool->share_warning);
-    yyjson_mut_obj_add_str(doc, root, "fallbackStratumProtocol", sec_pool->protocol == STRATUM_PROTOCOL_V2 ? STRATUM_V2 : STRATUM_V1);
+    yyjson_mut_obj_add_str(doc, root, "fallbackStratumProtocol", stratum_protocol_to_string(sec_pool->protocol));
     yyjson_mut_obj_add_strcpy(doc, root, "fallbackStratumV2AuthorityPubkey", sec_pool->sv2_authority_pubkey ? sec_pool->sv2_authority_pubkey : "");
     yyjson_mut_obj_add_str(doc, root, "fallbackStratumV2ChannelType", sv2_channel_type_to_string(sec_pool->sv2_channel_type));
+    yyjson_mut_obj_add_strcpy(doc, root, "fallbackGraffiti", sec_pool->graffiti ? sec_pool->graffiti : "");
+    yyjson_mut_obj_add_strcpy(doc, root, "fallbackPayoutAddress", sec_pool->payout_address ? sec_pool->payout_address : "");
+    SYSTEM_pool_config_unlock();
 
     // User Preferences
     yyjson_mut_obj_add_int(doc, root, "otaButtonRequired", nvs_config_get_bool(NVS_CONFIG_OTA_BUTTON_REQUIRED) ? 1 : 0);

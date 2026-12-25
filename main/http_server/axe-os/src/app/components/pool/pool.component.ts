@@ -18,7 +18,7 @@ interface ITlsOption {
 }
 
 interface IProtocolOption {
-  value: 'SV1' | 'SV2';
+  value: 'SV1' | 'SV2' | 'SL';
   label: string;
 }
 
@@ -52,7 +52,8 @@ export class PoolComponent implements OnInit {
 
   public protocolOptions: IProtocolOption[] = [
     { value: 'SV1', label: 'Stratum V1' },
-    { value: 'SV2', label: 'Stratum V2' }
+    { value: 'SV2', label: 'Stratum V2' },
+    { value: 'SL', label: 'Stratum Local' }
   ];
 
   public sv2ChannelOptions: IChannelOption[] = [
@@ -98,7 +99,9 @@ export class PoolComponent implements OnInit {
             stratumShareWarning: true,
             stratumV2ChannelType: 'extended',
             stratumV2AuthorityPubkey: '',
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            graffiti: '',
+            payoutAddress: ''
           }
         ];
 
@@ -134,7 +137,9 @@ export class PoolComponent implements OnInit {
             stratumShareWarning: [pool.stratumShareWarning == true, [Validators.required]],
             stratumV2ChannelType: [pool.stratumV2ChannelType || 'extended'],
             stratumV2AuthorityPubkey: [pool.stratumV2AuthorityPubkey || '', [this.base58Validator()]],
-            stratumV2RequireAuth: [pool.stratumV2RequireAuth == true]
+            stratumV2RequireAuth: [pool.stratumV2RequireAuth == true],
+            graffiti: [pool.graffiti || ''],
+            payoutAddress: [pool.payoutAddress || '']
           });
         });
 
@@ -171,6 +176,17 @@ export class PoolComponent implements OnInit {
       certControl?.updateValueAndValidity();
     });
     poolGroup.get('stratumTLS')?.updateValueAndValidity();
+
+    poolGroup.get('stratumProtocol')?.valueChanges.subscribe(protocol => {
+      if (protocol === 'SL' || protocol === 'SV2') {
+        const diffControl = poolGroup.get('stratumSuggestedDifficulty');
+        const val = diffControl?.value;
+        if (val === null || val === undefined || val === '') {
+          diffControl?.setValue(0);
+          diffControl?.updateValueAndValidity();
+        }
+      }
+    });
   }
 
   toggleCard(index: number) {
@@ -203,7 +219,9 @@ export class PoolComponent implements OnInit {
         stratumShareWarning: [true, [Validators.required]],
         stratumV2ChannelType: ['extended'],
         stratumV2AuthorityPubkey: ['', [this.base58Validator()]],
-        stratumV2RequireAuth: [false]
+        stratumV2RequireAuth: [false],
+        graffiti: [''],
+        payoutAddress: ['']
       });
 
       this.poolsArray.push(poolGroup);
@@ -322,27 +340,45 @@ export class PoolComponent implements OnInit {
     const urlControl = poolGroup.get('stratumURL');
     const portControl = poolGroup.get('stratumPort');
     const tlsControl = poolGroup.get('stratumTLS');
+    const protoControl = poolGroup.get('stratumProtocol');
     if (!urlControl || !portControl || !tlsControl) return;
 
     let urlValue = urlControl.value?.trim() || '';
     if (!urlValue) return;
 
     const prefixes = [
-      { prefix: 'stratum+tcp://', tlsMode: false },
-      { prefix: 'stratum+tls://', tlsMode: true },
-      { prefix: 'stratum+ssl://', tlsMode: true }
+      { prefix: 'stratum-local+tls://', tlsMode: true, protocol: 'SL', defaultPort: 4332 },
+      { prefix: 'stratum-local://', tlsMode: false, protocol: 'SL', defaultPort: 3332 },
+      { prefix: 'stratum+tcp://', tlsMode: false, protocol: 'SV1', defaultPort: 3333 },
+      { prefix: 'stratum+tls://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 },
+      { prefix: 'stratum+ssl://', tlsMode: true, protocol: 'SV1', defaultPort: 3333 }
     ] as const;
 
-    const matched = prefixes.find(({ prefix }) => urlValue.startsWith(prefix));
+    const prevProtocol = protoControl?.value;
+    const prevTls = Number(tlsControl.value || 0);
+    const prevDefaultPort = prevProtocol === 'SL' ? (prevTls > 0 ? 4332 : 3332) : 3333;
+
+    const matched = prefixes.find(({ prefix }) => urlValue.toLowerCase().startsWith(prefix));
     if (matched) {
       urlValue = urlValue.slice(matched.prefix.length);
-      tlsControl.setValue(+matched.tlsMode);
+      if (matched.tlsMode) {
+        if (prevTls === 0) {
+          tlsControl.setValue(1);
+        }
+      } else {
+        tlsControl.setValue(0);
+      }
+      if (protoControl && matched.protocol) {
+        protoControl.setValue(matched.protocol);
+      }
     }
 
     const { cleanUrl, port } = this.extractPort(urlValue);
 
     if (port !== undefined) {
       portControl.setValue(port);
+    } else if (matched && matched.defaultPort && (!portControl.value || Number(portControl.value) === prevDefaultPort)) {
+      portControl.setValue(matched.defaultPort);
     }
     urlControl.setValue(cleanUrl);
     urlControl.markAsDirty();
@@ -434,6 +470,11 @@ export class PoolComponent implements OnInit {
     return poolGroup?.get('stratumV2ChannelType')?.value === 'extended';
   }
 
+  isPoolLocal(index: number): boolean {
+    if (!this.poolsArray) return false;
+    const poolGroup = this.poolsArray.at(index);
+    return poolGroup?.get('stratumProtocol')?.value === 'SL';
+  }
   hasAdvancedOptions(index: number): boolean {
     return !this.isPoolV2Enabled(index) || this.isPoolV2Extended(index);
   }

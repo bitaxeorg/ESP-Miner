@@ -83,3 +83,4 @@ TEST_CASE("coinbase hash failures clear output and permit next-call recovery",
     }
     mining_hash_fault_injector_reset(0);
 }
+
