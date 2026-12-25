@@ -13,6 +13,7 @@ import { LiveDataService } from 'src/app/services/live-data.service';
 import { SystemInfo } from 'src/app/generated/models';
 import { SystemApiService } from 'src/app/services/system.service';
 import { GithubRelease, GithubUpdateService } from 'src/app/services/github-update.service';
+import { RestartConfirmationService } from 'src/app/services/restart-confirmation.service';
 
 describe('UpdateComponent', () => {
   let component: UpdateComponent;
@@ -33,6 +34,25 @@ describe('UpdateComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('uses the restart preference without bypassing partition confirmation', () => {
+    const preference = TestBed.inject(RestartConfirmationService);
+    const confirm = spyOn(window, 'confirm').and.returnValue(false);
+    const restart = spyOn(TestBed.inject(SystemApiService), 'restart').and.returnValue(of({} as any));
+    try {
+      preference.skipConfirmation = false;
+      component.restart();
+      expect(restart).not.toHaveBeenCalled();
+      preference.skipConfirmation = true;
+      component.restart();
+      expect(restart).toHaveBeenCalledTimes(1);
+      component.otaLocked = false;
+      component.switchPartition('factory');
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally {
+      localStorage.removeItem('SKIP_RESTART_CONFIRMATION');
+    }
   });
 
   describe('OTA protection', () => {
