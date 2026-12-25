@@ -298,4 +298,27 @@ describe('UpdateComponent', () => {
       expect(component.verifyStatus).toBe('error');
     });
   });
+
+  describe('Installed Firmware table', () => {
+    it('renders the Firmware column before Version and falls back to N/A when empty', () => {
+      info.next({
+        ...info.value,
+        partitions: [
+          { label: 'ota_0', projectName: 'esp-miner', version: 'v2.13.0', compileDate: 'Dec 14 2026', compileTime: '12:00:00', isCurrent: true, isFactory: false, usagePercent: 60 },
+          { label: 'ota_1', projectName: null, version: null, compileDate: null, compileTime: null, isCurrent: false, isFactory: false, usagePercent: null }
+        ]
+      });
+      fixture.detectChanges();
+
+      const headers = Array.from<HTMLTableCellElement>(fixture.nativeElement.querySelectorAll('table thead th')).map(th => th.textContent?.trim());
+      expect(headers.indexOf('Firmware')).toBeGreaterThan(headers.indexOf('Partition'));
+      expect(headers.indexOf('Firmware')).toBeLessThan(headers.indexOf('Version'));
+
+      const rows = fixture.nativeElement.querySelectorAll('table tbody tr');
+      expect(rows.length).toBe(2);
+      expect(rows[0].querySelectorAll('td')[1].textContent.trim()).toBe('esp-miner');
+      expect(rows[0].querySelectorAll('td')[2].textContent.trim()).toBe('v2.13.0');
+      expect(rows[1].querySelectorAll('td')[1].textContent.trim()).toBe('N/A');
+    });
+  });
 });
