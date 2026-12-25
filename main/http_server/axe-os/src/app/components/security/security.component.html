@@ -1,0 +1,127 @@
+<div class="w-full max-w-4xl">
+  @if (info$ | async; as info) {
+    @if (!authEnabled && info.otaButtonRequired === 0) {
+      <div class="card mb-5 border border-orange-500/40 bg-orange-500/10">
+        <p class="text-sm text-orange-400 m-0">
+          Warning: Both dashboard password and physical update protection are disabled. Anyone on your network can change settings or flash firmware.
+        </p>
+      </div>
+    }
+  }
+
+  <h3>Dashboard Password</h3>
+  @if (form) {
+    <form [formGroup]="form" class="card mb-5">
+      <div class="flex flex-col md:flex-row md:items-center mb-4 gap-2">
+        <label for="axeosPassword" class="w-full md:w-3/12 font-medium">
+          <tooltip-text-icon
+            text="AxeOS Password"
+            tooltip="Protect configuration changes with a password (max 64 bytes). Leave username empty if prompted by your browser. Clear the field and save to disable authentication"
+          />
+        </label>
+        <div class="w-full md:w-9/12">
+          <div class="relative w-full">
+            <input
+              class="input-text w-full pr-10"
+              id="axeosPassword"
+              formControlName="axeosPassword"
+              [type]="showAxeosPassword ? 'text' : 'password'"
+              [placeholder]="authEnabled ? 'Clear and save to disable authentication' : 'Enter password to enable authentication'" />
+            @if (form.get('axeosPassword')?.dirty) {
+              <span class="absolute inset-y-0 right-0 flex items-center pr-3 cursor-pointer text-secondary hover:text-main"
+                (click)="toggleAxeosPasswordVisibility()">
+                <i class="pi {{!showAxeosPassword ? 'pi-eye' : 'pi-eye-slash'}}"></i>
+              </span>
+            }
+          </div>
+          @if (form.get('axeosPassword')?.hasError('maxBytes')) {
+            <small class="text-red-500 block mt-1">
+              Password must be at most 64 bytes ({{ form.get('axeosPassword')?.getError('maxBytes').actual }} bytes entered).
+            </small>
+          }
+          @if (form.get('axeosPassword')?.hasError('reservedPlaceholder')) {
+            <small class="text-red-500 block mt-1">
+              "*****" is reserved as a masked placeholder and cannot be used as a password.
+            </small>
+          }
+        </div>
+      </div>
+
+      <div class="flex flex-col md:flex-row md:items-center mb-2 gap-2">
+        <label for="authReadRequired" class="w-full md:w-3/12 font-medium cursor-pointer select-none"
+          [class.opacity-50]="form.get('authReadRequired')?.disabled">Require Auth for Read-Only</label>
+        <div class="w-full md:w-9/12 flex items-center">
+          <app-checkbox name="authReadRequired" formControlName="authReadRequired" inputId="authReadRequired" [binary]="true"></app-checkbox>
+        </div>
+      </div>
+
+      @if (form.get('authReadRequired')?.enabled && form.get('authReadRequired')?.value) {
+        <small class="text-orange-400 block mb-3">
+          Read-only auth hides the device from all unauthenticated requests, including the cold-boot recovery PIN. If you forget your password, recovery requires pressing or holding the physical BOOT button (boards without a BOOT button require a hardware programmer).
+        </small>
+      }
+
+      <small class="text-secondary block mb-4">
+        If you forget your password, press the BOOT button or use the Cold-Boot Recovery PIN below to unlock the device for 120 seconds, then clear or replace the password.
+      </small>
+
+      <div class="flex gap-3">
+        <button type="button" [disabled]="!form.dirty || form.invalid" (click)="savePasswordSettings()" class="btn">Save</button>
+      </div>
+    </form>
+  }
+
+  <h3>Physical Presence Protection</h3>
+  <div class="card mb-5">
+    @if (info$ | async; as info) {
+      @if (info.otaButtonRequired === 0) {
+        <p class="text-sm text-orange-500 mb-3">Physical update protection is disabled. Remote updates are allowed.</p>
+      } @else if (info.otaUnlockRemaining > 0) {
+        <p class="text-sm text-green-500 mb-3">Device is physically unlocked for {{ info.otaUnlockRemaining }} seconds.</p>
+      } @else {
+        <p class="text-sm text-secondary mb-3">Updates are locked. Briefly press the BOOT button or use a cold-boot recovery PIN to unlock for 120 seconds.</p>
+      }
+
+      <div class="flex items-center gap-2 mb-2"
+        [class.opacity-50]="otaButtonRequiredControl.disabled"
+        [class.cursor-not-allowed]="otaButtonRequiredControl.disabled">
+        <app-checkbox inputId="otaButtonRequired"
+          [class.pointer-events-none]="otaButtonRequiredControl.disabled"
+          [formControl]="otaButtonRequiredControl"
+          (onChange)="toggleOtaButtonRequired($event.checked)">
+        </app-checkbox>
+        <label for="otaButtonRequired">Require physical confirmation for updates</label>
+      </div>
+      <small class="text-secondary block">Also protects custom UI uploads and firmware activation. Disabling requires an active physical unlock (BOOT button or recovery PIN). The setting is saved across restarts; enabling locks immediately.</small>
+    } @else if (physicalUnlockRemaining > 0) {
+      <p class="text-sm text-green-500 mb-0">Device is physically unlocked for {{ physicalUnlockRemaining }} seconds.</p>
+    }
+  </div>
+
+  @if (physicalUnlockRemaining === 0 && displayActive) {
+    <h3>Cold-Boot Recovery PIN</h3>
+    <div class="card">
+      @if (pinActive) {
+        <p class="text-sm text-secondary mb-2">Enter the 6-digit recovery PIN shown on the device screen to unlock updates and password recovery for 120 seconds.</p>
+        <div class="flex gap-2 max-w-sm">
+          <input type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
+            id="securityRecoveryPin" class="input-text w-full" placeholder="6-digit PIN"
+            [(ngModel)]="pinInput" [disabled]="submittingPin"
+            (keyup.enter)="submitPin()">
+          <button type="button" class="btn whitespace-nowrap"
+            [disabled]="submittingPin || pinInput.trim().length !== 6"
+            (click)="submitPin()">Unlock</button>
+        </div>
+      } @else if (pinPending) {
+        <p class="text-sm text-secondary mb-0">Recovery PIN requested. Power-cycle the device within 120 seconds to display the PIN on its screen.</p>
+      } @else {
+        <p class="text-sm text-secondary mb-3">No BOOT button or forgot your password? Request a one-time PIN shown on the device screen after a physical power cycle.</p>
+        <button type="button" class="btn btn-secondary text-sm"
+          [disabled]="requestingPin"
+          (click)="requestPin()">
+          Request recovery PIN
+        </button>
+      }
+    </div>
+  }
+</div>

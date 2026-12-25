@@ -1,5 +1,5 @@
-import { Component, ViewChild, ElementRef } from '@angular/core';
-import { Observable, map, switchMap, catchError, of } from 'rxjs';
+import { Component, ViewChild, ElementRef, OnDestroy } from '@angular/core';
+import { Observable, Subject, map, switchMap, catchError, of, takeUntil } from 'rxjs';
 import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { ToastrService } from 'ngx-toastr';
@@ -10,8 +10,9 @@ import { LocalStorageService } from 'src/app/local-storage.service';
 import { ModalComponent } from '../modal/modal.component';
 import { FirmwareChecksum, SystemInfo } from 'src/app/generated/models';
 import { AsyncPipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
-import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { FormsModule } from '@angular/forms';
 
 import { ProgressbarComponent } from '../progressbar/progressbar.component';
 
@@ -23,9 +24,9 @@ export type FirmwareVerifyStatus = 'idle' | 'checking' | 'match' | 'mismatch' | 
   selector: 'app-update',
   templateUrl: './update.component.html',
   styleUrls: ['./update.component.scss'],
-  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, ReactiveFormsModule, AsyncPipe]
+  imports: [ModalComponent, CheckboxComponent, ProgressbarComponent, FormsModule, AsyncPipe, RouterLink]
 })
-export class UpdateComponent {
+export class UpdateComponent implements OnDestroy {
 
   public firmwareUpdateProgress: number = 0;
   public websiteUpdateProgress: number = 0;
@@ -36,8 +37,6 @@ export class UpdateComponent {
 
   public info$: Observable<SystemInfo>;
   public otaLocked = true;
-  public otaButtonRequiredControl = new FormControl(true, { nonNullable: true });
-  public savingOtaProtection = false;
 
   @ViewChild('firmwareUpload') firmwareUpload!: ElementRef<HTMLInputElement>;
   @ViewChild('websiteUpload') websiteUpload!: ElementRef<HTMLInputElement>;
@@ -56,7 +55,7 @@ export class UpdateComponent {
 
   private currentVersion: string | undefined = undefined;
   private pendingGithubAction: (() => void) | null = null;
-  private pendingOtaButtonRequired: boolean | null = null;
+  private destroy$ = new Subject<void>();
 
   constructor(
     private systemService: SystemApiService,
@@ -76,23 +75,9 @@ export class UpdateComponent {
     this.info$ = this.liveDataService.info$;
 
     // Reload page if firmware version changes
-    this.liveDataService.info$.subscribe(info => {
+    this.liveDataService.info$.pipe(takeUntil(this.destroy$)).subscribe(info => {
       const buttonRequired = info.otaButtonRequired !== 0;
-      if (buttonRequired === this.pendingOtaButtonRequired &&
-          (!buttonRequired || info.otaUnlockRemaining === 0)) {
-        this.pendingOtaButtonRequired = null;
-      }
-      if (this.pendingOtaButtonRequired === null) {
-        this.otaLocked = buttonRequired && !(info.otaUnlockRemaining > 0);
-        if (!this.savingOtaProtection) {
-          this.otaButtonRequiredControl.setValue(buttonRequired);
-          if (this.otaLocked) {
-            this.otaButtonRequiredControl.disable();
-          } else {
-            this.otaButtonRequiredControl.enable();
-          }
-        }
-      }
+      this.otaLocked = buttonRequired && !(info.otaUnlockRemaining > 0);
       if (this.currentVersion === undefined) {
         this.currentVersion = info.version;
       } else if (info.version !== this.currentVersion) {
@@ -101,7 +86,7 @@ export class UpdateComponent {
     });
 
     // Reload page when device comes back online after a successful update
-    this.liveDataService.connected$.subscribe(connected => {
+    this.liveDataService.connected$.pipe(takeUntil(this.destroy$)).subscribe(connected => {
       if (connected && this.updateStatus === 'success') {
         window.location.reload();
       }
@@ -361,28 +346,8 @@ export class UpdateComponent {
     });
   }
 
-  public toggleOtaButtonRequired(checked: boolean): void {
-    this.pendingOtaButtonRequired = null;
-    this.savingOtaProtection = true;
-    this.otaButtonRequiredControl.disable();
-    this.systemService.updateSystem('', { otaButtonRequired: checked ? 1 : 0 }).subscribe({
-      next: () => {
-        this.savingOtaProtection = false;
-        this.pendingOtaButtonRequired = checked;
-        this.otaLocked = checked;
-        if (!checked) {
-          this.otaButtonRequiredControl.enable();
-        }
-        this.toastrService.success(checked ? 'Update button protection enabled.' : 'Update button protection disabled. Remote updates are allowed.');
-      },
-      error: (err) => {
-        this.savingOtaProtection = false;
-        this.otaButtonRequiredControl.setValue(!checked);
-        if (!this.otaLocked) {
-          this.otaButtonRequiredControl.enable();
-        }
-        this.toastrService.error(`Failed to change update protection. ${getHttpErrorMessage(err)}`);
-      }
-    });
+  public ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 }

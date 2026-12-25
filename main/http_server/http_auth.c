@@ -6,6 +6,7 @@
 
 #include "http_auth.h"
 #include "nvs_config.h"
+#include "ota_security.h"
 #include "global_state.h"
 #include "utils.h"
 
@@ -21,9 +22,12 @@ static auth_check_status_t check_auth_required(httpd_req_t *req, char **stored_h
 {
     *stored_hash_out = NULL;
 
-    // 1. AP Mode enabled via physical button proves ownership and bypasses all auth (grandma-proof)
+    // 1. Physical presence (button-enabled AP mode or active physical unlock window) bypasses auth for recovery
     GlobalState *GLOBAL_STATE = (GlobalState *)httpd_get_global_user_ctx(req->handle);
     if (GLOBAL_STATE && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled && GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button) {
+        return AUTH_CHECK_NOT_REQUIRED;
+    }
+    if (ota_security_remaining_seconds() > 0) {
         return AUTH_CHECK_NOT_REQUIRED;
     }
 

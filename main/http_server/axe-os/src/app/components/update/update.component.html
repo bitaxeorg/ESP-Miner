@@ -86,12 +86,12 @@
       <div class="card h-full">
         <h3>Update Firmware</h3>
         @if (info$ | async; as info) {
-          @if (info.otaButtonRequired === 0) {
-            <p class="text-sm text-orange-500 mb-3">Button protection is disabled. Remote updates are allowed.</p>
-          } @else if (info.otaUnlockRemaining > 0) {
-            <p class="text-sm text-green-500 mb-3">Updates are unlocked for {{ info.otaUnlockRemaining }} seconds.</p>
-          } @else {
-            <p class="text-sm text-secondary mb-3">Updates are locked. Briefly press the BOOT button to unlock updates for 120 seconds.</p>
+          @if (info.otaButtonRequired !== 0) {
+            @if (info.otaUnlockRemaining > 0) {
+              <p class="text-sm text-green-500 mb-3">Updates are unlocked for {{ info.otaUnlockRemaining }} seconds.</p>
+            } @else {
+              <p class="text-sm text-secondary mb-3">Updates are locked. Briefly press the BOOT button or unlock with a recovery PIN on the <a routerLink="/security" class="underline">Security</a> page.</p>
+            }
           }
         }
         <button type="button" aria-label="Browse firmware" class="btn w-full text-center relative flex justify-center items-center gap-2 my-2"
@@ -105,17 +105,7 @@
 
         @if (info$ | async; as info) {
           <div class="mt-4 pt-3 border-t border-white/10">
-            <div class="flex items-center gap-2"
-              [class.opacity-50]="otaButtonRequiredControl.disabled"
-              [class.cursor-not-allowed]="otaButtonRequiredControl.disabled">
-              <app-checkbox inputId="otaButtonRequired"
-                [class.pointer-events-none]="otaButtonRequiredControl.disabled"
-                [formControl]="otaButtonRequiredControl"
-                (onChange)="toggleOtaButtonRequired($event.checked)">
-              </app-checkbox>
-              <label for="otaButtonRequired">Require a button press for updates</label>
-            </div>
-            <small class="text-secondary block mt-2">Also protects custom UI uploads and firmware activation. Disabling requires a BOOT button press. The setting is saved across restarts; enabling locks immediately.</small>
+            <small class="text-secondary block">Manage update protection and password settings on the <a routerLink="/security" class="underline">Security</a> page.</small>
           </div>
         }
       </div>
