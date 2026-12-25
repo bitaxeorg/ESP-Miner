@@ -69,7 +69,11 @@ void ASIC_result_task(void *pvParameters)
         // 3. Telemetry & Display (deferred after submission)
         double nonce_diff = target_to_diff(hash_result);
 
-        SYSTEM_notify_found_nonce(GLOBAL_STATE, nonce_diff, is_block);
+        // Stratum Local confirms accepted blocks via ShareResponse.blockFound;
+        // defer block_found counting to stratum_local_client to avoid double-counting
+        // and false positives on stale/rejected block candidates.
+        bool local_block_notify = is_block && (job->source_type != JOB_TYPE_LOCAL);
+        SYSTEM_notify_found_nonce(GLOBAL_STATE, nonce_diff, local_block_notify);
 
         uint32_t version_bits = asic_result->rolled_version & job->version_mask;
         scoreboard_add(&GLOBAL_STATE->SYSTEM_MODULE.scoreboard, nonce_diff, job->job_id, job->extranonce2, job->ntime, asic_result->nonce, version_bits);
