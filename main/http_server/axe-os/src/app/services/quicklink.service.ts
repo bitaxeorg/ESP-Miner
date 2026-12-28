@@ -36,6 +36,7 @@ export class QuicklinkService {
       { search: 'solo.nexuspool.io', url: `https://nexuspool.io/users/${user}` },
       { search: 'warppool.org', url: `https://pool.warppool.org/users/${user}` },
       { search: 'solopool.eu', url: `https://solopool.eu/miner?address=${user}` },
+      { search: 'solofury.com', url: `https://solofury.com/miner/?addr=${user}` },
       { regex: /^(.{0,2}solo|stratum)\.ckpool\.org$/, url: `https://stats.ckpool.org/users/${user}` },
       { search: 'atlaspool.io', url: `https://atlaspool.io/dashboard.html?wallet=${user}` },
       { regex: /^(eu\.|tinyminer\.)?m45core\.com$/, url: `https://$1m45core.com/user/${user}` },
