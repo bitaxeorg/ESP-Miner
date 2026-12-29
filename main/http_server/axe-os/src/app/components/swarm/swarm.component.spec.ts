@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideToastr, ToastrService } from 'ngx-toastr';
 import { of, throwError } from 'rxjs';
+import { ToastService } from '../../services/toast.service';
 
 import { FormControl } from '@angular/forms';
 import { addressValidator, SwarmComponent } from './swarm.component';
@@ -41,8 +41,7 @@ describe('SwarmComponent', () => {
         TooltipTextIconComponent
       ],
       providers: [
-        provideHttpClient(),
-        provideToastr()
+        provideHttpClient()
       ]
     });
 
@@ -235,7 +234,7 @@ describe('SwarmComponent', () => {
 
   describe('postAction', () => {
     it('shows a password required error instead of success when restart returns 401', () => {
-      const toastr = TestBed.inject(ToastrService);
+      const toastr = TestBed.inject(ToastService);
       const errorSpy = spyOn(toastr, 'error');
       const successSpy = spyOn(toastr, 'success');
       spyOn(window, 'confirm').and.returnValue(true);

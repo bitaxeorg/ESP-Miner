@@ -2,7 +2,6 @@ import 'chartjs-adapter-date-fns';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HomeComponent } from './home.component';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
 import { ReactiveFormsModule, FormsModule } from '@angular/forms';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Title } from '@angular/platform-browser';
@@ -235,7 +234,6 @@ describe('HomeComponent', () => {
       providers: [
         provideRouter([]),
         provideHttpClient(),
-        provideToastr(),
         { provide: SystemApiService, useValue: mockSystemApiService },
         { provide: LiveDataService, useValue: mockLiveDataService },
         ThemeService,
