@@ -1,75 +1,186 @@
-name: Build & Release Firmware [Release]
+name: Build & Draft Release
 
 on:
-  release:
-    types: [released]
+  push:
+    tags:
+      - 'v[0-9]*'
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 permissions:
-  checks: write
-  pull-requests: write
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      notes_file: ${{ steps.meta.outputs.notes_file }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: doc/release-notes
+
+      - name: Resolve release metadata and notes
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            BASE_TAG="$TAG"
+          elif [[ "$TAG" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+).+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            BASE_TAG="${BASH_REMATCH[1]}"
+          else
+            echo "::error::Tag '$TAG' does not start with vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
+          NOTES_FILE="doc/release-notes/${BASE_TAG}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            echo "::error::Missing release notes file: $NOTES_FILE"
+            exit 1
+          fi
+
+          echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2.4.2
+        with:
+          name: ${{ github.ref_name }}
+          draft: true
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body_path: ${{ steps.meta.outputs.notes_file }}
+
   build:
+    needs: prepare
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout repo
-      uses: actions/checkout@v6
-      with:
-        submodules: 'recursive'
-    - name: Setup Node.js
-      uses: actions/setup-node@v6
-      with:
-        node-version: '24.14.0'
-    - name: Build web dist
-      working-directory: ./main/http_server/axe-os
-      run: |
-        npm ci
-        npm run build
-    - name: esp-idf build
-      uses: espressif/esp-idf-ci-action@v1
-      with:
-        esp_idf_version: v6.1
-        target: esp32s3
-        command: GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
-        path: '.'
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '3.10'
-        cache: 'pip'
-    - run: pip install esptool
-    - name: "Create factory/merged image"
-      run: "./merge_bin.sh ./esp-miner-merged.bin"
-    - name: upload esp-miner-merged.bin
-      uses: actions/upload-artifact@v4
-      with:
-        name: esp-miner-factory.bin
-        path: ./esp-miner-merged.bin
-    - name: upload esp-miner.bin
-      uses: actions/upload-artifact@v4
-      with:
-        name: esp-miner.bin
-        path: ./build/esp-miner.bin
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: 'recursive'
 
-    - name: Generate SHA-256 checksum
-      working-directory: ./build
-      run: |
-        sha256sum esp-miner.bin > esp-miner.bin.sha256
-        cat esp-miner.bin.sha256
-        {
-          echo "### esp-miner.bin SHA-256"
-          echo '```'
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.14.0'
+
+      - name: Build web dist
+        working-directory: ./main/http_server/axe-os
+        run: |
+          npm ci
+          npm run build
+
+      - name: esp-idf build
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1
+          target: esp32s3
+          command: GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
+          path: '.'
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - run: pip install esptool
+
+      - name: Create factory/merged image
+        run: "./merge_bin.sh ./esp-miner-merged.bin"
+
+      - name: Upload esp-miner-merged.bin
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp-miner-factory.bin
+          path: ./esp-miner-merged.bin
+
+      - name: Upload esp-miner.bin
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp-miner.bin
+          path: ./build/esp-miner.bin
+
+      - name: Generate SHA-256 checksum
+        working-directory: ./build
+        run: |
+          sha256sum esp-miner.bin > esp-miner.bin.sha256
           cat esp-miner.bin.sha256
-          echo '```'
-        } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### esp-miner.bin SHA-256"
+            echo '```'
+            cat esp-miner.bin.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Release esp-miner.bin
-      uses: softprops/action-gh-release@v2.4.2
-      if: startsWith(github.ref, 'refs/tags/')
-      with:
-        files: |
-          ./build/esp-miner.bin
-          ./build/esp-miner.bin.sha256
+      - name: Upload firmware to draft release
+        uses: softprops/action-gh-release@v2.4.2
+        with:
+          draft: true
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          files: |
+            ./build/esp-miner.bin
+            ./build/esp-miner.bin.sha256
+          fail_on_unmatched_files: true
+
+  factory:
+    needs: prepare
+    runs-on: ubuntu-latest
+    name: "Factory ${{ matrix.build_type }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: ["102", "201", "202", "203", "204", "205", "207", "302", "303", "400", "401", "402", "403", "601", "602", "650", "701", "702", "801", "1201", "1300"]
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: 'recursive'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.14.0'
+
+      - name: Build web dist
+        working-directory: ./main/http_server/axe-os
+        run: |
+          npm ci
+          npm run build
+
+      - name: esp-idf build
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1
+          target: esp32s3
+          command: GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
+          path: '.'
+
+      - name: "esp-idf build factory config for ${{ matrix.build_type }}"
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1
+          target: esp32s3
+          command: /opt/esp/idf/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py generate configs/config-${{ matrix.build_type }}.csv config.bin 0x6000
+          path: '.'
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - run: pip install esptool
+
+      - name: "Create factory image for ${{ matrix.build_type }}-${{ github.ref_name }}"
+        run: "./merge_bin.sh -c esp-miner-factory-${{ matrix.build_type }}-${{ github.ref_name }}.bin"
+
+      - name: Upload factory image to draft release
+        uses: softprops/action-gh-release@v2.4.2
+        with:
+          draft: true
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          files: "esp-miner-factory-${{ matrix.build_type }}-${{ github.ref_name }}.bin"
+          fail_on_unmatched_files: true
