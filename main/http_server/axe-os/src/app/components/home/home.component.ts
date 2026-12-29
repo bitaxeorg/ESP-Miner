@@ -45,6 +45,7 @@ type MessageType =
   | 'NOT_SOLO_MINING'
   | 'NO_MINING_REWARD'
   | 'HARDWARE_FAULT'
+  | 'MINING_FAULT'
   | 'POOL_DIFFICULTY_LOW';
 
 interface ISystemMessage {
@@ -779,6 +780,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         x: {
           type: 'time',
           time: {
+            tooltipFormat: 'yyyy-MM-dd HH:mm:ss',
             displayFormats: {
               millisecond: 'HH:mm:ss',
               second: 'HH:mm:ss',
@@ -1345,6 +1347,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     updateMessage(!!info.overheat_mode, 'DEVICE_OVERHEAT', 'error', 'Device has overheated - See settings');
     updateMessage(!!info.power_fault, 'POWER_FAULT', 'error', `${info.power_fault} Check your Power Supply.`);
     updateMessage(!!info.hardware_fault, 'HARDWARE_FAULT', 'error', `${info.hardware_fault}`);
+    updateMessage(!!info.mining_fault, 'MINING_FAULT', 'error', `${info.mining_fault}`);
     updateMessage(isFrequencyLow(info.frequency, frequencyOptions), 'FREQUENCY_LOW', 'warn', 'Device frequency is set low - See settings');
     if (info.useFallbackStratum === 0) {
       if (info.isUsingFallbackStratum === 0) {

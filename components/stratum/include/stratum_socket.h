@@ -1,6 +1,7 @@
 #ifndef STRATUM_SOCKET_H_
 #define STRATUM_SOCKET_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "esp_transport.h"
@@ -19,11 +20,17 @@ typedef struct {
     char host_ip[INET6_ADDRSTRLEN + 16];  // IPv6 address + zone identifier (e.g., "fe80::1%wlan0")
 } stratum_connection_info_t;
 
-// Resolve a pool hostname:port into conn_info, preferring IPv4 then IPv6 and
-// handling IPv6 link-local scope ids. Returns ESP_OK on success. Used by both
-// the SV1 and SV2 tasks so DNS resolution stays non-blocking (the resolved IP
-// is passed to esp_transport_connect instead of the hostname).
-esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, stratum_connection_info_t *conn_info);
+esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_family, stratum_connection_info_t *conn_info);
+// Resolve a pool address for a new session. A hostname resolves to IPv6 when
+// try_ipv6 is set, it has an AAAA record and the device has a source address
+// that can reach it, otherwise to IPv4 (or IPv6 if the host has no A record).
+// IP literals resolve as given. ipv6_preferred reports whether IPv6 was chosen
+// over IPv4 for a hostname, so the caller knows an IPv4 retry is possible.
+esp_err_t stratum_socket_resolve_preferred(const char *hostname, uint16_t port, bool try_ipv6,
+                                          stratum_connection_info_t *conn_info, bool *ipv6_preferred);
+// Returns hostname without the brackets of an "[IPv6 literal]", using buf as
+// storage. Anything else is returned unchanged.
+const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len);
 
 // Apply the common pool-socket options (timeouts, TCP_NODELAY, keepalive) used
 // by both the SV1 and SV2 stratum tasks.

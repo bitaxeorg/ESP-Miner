@@ -77,7 +77,7 @@ void ASIC_result_task(void *pvParameters)
         double pool_diff = target_to_diff(job->pool_target);
 
         // Log the ASIC response
-        ESP_LOGI(TAG, "ID: %s, ASIC nr: %d, Core: %d/%d, ver: %08" PRIX32 " Nonce %08" PRIX32 " diff %.1f of %g.",
+        ESP_LOGI(TAG, "ID: %s, ASIC nr: %d, Core: %u/%d, ver: %08" PRIX32 " Nonce %08" PRIX32 " diff %.1f of %g.",
                  job->job_id, asic_result->asic_nr, asic_result->core_id, asic_result->small_core_id,
                  asic_result->rolled_version, asic_result->nonce, nonce_diff, pool_diff);
     }
