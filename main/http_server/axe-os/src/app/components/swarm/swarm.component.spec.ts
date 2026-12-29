@@ -259,6 +259,34 @@ describe('SwarmComponent', () => {
     }
   });
 
+  it('marks a saved device unavailable when its address no longer answers as a miner', () => {
+    spyOn<any>(component, 'saveSwarmData');
+    component.swarm = [{ address: 'miner', connectionAddress: '192.168.1.99', ASICModel: 'BM1370', hashRate: 1000, sharesAccepted: 5, notAccessible: false } as any];
+    (httpClient.get as jasmine.Spy).and.returnValue(of({ status: 'ok' }));
+
+    component.refreshList(false);
+
+    expect(component.swarm.length).toBe(1);
+    expect(component.swarm[0].notAccessible).toBeTrue();
+    expect(component.swarm[0].hashRate).toBe(0);
+    expect(component.isRefreshing).toBeFalse();
+  });
+
+  it('gives a manually added device a model and color when the ASIC endpoint fails', () => {
+    spyOn<any>(component, 'saveSwarmData');
+    component.swarm = [];
+    (httpClient.get as jasmine.Spy).and.callFake((url: string) => url.endsWith('/api/system/asic')
+      ? throwError(() => ({ status: 404 }))
+      : of({ ASICModel: 'BM1370', hashRate: 500, sharesAccepted: 1, hostname: 'miner', ipv4: '192.168.1.99', bestDiff: 0, bestSessionDiff: 0 }));
+    component.form.patchValue({ manualAddAddress: '192.168.1.99' });
+
+    component.add();
+
+    expect(component.swarm.length).toBe(1);
+    expect(component.swarm[0].deviceModel).toBeTruthy();
+    expect(component.swarm[0]['swarmColor']).toBeTruthy();
+  });
+
   it('should identify non-hashing devices and calculate totals correctly', () => {
     const device1 = { IP: '192.168.1.100', hashRate: 1500, power: 120, bestDiff: 2000, miningPaused: false };
     const device2 = { IP: '192.168.1.101', hashRate: 1600, power: 130, bestDiff: 2500, miningPaused: true }; // paused

@@ -429,6 +429,8 @@ private isIpAddress(value: string): boolean {
     return from(addresses).pipe(
       mergeMap(address => this.fetchDevice(address, fetchAsic).pipe(
         timeout(5000),
+        // Not a miner (anymore): skipped while scanning, marked unavailable on refresh
+        mergeMap(device => device ? of(device) : errorHandler(new Error('Not a miner'), address)),
         catchError(error => errorHandler(error, address))
       ), 128)
     );
@@ -474,7 +476,7 @@ private isIpAddress(value: string): boolean {
         return;
       }
 
-      const device = {
+      const device = this.fallbackDeviceModel({
         address: info['fullHostname'] || info['hostname'] || address,
         displayName: info['hostname'] ? info['hostname'].replace(/\.local$/i, '') : address,
         connectionAddress: ipv4 || address,
@@ -482,7 +484,7 @@ private isIpAddress(value: string): boolean {
         ...info,
         ...this.numerizeDeviceBestDiffs(info),
         ipv4
-      };
+      });
       this.swarm.push(device);
       this.sortSwarm();
       this.saveSwarmData();
