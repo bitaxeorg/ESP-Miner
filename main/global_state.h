@@ -77,6 +77,8 @@ typedef struct SystemModule
     uint16_t secondary_pool_index;
     bool use_fallback_stratum;
     bool is_using_fallback;
+    double difficulty;
+    double last_difficulty;
     float process_time;
     float cpu_usage;
     uint8_t current_difficulty_power;

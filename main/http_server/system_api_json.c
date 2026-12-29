@@ -80,6 +80,8 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     float rt_max = (session && session->response_time_max > 0.0f) ? session->response_time_max : (session ? session->last_response_time_max : 0.0f);
     yyjson_mut_obj_add_float(doc, root, "responseTimeMin", rt_min > 0.0f ? rt_min : (session ? session->response_time : 0.0f));
     yyjson_mut_obj_add_float(doc, root, "responseTimeMax", rt_max > 0.0f ? rt_max : (session ? session->response_time : 0.0f));
+    double diff = g->SYSTEM_MODULE.difficulty > 0.0 ? g->SYSTEM_MODULE.difficulty : g->SYSTEM_MODULE.last_difficulty;
+    yyjson_mut_obj_add_double(doc, root, "difficulty", diff);
     yyjson_mut_obj_add_uint(doc, root, "responseShareBatch", session ? session->response_share_batch : 0);
     yyjson_mut_obj_add_float(doc, root, "processTime", g->SYSTEM_MODULE.process_time);
     yyjson_mut_obj_add_uint(doc, root, "workReceived", session ? session->work_received : 0);
