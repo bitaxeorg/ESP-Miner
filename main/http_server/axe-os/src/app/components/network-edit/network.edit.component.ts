@@ -16,12 +16,13 @@ import { ISystemUpdateResponse } from 'src/models/ISystemUpdateResponse';
 import { TooltipTextIconComponent } from '../tooltip-text-icon/tooltip-text-icon.component';
 import { TooltipDirective } from '../../directives/tooltip.directive';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
+import { DropdownComponent } from '../dropdown/dropdown.component';
 
 @Component({
   selector: 'app-network-edit',
   templateUrl: './network.edit.component.html',
   styleUrls: ['./network.edit.component.scss'],
-  imports: [FormsModule, ReactiveFormsModule, TooltipTextIconComponent, TooltipDirective, CheckboxComponent]
+  imports: [FormsModule, ReactiveFormsModule, TooltipTextIconComponent, TooltipDirective, CheckboxComponent, DropdownComponent]
 })
 export class NetworkEditComponent implements OnInit {
   private formSubject = new BehaviorSubject<FormGroup | null>(null);
@@ -31,6 +32,11 @@ export class NetworkEditComponent implements OnInit {
   public savedChanges: boolean = false;
   public scanning: boolean = false;
   public authEnabled: boolean = false;
+
+  public networkModeOptions = [
+    { label: 'Wi-Fi', value: 'wifi' },
+    { label: 'Ethernet-over-USB', value: 'usb' }
+  ];
 
   @Input() uri = '';
 
@@ -50,10 +56,12 @@ export class NetworkEditComponent implements OnInit {
     this.liveDataService.info$
       .pipe(first(), this.loadingService.lockUIUntilComplete())
       .subscribe(info => {
+        const initialValidators = (info.networkMode === 'usb') ? [] : [Validators.required];
         this.authEnabled = info.authEnabled === 1;
         this.form = this.fb.group({
-          hostname: [info.hostname, [Validators.required]],
-          ssid: [info.ssid, [Validators.required]],
+          networkMode: [info.networkMode || 'wifi', [Validators.required]],
+          hostname: [info.hostname, [Validators.required, Validators.pattern('^[a-zA-Z0-9-]+$')]],
+          ssid: [info.ssid, initialValidators],
           wifiPass: ['*****'],
           useNTP: [info.useNTP],
           axeosPassword: [this.authEnabled ? '*****' : '', [this.axeosPasswordValidator]],
@@ -71,6 +79,18 @@ export class NetworkEditComponent implements OnInit {
             readControl.disable({ emitEvent: false });
           }
         });
+        
+        // Update validators when network mode changes
+        this.form.get('networkMode')?.valueChanges.subscribe(mode => {
+          const ssidControl = this.form.get('ssid');
+          if (mode === 'wifi') {
+            ssidControl?.setValidators([Validators.required]);
+          } else {
+            ssidControl?.clearValidators();
+          }
+          ssidControl?.updateValueAndValidity();
+        });
+        
         this.formSubject.next(this.form);
       });
   }
