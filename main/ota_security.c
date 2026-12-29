@@ -150,7 +150,7 @@ ota_pin_request_result_t ota_security_request_pin(bool has_display, uint32_t *pe
             nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, false);
             result = OTA_PIN_REQ_STORAGE_ERROR;
         } else {
-            pending_deadline_us = now_us + OTA_PIN_PENDING_DURATION_US;
+            pending_deadline_us = esp_timer_get_time() + OTA_PIN_PENDING_DURATION_US;
             if (pending_remaining_s) {
                 *pending_remaining_s = OTA_PIN_PENDING_DURATION_S;
             }

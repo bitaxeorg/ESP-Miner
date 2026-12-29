@@ -150,7 +150,6 @@ void websocket_broadcast(WebSocketClientType type, httpd_ws_frame_t *pkt)
     }
 
     if (ws_admitted_during_unlock && ota_security_remaining_seconds() == 0) {
-        ws_admitted_during_unlock = false;
         unlock_expired = true;
     } else {
         for (int i = 0; i < MAX_WEBSOCKET_CLIENTS; i++) {
@@ -163,17 +162,27 @@ void websocket_broadcast(WebSocketClientType type, httpd_ws_frame_t *pkt)
     xSemaphoreGive(clients_mutex);
 
     if (unlock_expired) {
+        bool close_clients = false;
         if (nvs_config_get_bool(NVS_CONFIG_AUTH_READ_REQUIRED)) {
             char *pass = nvs_config_get_string(NVS_CONFIG_AXEOS_PASSWORD);
-            bool has_pass = pass && pass[0] != '\0';
+            close_clients = (!pass || pass[0] != '\0');
             free(pass);
-            if (has_pass) {
-                websocket_close_all_clients();
-                return;
+        }
+        if (close_clients) {
+            websocket_close_all_clients();
+            return;
+        }
+        if (xSemaphoreTake(clients_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+            ESP_LOGE(TAG, "Failed to acquire mutex for broadcast");
+            return;
+        }
+        ws_admitted_during_unlock = false;
+        for (int i = 0; i < MAX_WEBSOCKET_CLIENTS; i++) {
+            if (clients[i].fd != -1 && clients[i].type == type) {
+                fds[n++] = clients[i].fd;
             }
         }
-        websocket_broadcast(type, pkt);
-        return;
+        xSemaphoreGive(clients_mutex);
     }
 
     for (int i = 0; i < n; i++) {

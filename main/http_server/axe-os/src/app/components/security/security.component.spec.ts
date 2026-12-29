@@ -268,5 +268,48 @@ describe('SecurityComponent', () => {
         jasmine.clock().uninstall();
       }
     });
+
+    it('retries active PIN status refresh after a transient failure', () => {
+      jasmine.clock().install();
+      try {
+        const statusSpy = systemService.getSecurityPinStatus as jasmine.Spy;
+        statusSpy.and.returnValues(
+          of({
+            pending: false,
+            pendingRemaining: 0,
+            active: true,
+            activeRemaining: 10,
+            attemptsLeft: 3,
+            unlocked: false,
+            unlockRemaining: 0,
+            displayActive: true
+          }),
+          throwError(() => new HttpErrorResponse({ status: 500 })),
+          of({
+            pending: false,
+            pendingRemaining: 0,
+            active: false,
+            activeRemaining: 0,
+            attemptsLeft: 0,
+            unlocked: false,
+            unlockRemaining: 0,
+            displayActive: true
+          })
+        );
+        statusSpy.calls.reset();
+
+        component.refreshPinStatus();
+        expect(component.pinActive).toBeTrue();
+        jasmine.clock().tick(10 * 1000);
+        expect(statusSpy).toHaveBeenCalledTimes(2);
+        expect(component.pinActive).toBeTrue();
+
+        jasmine.clock().tick(5 * 1000);
+        expect(statusSpy).toHaveBeenCalledTimes(3);
+        expect(component.pinActive).toBeFalse();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
   });
 });

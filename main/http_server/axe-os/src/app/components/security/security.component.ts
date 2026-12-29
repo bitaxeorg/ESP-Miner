@@ -41,6 +41,7 @@ export class SecurityComponent implements OnInit, OnDestroy {
   private formInitialized = false;
   private pendingOtaButtonRequired: boolean | null = null;
   private pinStatusEpoch = 0;
+  private pinStatusSeq = 0;
   private pinPendingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -234,9 +235,10 @@ export class SecurityComponent implements OnInit, OnDestroy {
 
   public refreshPinStatus(): void {
     const epoch = this.pinStatusEpoch;
+    const seq = ++this.pinStatusSeq;
     this.systemService.getSecurityPinStatus().pipe(takeUntil(this.destroy$)).subscribe({
       next: (status) => {
-        if (epoch !== this.pinStatusEpoch) {
+        if (epoch !== this.pinStatusEpoch || seq !== this.pinStatusSeq) {
           return;
         }
         this.pinPending = status.pending;
@@ -261,9 +263,14 @@ export class SecurityComponent implements OnInit, OnDestroy {
         }
       },
       error: () => {
-        if (epoch === this.pinStatusEpoch && this.pinPending) {
+        if (epoch !== this.pinStatusEpoch || seq !== this.pinStatusSeq) {
+          return;
+        }
+        if (this.pinPending) {
           this.pinPending = false;
           this.clearPinPendingTimer();
+        } else if (this.pinActive) {
+          this.schedulePinPendingRefresh(5);
         }
       }
     });
@@ -277,6 +284,7 @@ export class SecurityComponent implements OnInit, OnDestroy {
         if (epoch !== this.pinStatusEpoch) {
           return;
         }
+        this.pinStatusEpoch++;
         this.requestingPin = false;
         this.pinPending = res.pending;
         if (res.pending) {
