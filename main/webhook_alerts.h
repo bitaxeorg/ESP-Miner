@@ -19,7 +19,8 @@ typedef enum {
 
 esp_err_t WEBHOOK_ALERTS_init(GlobalState *global_state);
 void WEBHOOK_ALERTS_notify_startup(void);
-void WEBHOOK_ALERTS_notify_block_found(double difficulty, double network_difficulty);
+// Returns whether the alert was queued (a webhook is set and block alerts are on).
+bool WEBHOOK_ALERTS_notify_block_found(double difficulty, double network_difficulty);
 void WEBHOOK_ALERTS_notify_best_difficulty(double difficulty, double network_difficulty);
 esp_err_t WEBHOOK_ALERTS_send_test(TickType_t timeout_ticks);
 esp_err_t WEBHOOK_ALERTS_send_test_event(WebhookAlertTestEvent test_event, TickType_t timeout_ticks);

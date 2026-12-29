@@ -17,18 +17,17 @@ function webhookUrlValidator(control: AbstractControl): ValidationErrors | null 
   if (!value || value === WEBHOOK_SENTINEL) {
     return null;
   }
-  if (value.length > 512 || /[^\x21-\x7e]/.test(value)) {
+  // The raw text is what gets saved, so apply the firmware's rules to it, not to the parsed URL
+  if (value.length > 512 || /[^\x21-\x7e]/.test(value) || !value.startsWith('https://') || value.includes('#')) {
     return { webhookUrl: true };
   }
   try {
     const parsed = new URL(value);
     const validPort = !parsed.port || (/^\d+$/.test(parsed.port) && Number(parsed.port) >= 1 && Number(parsed.port) <= 65535);
-    return parsed.protocol === 'https:' &&
-      parsed.hostname.includes('.') &&
+    return parsed.hostname.includes('.') &&
       validPort &&
       !parsed.username &&
-      !parsed.password &&
-      !parsed.hash
+      !parsed.password
       ? null
       : { webhookUrl: true };
   } catch {
@@ -47,6 +46,7 @@ export class WebhookAlertsComponent implements OnInit, OnChanges, OnDestroy {
 
   form: FormGroup;
   hasWebhook = false;
+  loadFailed = false;
   private destroy$ = new Subject<void>();
 
   constructor(
@@ -79,6 +79,10 @@ export class WebhookAlertsComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   load(): void {
+    // Until the stored settings are known, saving would overwrite them (an empty URL deletes the webhook)
+    this.form.disable();
+    this.hasWebhook = false;
+    this.loadFailed = false;
     this.systemService.getWebhookAlertSettings(this.uri)
       .pipe(this.loadingService.lockUIUntilComplete(), takeUntil(this.destroy$))
       .subscribe({
@@ -90,15 +94,17 @@ export class WebhookAlertsComponent implements OnInit, OnChanges, OnDestroy {
             blockFoundEnabled: settings.blockFoundEnabled,
             bestDiffEnabled: settings.bestDiffEnabled,
           });
+          this.form.enable();
         },
         error: (err: HttpErrorResponse) => {
+          this.loadFailed = true;
           this.toastr.error(`Could not load webhook alerts. ${getHttpErrorMessage(err, this.uri)}`);
         }
       });
   }
 
   save(): void {
-    if (this.form.invalid) {
+    if (this.form.disabled || this.form.invalid) {
       return;
     }
 

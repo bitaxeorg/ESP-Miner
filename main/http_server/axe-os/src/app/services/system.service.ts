@@ -1,4 +1,4 @@
-import { HttpClient, HttpEvent } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpEvent } from '@angular/common/http';
 import { Injectable, Optional } from '@angular/core';
 import { delay, Observable, of, timeout, from } from 'rxjs';
 import {
@@ -17,9 +17,12 @@ import * as functions from '../generated/functions';
 import { ISystemUpdateResponse } from 'src/models/ISystemUpdateResponse';
 
 import { environment } from '../../environments/environment';
+import { REQUEST_TIMEOUT_MS } from './auth.interceptor';
 import { useAnimation } from '@angular/animations';
 
 const API_TIMEOUT = 15000;
+// Per attempt, so waiting for the password prompt doesn't count
+const withTimeout = () => new HttpContext().set(REQUEST_TIMEOUT_MS, API_TIMEOUT);
 
 @Injectable({
   providedIn: 'root'
@@ -444,10 +447,10 @@ export class SystemApiService {
 
   public updateWebhookAlertSettings(uri: string = '', update: WebhookAlertUpdate): Observable<WebhookAlertSettings> {
     if (!environment.mock && this.api && !uri) {
-      return from(this.api.invoke(functions.updateWebhookAlertSettings, { body: update }));
+      return from(this.api.invoke(functions.updateWebhookAlertSettings, { body: update }, withTimeout()));
     }
     if (!environment.mock && uri) {
-      return this.httpClient.patch<WebhookAlertSettings>(`${uri}/api/system/alerts`, update);
+      return this.httpClient.patch<WebhookAlertSettings>(`${uri}/api/system/alerts`, update, { context: withTimeout() });
     }
     return of({
       hasWebhook: !!update.webhookUrl,
@@ -459,10 +462,10 @@ export class SystemApiService {
 
   public testWebhookAlert(uri: string = ''): Observable<GenericResponse> {
     if (!environment.mock && this.api && !uri) {
-      return from(this.api.invoke(functions.testWebhookAlert, {}) as Promise<GenericResponse>);
+      return from(this.api.invoke(functions.testWebhookAlert, {}, withTimeout()) as Promise<GenericResponse>);
     }
     if (!environment.mock && uri) {
-      return this.httpClient.post<GenericResponse>(`${uri}/api/system/alerts/test`, {});
+      return this.httpClient.post<GenericResponse>(`${uri}/api/system/alerts/test`, {}, { context: withTimeout() });
     }
     return of({ message: 'Webhook test delivered (mock)' });
   }

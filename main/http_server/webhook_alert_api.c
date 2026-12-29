@@ -161,8 +161,11 @@ esp_err_t PATCH_webhook_alert_settings(httpd_req_t *req)
 
     bool has_webhook = WEBHOOK_ALERTS_has_webhook();
     if (cJSON_IsString(url) && strcmp(url->valuestring, WEBHOOK_ALERT_SECRET_SENTINEL) != 0) {
+        if (!nvs_config_set_string(NVS_CONFIG_WEBHOOK_URL, url->valuestring)) {
+            cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save webhookUrl");
+        }
         has_webhook = url->valuestring[0] != '\0';
-        nvs_config_set_string(NVS_CONFIG_WEBHOOK_URL, url->valuestring);
     }
 
     bool watchdog_enabled = nvs_config_get_bool(NVS_CONFIG_WEBHOOK_WATCHDOG);

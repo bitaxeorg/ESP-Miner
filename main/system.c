@@ -550,12 +550,13 @@ void SYSTEM_notify_found_nonce(GlobalState * GLOBAL_STATE, double diff, bool is_
 {
     SystemModule * module = &GLOBAL_STATE->SYSTEM_MODULE;
     double network_diff = (double) GLOBAL_STATE->network_nonce_diff;
+    bool block_alerted = false;
 
     if (is_block) {
         module->block_found++;
         module->show_new_block = true;
         ESP_LOGI(TAG, "FOUND BLOCK!!!!!!!!!!!!!!!!!!!!!! diff: %f (count: %d)", diff, module->block_found);
-        WEBHOOK_ALERTS_notify_block_found(diff, network_diff);
+        block_alerted = WEBHOOK_ALERTS_notify_block_found(diff, network_diff);
     }
 
     if ((uint64_t) diff > module->best_session_nonce_diff) {
@@ -574,7 +575,7 @@ void SYSTEM_notify_found_nonce(GlobalState * GLOBAL_STATE, double diff, bool is_
     suffixString((uint64_t) diff, module->best_diff_string, DIFF_STRING_SIZE, 0);
 
     ESP_LOGI(TAG, "New best difficulty: %s", module->best_diff_string);
-    if (!is_block) {
+    if (!block_alerted) {
         WEBHOOK_ALERTS_notify_best_difficulty(diff, network_diff);
     }
 }

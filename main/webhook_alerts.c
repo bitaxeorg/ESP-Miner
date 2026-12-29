@@ -341,9 +341,9 @@ void WEBHOOK_ALERTS_notify_startup(void)
     }
 }
 
-void WEBHOOK_ALERTS_notify_block_found(double difficulty, double network_difficulty)
+bool WEBHOOK_ALERTS_notify_block_found(double difficulty, double network_difficulty)
 {
-    enqueue_event(WEBHOOK_EVENT_BLOCK_FOUND, difficulty, network_difficulty, 0, false, false);
+    return enqueue_event(WEBHOOK_EVENT_BLOCK_FOUND, difficulty, network_difficulty, 0, false, false) == ESP_OK;
 }
 
 void WEBHOOK_ALERTS_notify_best_difficulty(double difficulty, double network_difficulty)

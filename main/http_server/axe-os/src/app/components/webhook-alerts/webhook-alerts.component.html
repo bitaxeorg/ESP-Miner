@@ -34,8 +34,14 @@
       <small>Alerts when your miner finds a new best difficulty.</small>
     </div>
   </div>
+  @if (loadFailed) {
+    <div class="flex items-center gap-3 mb-4" data-testid="webhook-load-failed">
+      <small class="text-red-500">Could not load the webhook settings.</small>
+      <button type="button" class="btn whitespace-nowrap" (click)="load()">Retry</button>
+    </div>
+  }
   <div class="flex flex-col sm:flex-row sm:flex-wrap gap-3" data-testid="webhook-actions">
-    <button type="button" class="btn w-full sm:w-auto whitespace-nowrap" [disabled]="!form.dirty || form.invalid" (click)="save()">Save Alerts</button>
+    <button type="button" class="btn w-full sm:w-auto whitespace-nowrap" [disabled]="form.disabled || !form.dirty || form.invalid" (click)="save()">Save Alerts</button>
     <button type="button" class="btn w-full sm:w-auto whitespace-nowrap" [disabled]="testDisabled" (click)="testWebhook()">Send Test</button>
     <button type="button" class="btn btn-danger w-full sm:w-auto whitespace-nowrap" [disabled]="!hasWebhook" (click)="clearWebhook()">Clear Webhook</button>
   </div>

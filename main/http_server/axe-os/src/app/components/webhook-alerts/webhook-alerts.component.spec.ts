@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
-import { of } from 'rxjs';
+import { provideToastr, ToastrService } from 'ngx-toastr';
+import { of, throwError } from 'rxjs';
 
 import { WebhookAlertsComponent } from './webhook-alerts.component';
 import { SystemApiService } from '../../services/system.service';
@@ -68,6 +68,38 @@ describe('WebhookAlertsComponent', () => {
     expect(component.form.controls['webhookUrl'].invalid).toBeTrue();
   });
 
+  it('rejects URLs that only pass after the browser normalizes them', () => {
+    for (const url of ['HTTPS://example.com/hook', 'https://example.com/hook#']) {
+      component.form.controls['webhookUrl'].setValue(url);
+      expect(component.form.controls['webhookUrl'].invalid).withContext(url).toBeTrue();
+    }
+    component.form.controls['webhookUrl'].setValue('https://example.com/hook');
+    expect(component.form.controls['webhookUrl'].valid).toBeTrue();
+  });
+
+  it('cannot save, and so delete the webhook, until the settings have loaded', () => {
+    const toast = spyOn(TestBed.inject(ToastrService), 'error');
+    systemService.getWebhookAlertSettings.and.returnValue(throwError(() => new Error('offline')));
+    component.load();
+    fixture.detectChanges();
+    component.form.markAsDirty();
+    component.save();
+
+    expect(toast).toHaveBeenCalled();
+    expect(component.form.disabled).toBeTrue();
+    expect(systemService.updateWebhookAlertSettings).not.toHaveBeenCalled();
+
+    systemService.getWebhookAlertSettings.and.returnValue(of({
+      hasWebhook: true, watchdogEnabled: true, blockFoundEnabled: true, bestDiffEnabled: true,
+    }));
+    fixture.nativeElement.querySelector('[data-testid="webhook-load-failed"] button').click();
+    fixture.detectChanges();
+
+    expect(component.form.enabled).toBeTrue();
+    expect(component.hasWebhook).toBeTrue();
+    expect(fixture.nativeElement.querySelector('[data-testid="webhook-load-failed"]')).toBeNull();
+  });
+
   it('rejects malformed or out-of-range webhook ports', () => {
     for (const url of [
       'https://example.com:notaport/hook',
@@ -117,6 +149,8 @@ describe('WebhookAlertsComponent', () => {
     const actionRow = fixture.nativeElement.querySelector('[data-testid="webhook-actions"]') as HTMLElement;
     const actionButtons = Array.from(actionRow.querySelectorAll('button')) as HTMLElement[];
 
+    expect(labels.length).toBe(4);
+    expect(actionButtons.length).toBe(3);
     expect(labels.every(label => label.classList.contains('md:w-3/12'))).toBeTrue();
     expect(labels.every(label => label.classList.contains('xl:w-2/12'))).toBeTrue();
     expect(actionRow.classList.contains('flex-col')).toBeTrue();

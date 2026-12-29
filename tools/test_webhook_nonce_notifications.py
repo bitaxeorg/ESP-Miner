@@ -23,12 +23,16 @@ typedef struct {
 } SystemModule;
 typedef struct { SystemModule SYSTEM_MODULE; uint64_t network_nonce_diff; } GlobalState;
 static unsigned block_alerts, best_alerts, saves;
+static bool block_alerts_enabled = true;
 static void suffixString(uint64_t v, char *b, int n, int p) {
     (void)v; (void)b; (void)n; (void)p;
 }
 static void nvs_config_set_u64(int key, uint64_t v) { (void)key; (void)v; saves++; }
-static void WEBHOOK_ALERTS_notify_block_found(double diff, double network_diff) {
-    assert(diff > 0 && network_diff == 100); block_alerts++;
+static bool WEBHOOK_ALERTS_notify_block_found(double diff, double network_diff) {
+    assert(diff > 0 && network_diff == 100);
+    if (!block_alerts_enabled) return false;
+    block_alerts++;
+    return true;
 }
 static void WEBHOOK_ALERTS_notify_best_difficulty(double diff, double network_diff) {
     assert(diff > 0 && network_diff == 100); best_alerts++;
@@ -55,6 +59,10 @@ int main(void) {
     assert(block_alerts == 2 && best_alerts == 2 && saves == 3);
     assert(state.SYSTEM_MODULE.best_session_nonce_diff == 250);
     assert(state.SYSTEM_MODULE.best_nonce_diff == 250);
+    // With block alerts off, a record block still sends the best-difficulty alert.
+    block_alerts_enabled = false;
+    SYSTEM_notify_found_nonce(&state, 300, true);
+    assert(block_alerts == 2 && best_alerts == 3 && saves == 4);
     return 0;
 }
 '''

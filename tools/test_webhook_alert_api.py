@@ -39,6 +39,7 @@ typedef struct {int content_len; const char *body; void *user_ctx;} httpd_req_t;
 typedef enum {WEBHOOK_ALERT_TEST_GENERIC, WEBHOOK_ALERT_TEST_WATCHDOG,
  WEBHOOK_ALERT_TEST_BLOCK_FOUND, WEBHOOK_ALERT_TEST_BEST_DIFFICULTY} WebhookAlertTestEvent;
 #define ESP_OK 0
+#define ESP_FAIL -1
 #define ESP_ERR_INVALID_ARG 1
 #define ESP_ERR_TIMEOUT 2
 #define HTTPD_400_BAD_REQUEST 400
@@ -49,9 +50,10 @@ typedef enum {WEBHOOK_ALERT_TEST_GENERIC, WEBHOOK_ALERT_TEST_WATCHDOG,
 #define WEBHOOK_ALERT_REQUEST_MAX_LEN 1024
 #define WEBHOOK_ALERT_REQUEST_DEADLINE_MS 10000
 static int error_responses, response_status, recv_mode;
-static int network_result, cors_result, handler_calls;
+static int network_result, cors_result, auth_result, handler_calls;
 static int is_network_allowed(httpd_req_t *r) {(void)r; return network_result;}
 static int set_cors_headers(httpd_req_t *r) {(void)r; return cors_result;}
+static int http_auth_validate(httpd_req_t *r) {(void)r; return auth_result;}
 static int httpd_resp_send_500(httpd_req_t *r) {(void)r; response_status=500; return ESP_OK;}
 static int protected_handler(httpd_req_t *r) {(void)r; handler_calls++; return 73;}
 static int64_t clock_us, clock_step;
@@ -84,7 +86,9 @@ int main(void) {
  network_result=0; cors_result=1;
  rest_api_wrapper(&protected_req);
  assert(response_status==500 && handler_calls==0);
- cors_result=0;
+ cors_result=0; auth_result=1;
+ assert(rest_api_wrapper(&protected_req)==ESP_OK && handler_calls==0);
+ auth_result=0;
  assert(rest_api_wrapper(&protected_req)==73 && handler_calls==1);
  const char *invalid[]={"not-json","[]","{\"event\":7}","{\"event\":\"unknown\"}"};
  for(size_t i=0;i<sizeof(invalid)/sizeof(invalid[0]);i++) {
