@@ -270,6 +270,13 @@ export class SwarmComponent implements OnInit, OnDestroy {
     return this.isIpv6Address(host) && !host.startsWith('[') ? `[${host}]` : host;
   }
 
+  /** One spelling per IPv6 address, so equal addresses compare equal. */
+  private canonicalAddress(address: string): string {
+    return this.isIpv6Address(address)
+      ? new URL(`http://${this.formatHttpHost(address)}`).hostname.replace(/^\[|\]$/g, '')
+      : address;
+  }
+
   public httpBase(host?: string): string {
     return host === undefined ? window.location.origin : `http://${this.formatHttpHost(host)}`;
   }
@@ -461,7 +468,7 @@ private isIpAddress(value: string): boolean {
   }
 
   public add() {
-    const address = (this.form.value.manualAddAddress || '').trim();
+    const address = this.canonicalAddress((this.form.value.manualAddAddress || '').trim());
 
     this.httpClient.get<any>(`${this.httpBase(address)}/api/system/info`).pipe(
       catchError(error => {
@@ -497,7 +504,10 @@ private isIpAddress(value: string): boolean {
       }
       const { info, asic, ipv4 } = result;
 
-      if (this.swarm.some(item => item.connectionAddress === (ipv4 || address))) {
+      // An IPv6 address that just answered stays in use: the browser may not reach the IPv4 one.
+      const connectionAddress = this.isIpv6Address(address) ? address : (ipv4 || address);
+      if (this.swarm.some(item => this.canonicalAddress(item.connectionAddress) === connectionAddress ||
+          (ipv4 && (item.connectionAddress === ipv4 || item['ipv4'] === ipv4)))) {
         this.toastr.warning('Device already added to the swarm.', `Device at ${address}`);
         return;
       }
@@ -505,7 +515,7 @@ private isIpAddress(value: string): boolean {
       const device = {
         address: info['fullHostname'] || info['hostname'] || address,
         displayName: info['hostname'] ? info['hostname'].replace(/\.local$/i, '') : address,
-        connectionAddress: ipv4 || address,
+        connectionAddress,
         ...asic,
         ...info,
         ...this.numerizeDeviceBestDiffs(info),

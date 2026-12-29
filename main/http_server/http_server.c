@@ -329,6 +329,11 @@ static bool extract_origin_host(const char *origin, char *out_host, size_t out_h
         return inet_pton(AF_INET6, out_host, &v6) == 1;
     }
 
+    // A single trailing dot is legal DNS syntax (miner.local.)
+    if (host_len > 1 && out_host[host_len - 1] == '.') {
+        out_host[--host_len] = '\0';
+    }
+
     size_t label_len = 0;
     for (size_t i = 0; i <= host_len; i++) {
         unsigned char c = (unsigned char)out_host[i];
@@ -337,7 +342,7 @@ static bool extract_origin_host(const char *origin, char *out_host, size_t out_h
             label_len = 0;
         } else {
             if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                  (c >= '0' && c <= '9') || (c == '-' && label_len > 0))) return false;
+                  (c >= '0' && c <= '9') || c == '_' || (c == '-' && label_len > 0))) return false;
             label_len++;
         }
     }
