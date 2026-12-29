@@ -116,6 +116,7 @@ void bm13xx_harness_set_job(uint32_t version, bool valid, bool present)
         fixture_state.job_store.entries[JOB_SLOT].job = (asic_job_t){
             .version = version,
             .version_mask = BIP320_VERSION_ROLLING_MASK,
+            .hw_version_mask = BIP320_VERSION_ROLLING_MASK,
         };
         fixture_state.job_store.entries[JOB_SLOT].is_valid = valid;
     } else {

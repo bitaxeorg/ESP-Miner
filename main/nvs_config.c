@@ -59,6 +59,8 @@ static Settings settings[NVS_CONFIG_COUNT] = {
     [NVS_CONFIG_WIFI_PASS]                             = {.nvs_key_name = "wifipass",        .type = TYPE_STR,   .default_value = {.str = (char *)CONFIG_ESP_WIFI_PASSWORD},            .rest_name = "wifiPass",                           .min = 0,  .max = 63},
     [NVS_CONFIG_HOSTNAME]                              = {.nvs_key_name = "hostname",        .type = TYPE_STR,   .default_value = {.str = (char *)CONFIG_LWIP_LOCAL_HOSTNAME},          .rest_name = "hostname",                           .min = 1,  .max = 32},
     [NVS_CONFIG_USE_NTP]                               = {.nvs_key_name = "usentp",          .type = TYPE_BOOL,  .default_value = {.b = false},                                         .rest_name = "useNTP",                             .min = 0,  .max = 1},
+    [NVS_CONFIG_AXEOS_PASSWORD]                        = {.nvs_key_name = "axeospassword",   .type = TYPE_STR,   .default_value = {.str = ""},                                          .rest_name = "axeosPassword",                      .min = 0,  .max = 64},
+    [NVS_CONFIG_AUTH_READ_REQUIRED]                    = {.nvs_key_name = "authreadreq",     .type = TYPE_BOOL,  .default_value = {.b = false},                                         .rest_name = "authReadRequired",                   .min = 0,  .max = 1},
 
     [NVS_CONFIG_POOL]                                  = {.nvs_key_name = "pool",            .type = TYPE_STR,   .default_value = {.str = ""},                                          .rest_name = "pools",                              .min = 0,  .max = NVS_STR_LIMIT, .array_size = MAX_POOLS},
     [NVS_CONFIG_USE_FALLBACK_STRATUM]                  = {.nvs_key_name = "usefbstartum",    .type = TYPE_BOOL,                                                                         .rest_name = "useFallbackStratum",                 .min = 0,  .max = 1},
@@ -519,7 +521,17 @@ esp_err_t nvs_config_init(void)
                                 break;
                             }
                             free(buf);
+                        } else {
+                            ret = ESP_ERR_NO_MEM;
                         }
+                    }
+
+                    if (key == NVS_CONFIG_AXEOS_PASSWORD &&
+                        ret != ESP_ERR_NVS_NOT_FOUND &&
+                        !(ret == ESP_OK && len <= 1)) {
+                        ESP_LOGE(TAG, "Failed to load AxeOS password from NVS: %s", esp_err_to_name(ret));
+                        setting->value[idx].str = NULL;
+                        break;
                     }
 
                     const char *def = setting->default_value.str ? setting->default_value.str : "";
@@ -657,34 +669,47 @@ char *nvs_config_get_string_indexed(NvsConfigKey key, int index)
     return result;
 }
 
-void nvs_config_set_string(NvsConfigKey key, const char *value)
+bool nvs_config_set_string(NvsConfigKey key, const char *value)
 {
     Settings *setting = nvs_config_get_settings(key);
-    if (!setting || setting->type != TYPE_STR || !value) return;
+    if (!setting || setting->type != TYPE_STR || !value) return false;
+
+    const char *final_val = value;
+    char hashed_hex[65] = {0};
+
+    if (key == NVS_CONFIG_AXEOS_PASSWORD && strlen(value) > 0) {
+        unsigned char hash[32];
+        if (!sha256_bin((const uint8_t *)value, strlen(value), hash)) {
+            ESP_LOGE(TAG, "Failed to hash AxeOS password; retaining existing credentials");
+            return false;
+        }
+        bin2hex(hash, 32, hashed_hex, sizeof(hashed_hex));
+        final_val = hashed_hex;
+    }
 
     xSemaphoreTake(nvs_update_mutex, portMAX_DELAY);
 
     xSemaphoreTake(nvs_cache_mutex, portMAX_DELAY);
-    if (setting->value[0].str && strcmp(setting->value[0].str, value) == 0 && setting->is_set) {
+    if (setting->value[0].str && strcmp(setting->value[0].str, final_val) == 0 && setting->is_set) {
         xSemaphoreGive(nvs_cache_mutex);
         xSemaphoreGive(nvs_update_mutex);
-        return;
+        return true;
     }
     xSemaphoreGive(nvs_cache_mutex);
 
-    char *new_str = strdup(value);
+    char *new_str = strdup(final_val);
     if (!new_str) {
         ESP_LOGE(TAG, "Failed to allocate memory for string cache update");
         xSemaphoreGive(nvs_update_mutex);
-        return;
+        return false;
     }
 
-    char *queue_str = strdup(value);
+    char *queue_str = strdup(final_val);
     if (!queue_str) {
         ESP_LOGE(TAG, "Failed to allocate memory for string queue update");
         free(new_str);
         xSemaphoreGive(nvs_update_mutex);
-        return;
+        return false;
     }
 
     xSemaphoreTake(nvs_cache_mutex, portMAX_DELAY);
@@ -698,6 +723,7 @@ void nvs_config_set_string(NvsConfigKey key, const char *value)
     xQueueSend(nvs_save_queue, &update, portMAX_DELAY);
 
     xSemaphoreGive(nvs_update_mutex);
+    return true;
 }
 
 void nvs_config_set_string_indexed(NvsConfigKey key, int index, const char *value)

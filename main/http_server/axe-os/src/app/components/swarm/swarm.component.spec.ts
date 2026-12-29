@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { HttpClient, provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
+import { HttpClient, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideToastr, ToastrService } from 'ngx-toastr';
 import { of, throwError } from 'rxjs';
 
 import { FormControl } from '@angular/forms';
@@ -432,6 +432,23 @@ describe('SwarmComponent', () => {
     it('should link via bare hostname when dashboard is accessed via bare hostname', () => {
       spyOn(component, 'getCurrentHostname').and.returnValue('bitaxe-gamma-0');
       expect(component.getDeviceLink(mockDevice)).toBe('bitaxe-gamma-1');
+    });
+  });
+
+  describe('postAction', () => {
+    it('shows a password required error instead of success when restart returns 401', () => {
+      const toastr = TestBed.inject(ToastrService);
+      const errorSpy = spyOn(toastr, 'error');
+      const successSpy = spyOn(toastr, 'success');
+      spyOn(window, 'confirm').and.returnValue(true);
+      spyOn(httpClient, 'post').and.returnValue(
+        throwError(() => new HttpErrorResponse({ status: 401, statusText: 'Unauthorized' }))
+      );
+
+      component.postAction({ connectionAddress: '192.168.1.51', hostname: 'bitaxe-1' }, 'restart');
+
+      expect(errorSpy).toHaveBeenCalledWith('Password required', jasmine.any(String));
+      expect(successSpy).not.toHaveBeenCalled();
     });
   });
 });

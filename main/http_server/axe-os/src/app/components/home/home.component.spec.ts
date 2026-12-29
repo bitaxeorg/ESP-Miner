@@ -164,7 +164,9 @@ const mockSystemInfo: ISystemInfo = {
   fallbackStratumPort: 3333,
   fallbackStratumProtocol: 'SV1',
   isUsingFallbackStratum: 0,
-  useFallbackStratum: 0
+  useFallbackStratum: 0,
+  authEnabled: 0,
+  authReadRequired: 0
 };
 
 const mockSystemStatistics: ISystemStatistics = {
@@ -278,6 +280,21 @@ describe('HomeComponent', () => {
     // When pool difficulty is 0 (disconnected or waiting for diff), no warning
     component.handleSystemMessages({ ...info, poolDifficulty: 0, asicDifficulty: 256 }, error);
     expect(component.messages.some(message => message.type === 'POOL_DIFFICULTY_LOW')).toBeFalse();
+  });
+
+  it('shows MINING_FAULT error when mining_fault is set', () => {
+    const error = { duration: 0, startTime: null };
+    component.handleSystemMessages(mockSystemInfo, error);
+    expect(component.messages.some(message => message.type === 'MINING_FAULT')).toBeFalse();
+
+    component.handleSystemMessages({ ...mockSystemInfo, mining_fault: 'Pool version mask 000aa000 is too narrow or fragmented for BM1370' }, error);
+    const fault = component.messages.find(message => message.type === 'MINING_FAULT');
+    expect(fault).toBeDefined();
+    expect(fault?.severity).toBe('error');
+    expect(fault?.text).toContain('000aa000');
+
+    component.handleSystemMessages(mockSystemInfo, error);
+    expect(component.messages.some(message => message.type === 'MINING_FAULT')).toBeFalse();
   });
 
   it('handles mining reward messages using coinbasePayoutStatus', () => {

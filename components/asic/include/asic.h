@@ -22,9 +22,9 @@ task_result * ASIC_process_work(GlobalState * GLOBAL_STATE);
 int ASIC_set_max_baud(GlobalState * GLOBAL_STATE);
 /* The caller retains ownership and may release the job after this call. */
 void ASIC_send_job(GlobalState *state, const asic_job_t *job);
-void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t mask);
+void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t hw_version_mask);
 void ASIC_set_frequency(GlobalState * GLOBAL_STATE);
-float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t version_mask);
+float ASIC_get_asic_job_frequency_ms(GlobalState * GLOBAL_STATE, uint32_t hw_version_mask);
 void ASIC_read_registers(GlobalState * GLOBAL_STATE);
 esp_err_t ASIC_get_domain_measurement(GlobalState * GLOBAL_STATE, uint8_t asic_nr,
                                       uint8_t domain_nr, asic_domain_measurement_t * measurement);

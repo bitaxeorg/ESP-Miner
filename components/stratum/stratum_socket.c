@@ -37,11 +37,72 @@ static void dns_found_cb(const char *name, const ip_addr_t *ipaddr, void *callba
     }
 }
 
-esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, stratum_connection_info_t *conn_info)
+const char *stratum_socket_strip_brackets(const char *hostname, char *buf, size_t buf_len)
+{
+    size_t len = strlen(hostname);
+    if (len < 3 || hostname[0] != '[' || hostname[len - 1] != ']' || len - 2 >= buf_len) {
+        return hostname;
+    }
+    memcpy(buf, hostname + 1, len - 2);
+    buf[len - 2] = '\0';
+    return buf;
+}
+
+static bool is_ip_literal(const char *hostname)
+{
+    if (hostname == NULL) {
+        return false;
+    }
+    char buf[INET6_ADDRSTRLEN + 16];
+    ip_addr_t addr;
+    return ipaddr_aton(stratum_socket_strip_brackets(hostname, buf, sizeof(buf)), &addr) != 0;
+}
+
+// A unique local source only reaches unique local destinations, the same rule
+// RFC 6724 address selection applies, so a ULA-only LAN keeps using IPv4 for
+// pools on the Internet.
+// Not static so the unit test can reach it; not part of the public header.
+bool stratum_socket_ipv6_source_for(const struct in6_addr *dest, bool has_global, bool has_unique_local)
+{
+    if ((dest->s6_addr[0] & 0xfe) == 0xfc) {
+        return has_unique_local;
+    }
+    return has_global;
+}
+
+static void ipv6_sources(bool *has_global, bool *has_unique_local)
+{
+    *has_global = false;
+    *has_unique_local = false;
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!netif) {
+        return;
+    }
+
+    esp_ip6_addr_t addrs[LWIP_IPV6_NUM_ADDRESSES];
+    int count = esp_netif_get_all_preferred_ip6(netif, addrs);
+    for (int i = 0; i < count; i++) {
+        esp_ip6_addr_type_t type = esp_netif_ip6_get_addr_type(&addrs[i]);
+        *has_global |= (type == ESP_IP6_ADDR_IS_GLOBAL);
+        *has_unique_local |= (type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL);
+    }
+}
+
+esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, int addr_family, stratum_connection_info_t *conn_info)
 {
     // Input validation
     if (hostname == NULL || conn_info == NULL || port == 0) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    char literal[INET6_ADDRSTRLEN + 16];
+    hostname = stratum_socket_strip_brackets(hostname, literal, sizeof(literal));
+
+    u8_t dns_addrtype = LWIP_DNS_ADDRTYPE_DEFAULT;
+    if (addr_family == AF_INET6) {
+        dns_addrtype = LWIP_DNS_ADDRTYPE_IPV6;
+    } else if (addr_family == AF_INET) {
+        dns_addrtype = LWIP_DNS_ADDRTYPE_IPV4;
     }
 
     ESP_LOGD(TAG, "Resolving address for %s:%u", hostname, port);
@@ -51,7 +112,7 @@ esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, stratum_co
         return ESP_ERR_NO_MEM;
     }
 
-    err_t dns_err = dns_gethostbyname_addrtype(hostname, &ctx->ip, dns_found_cb, ctx, LWIP_DNS_ADDRTYPE_DEFAULT);
+    err_t dns_err = dns_gethostbyname_addrtype(hostname, &ctx->ip, dns_found_cb, ctx, dns_addrtype);
 
     if (dns_err == ERR_OK) {
         ctx->status = 1;
@@ -71,7 +132,11 @@ esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, stratum_co
         }
 
         free(ctx);
-        ESP_LOGE(TAG, "DNS resolution failed for %s (err %d)", hostname, (int)dns_err);
+        if (addr_family == AF_INET6) {
+            ESP_LOGD(TAG, "No IPv6 address for %s", hostname);
+        } else {
+            ESP_LOGE(TAG, "DNS resolution failed for %s (err %d)", hostname, (int)dns_err);
+        }
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -134,6 +199,34 @@ esp_err_t stratum_socket_resolve(const char *hostname, uint16_t port, stratum_co
 
     ESP_LOGI(TAG, "Resolved %s:%u → %s", hostname, port, conn_info->host_ip);
     return ESP_OK;
+}
+
+esp_err_t stratum_socket_resolve_preferred(const char *hostname, uint16_t port, bool try_ipv6,
+                                          stratum_connection_info_t *conn_info, bool *ipv6_preferred)
+{
+    *ipv6_preferred = false;
+    if (is_ip_literal(hostname)) {
+        return stratum_socket_resolve(hostname, port, AF_UNSPEC, conn_info);
+    }
+
+    bool has_global, has_unique_local;
+    ipv6_sources(&has_global, &has_unique_local);
+    if (try_ipv6 && (has_global || has_unique_local) &&
+        stratum_socket_resolve(hostname, port, AF_INET6, conn_info) == ESP_OK) {
+        const struct sockaddr_in6 *addr6 = (const struct sockaddr_in6 *)&conn_info->dest_addr;
+        if (stratum_socket_ipv6_source_for(&addr6->sin6_addr, has_global, has_unique_local)) {
+            *ipv6_preferred = true;
+            return ESP_OK;
+        }
+    }
+
+    // Ask for IPv4 explicitly. The default lookup returns a cached AAAA record
+    // when no A record is cached.
+    esp_err_t err = stratum_socket_resolve(hostname, port, AF_INET, conn_info);
+    if (err == ESP_ERR_NOT_FOUND) {
+        err = stratum_socket_resolve(hostname, port, AF_UNSPEC, conn_info);
+    }
+    return err;
 }
 
 void stratum_socket_set_options(esp_transport_handle_t transport)

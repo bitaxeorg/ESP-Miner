@@ -68,6 +68,7 @@ typedef struct SystemModule
     char ipv6_addr_str[64]; // IPv6 address string with zone identifier (INET6_ADDRSTRLEN=46 + % + interface=15)
     char ap_ssid[12];
     bool ap_enabled;
+    bool ap_enabled_by_button;
     bool is_connected;
     int identify_mode_time_ms;
     PoolConfig pools[MAX_POOLS];
@@ -91,6 +92,8 @@ typedef struct SystemModule
     char firmware_update_status[20];
     bool hardware_fault;
     char hardware_fault_msg[64];
+    bool mining_fault;
+    char mining_fault_msg[96];
     const char * asic_status;
     char * version;
     char * axeOSVersion;

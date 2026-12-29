@@ -62,6 +62,7 @@ static uint16_t ap_number = 0;
 static wifi_ap_record_t ap_info[WIFI_SCAN_MAX_AP_COUNT];
 static int s_retry_num = 0;
 static int clients_connected_to_ap = 0;
+static bool ap_enabled_by_button = false;
 static bool mdns_initialized = false;
 static bool mdns_init_in_progress = false;
 
@@ -479,11 +480,14 @@ static void event_handler(void * arg, esp_event_base_t event_base, int32_t event
         if (event_id == WIFI_EVENT_AP_START) {
             ESP_LOGI(TAG, "Configuration Access Point enabled");
             GLOBAL_STATE->SYSTEM_MODULE.ap_enabled = true;
+            GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button = ap_enabled_by_button;
         }
                 
         if (event_id == WIFI_EVENT_AP_STOP) {
             ESP_LOGI(TAG, "Configuration Access Point disabled");
             GLOBAL_STATE->SYSTEM_MODULE.ap_enabled = false;
+            GLOBAL_STATE->SYSTEM_MODULE.ap_enabled_by_button = false;
+            ap_enabled_by_button = false;
         }
 
         if (event_id == WIFI_EVENT_AP_STACONNECTED) {
@@ -596,8 +600,10 @@ void toggle_wifi_softap(void)
         ESP_ERROR_CHECK(err);
     
         if (mode == WIFI_MODE_APSTA) {
+            ap_enabled_by_button = false;
             wifi_softap_off();
         } else {
+            ap_enabled_by_button = true;
             wifi_softap_on();
         }
     }
