@@ -1,9 +1,22 @@
 CONFIG_ESP_INT_WDT=n
 CONFIG_ESP_TASK_WDT=n
+# Exercise large Stratum jobs with QEMU's emulated Quad PSRAM (-m 4).
 CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_40M=y
 # QEMU esp32s3 GDMA SHA peripheral does not support external PSRAM buffers
 CONFIG_MBEDTLS_HARDWARE_SHA=n
 # Unity runs job fixtures and production hashing on the main task; use the
 # same stack budget as the firmware's job and result tasks.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+
+# Enable ChaCha20-Poly1305 for SV2 Noise AEAD unit tests.
+CONFIG_MBEDTLS_CHACHA20_C=y
+CONFIG_MBEDTLS_CHACHAPOLY_C=y
+
+# BOOT regressions compile the production screen and display initialization paths.
+CONFIG_LV_USE_QRCODE=y
+CONFIG_LV_USE_LOG=y
+# LVGL and unit test suites exceed the default 1 MB factory app partition.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

@@ -32,6 +32,7 @@ esp_err_t websocket_post_handshake_api(httpd_req_t *req);
 esp_err_t websocket_handler(httpd_req_t *req);
 
 void websocket_close_fn(httpd_handle_t hd, int sockfd);
+void websocket_close_all_clients(void);
 
 /**
  * Notifies the WebSocket task that new log data is available in the ring buffer.

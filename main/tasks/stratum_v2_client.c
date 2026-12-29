@@ -172,16 +172,35 @@ int stratum_v2_submit_share(GlobalState *GLOBAL_STATE, const asic_job_t *active_
         return -1;
     }
 
+    uint64_t now_us = esp_timer_get_time();
+    POOL_timing_record(GLOBAL_STATE, active_job->pool_id, sequence_number, now_us);
+
     int ret = sv2_noise_send(conn->noise_ctx, conn->transport, buf, len);
     if (ret >= 0) {
-        POOL_timing_record(GLOBAL_STATE, active_job->pool_id, sequence_number, esp_timer_get_time());
         if (sent_time_us) {
-            *sent_time_us = esp_timer_get_time();
+            *sent_time_us = now_us;
         }
         POOL_notify_submitted_share(GLOBAL_STATE, active_job->pool_id);
+    } else {
+        POOL_timing_record(GLOBAL_STATE, active_job->pool_id, sequence_number, 0);
     }
     pthread_mutex_unlock(&s_v2_conn_mutex);
     return ret;
+}
+
+static uint8_t sv2_pick_job_slot(GlobalState *GLOBAL_STATE, uint16_t pool_idx,
+                                 const sv2_conn_t *conn, uint32_t job_id)
+{
+    uint8_t active_slot = GLOBAL_STATE->SYSTEM_MODULE.pool_sessions[pool_idx].active_job_slot_idx;
+    uint8_t slot = (uint8_t)(job_id % MINER_JOB_POOL_SIZE);
+    for (uint8_t i = 0; i < MINER_JOB_POOL_SIZE; i++) {
+        bool in_use = (slot == active_slot) || (conn->has_notified_slot && slot == conn->last_notified_slot);
+        if (!in_use) {
+            return slot;
+        }
+        slot = (uint8_t)((slot + 1U) % MINER_JOB_POOL_SIZE);
+    }
+    return (uint8_t)(job_id % MINER_JOB_POOL_SIZE);
 }
 
 static void stratum_v2_handle_new_extended_mining_job(GlobalState *GLOBAL_STATE, uint16_t pool_idx, sv2_conn_t *conn,
@@ -194,7 +213,7 @@ static void stratum_v2_handle_new_extended_mining_job(GlobalState *GLOBAL_STATE,
 
     uint32_t job_id = (uint32_t)payload[4] | ((uint32_t)payload[5] << 8) |
                       ((uint32_t)payload[6] << 16) | ((uint32_t)payload[7] << 24);
-    uint8_t slot = (uint8_t)(job_id % MINER_JOB_POOL_SIZE);
+    uint8_t slot = sv2_pick_job_slot(GLOBAL_STATE, pool_idx, conn, job_id);
     miner_job_t *job = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
     if (!job) {
         ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
@@ -245,6 +264,8 @@ static void stratum_v2_handle_new_extended_mining_job(GlobalState *GLOBAL_STATE,
             POOL_set_difficulty(GLOBAL_STATE, pool_idx, target_to_diff(conn->target));
         }
         if (is_active_pool) {
+            conn->last_notified_slot = slot;
+            conn->has_notified_slot = true;
             SYSTEM_notify_new_ntime(GLOBAL_STATE, job->ntime);
             if (GLOBAL_STATE->create_jobs_task_handle) {
                 xTaskNotify(GLOBAL_STATE->create_jobs_task_handle,
@@ -275,7 +296,7 @@ static void stratum_v2_handle_new_mining_job(GlobalState *GLOBAL_STATE, uint16_t
         return;
     }
 
-    uint8_t slot = (uint8_t)(job_id % MINER_JOB_POOL_SIZE);
+    uint8_t slot = sv2_pick_job_slot(GLOBAL_STATE, pool_idx, conn, job_id);
     miner_job_t *job = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
     if (!job) {
         ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
@@ -313,6 +334,8 @@ static void stratum_v2_handle_new_mining_job(GlobalState *GLOBAL_STATE, uint16_t
             POOL_set_difficulty(GLOBAL_STATE, pool_idx, target_to_diff(conn->target));
         }
         if (is_active_pool) {
+            conn->last_notified_slot = slot;
+            conn->has_notified_slot = true;
             SYSTEM_notify_new_ntime(GLOBAL_STATE, job->ntime);
             if (GLOBAL_STATE->create_jobs_task_handle) {
                 xTaskNotify(GLOBAL_STATE->create_jobs_task_handle,
@@ -351,15 +374,27 @@ static void stratum_v2_handle_set_new_prev_hash(GlobalState *GLOBAL_STATE, uint1
     conn->prev_hash_nbits = nbits;
     conn->has_prev_hash = true;
 
-    uint8_t slot = (uint8_t)(job_id % MINER_JOB_POOL_SIZE);
-    miner_job_t *job = POOL_get_job_slot(GLOBAL_STATE, pool_idx, slot);
-    if (!job) {
-        ESP_LOGE(TAG, "Failed to allocate job slot for pool %u", pool_idx);
-        return;
+    // SetNewPrevHash invalidates every queued future job except the one it
+    // references (SV2 spec 5.3.17), whether or not that job is still in a slot.
+    uint8_t slot = 0;
+    miner_job_t *job = NULL;
+    bool job_valid = false;
+    for (uint8_t s = 0; s < MINER_JOB_POOL_SIZE; s++) {
+        if (!(conn->pending_jobs_valid & (1U << s))) {
+            continue;
+        }
+        miner_job_t *candidate = POOL_get_job_slot(GLOBAL_STATE, pool_idx, s);
+        if (candidate && (uint32_t)strtoul(candidate->job_id, NULL, 10) == job_id) {
+            slot = s;
+            job = candidate;
+            job_valid = true;
+            break;
+        }
     }
+    conn->pending_jobs_valid = 0;
 
-    if ((conn->pending_jobs_valid & (1U << slot)) &&
-        (uint32_t)strtoul(job->job_id, NULL, 10) == job_id) {
+    if (job_valid) {
+        conn->pending_jobs_valid = (uint16_t)(1U << slot);
         clear_active_job_ids(conn->active_job_ids, &conn->active_job_ids_count);
         add_active_job_id(conn->active_job_ids, &conn->active_job_ids_count, job_id);
 
@@ -381,6 +416,8 @@ static void stratum_v2_handle_set_new_prev_hash(GlobalState *GLOBAL_STATE, uint1
             POOL_set_difficulty(GLOBAL_STATE, pool_idx, target_to_diff(conn->target));
         }
         if (is_active_pool) {
+            conn->last_notified_slot = slot;
+            conn->has_notified_slot = true;
             SYSTEM_notify_new_ntime(GLOBAL_STATE, job->ntime);
             if (GLOBAL_STATE->create_jobs_task_handle) {
                 xTaskNotify(GLOBAL_STATE->create_jobs_task_handle,
@@ -460,7 +497,7 @@ static void stratum_v2_handle_set_extranonce_prefix(sv2_conn_t *conn,
     }
 }
 
-esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
+esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr)
 {
     if (!GLOBAL_STATE || pool_idx >= MAX_POOLS) {
         return ESP_ERR_INVALID_ARG;
@@ -499,8 +536,8 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     s_v2_conns[pool_idx] = conn;
     pthread_mutex_unlock(&s_v2_conn_mutex);
 
-    uint8_t *frame_buf = heap_caps_malloc(SV2_MAX_FRAME_SIZE, MALLOC_CAP_SPIRAM);
-    uint8_t *recv_buf = heap_caps_malloc(SV2_MAX_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+    uint8_t *frame_buf = heap_caps_malloc(SV2_MAX_SEND_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint8_t *recv_buf = heap_caps_malloc(SV2_MAX_RECV_FRAME_SIZE + SV2_NOISE_MAC_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
     if (!frame_buf || !recv_buf) {
         ESP_LOGE(TAG, "Failed to allocate frame buffers");
@@ -512,7 +549,8 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
     esp_err_t run_result = ESP_FAIL;
 
-    ESP_LOGI(TAG, "Connecting to stratum2+tcp://%s:%d", stratum_url, port);
+    bool bare_ipv6 = strchr(stratum_url, ':') && stratum_url[0] != '[';
+    ESP_LOGI(TAG, "Connecting to stratum2+tcp://%s%s%s:%d", bare_ipv6 ? "[" : "", stratum_url, bare_ipv6 ? "]" : "", port);
 
     esp_transport_handle_t transport = esp_transport_tcp_init();
     if (!transport) {
@@ -521,14 +559,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         goto cleanup;
     }
 
-    stratum_connection_info_t conn_info;
-    if (stratum_socket_resolve(stratum_url, port, &conn_info) != ESP_OK) {
-        ESP_LOGE(TAG, "Address resolution failed for %s", stratum_url);
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool unreachable");
-        esp_transport_close(transport);
-        esp_transport_destroy(transport);
-        goto cleanup;
-    }
+    stratum_connection_info_t conn_info = *addr;
 
     int64_t connect_start_us = esp_timer_get_time();
 
@@ -579,9 +610,12 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         ESP_LOGW(TAG, "No authority pubkey configured, server identity will not be verified");
     }
 
-    if (sv2_noise_handshake(noise_ctx, transport, has_auth ? auth_key : NULL) != 0) {
+    int hs_ret = sv2_noise_handshake(noise_ctx, transport, has_auth ? auth_key : NULL);
+    if (hs_ret != 0) {
         ESP_LOGE(TAG, "Noise handshake failed, reconnecting...");
-        stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Auth failed - check key");
+        // A date failure means the key matched, so don't point the user at it.
+        stratum_set_pool_error(GLOBAL_STATE, pool_idx,
+                               hs_ret == SV2_NOISE_ERR_CERT_DATES ? "Certificate invalid" : "Auth failed - check key");
         goto cleanup;
     }
 
@@ -603,7 +637,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         ESP_LOGI(TAG, "Sending SetupConnection (vendor=bitaxe, hw=%s, channel=%s)",
                  device_model ? device_model : "",
                  sv2_channel_type_to_string(channel_type));
-        int frame_len = sv2_build_setup_connection(frame_buf, SV2_MAX_FRAME_SIZE,
+        int frame_len = sv2_build_setup_connection(frame_buf, SV2_MAX_SEND_FRAME_SIZE,
                                                    stratum_url, port,
                                                    "bitaxe", device_model ? device_model : "",
                                                    "", "", setup_flags);
@@ -617,7 +651,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     // 2. Receive SetupConnectionSuccess
     {
         if (sv2_noise_recv(noise_ctx, transport, hdr_buf, recv_buf,
-                           SV2_MAX_FRAME_SIZE, &payload_len) != 0) {
+                           SV2_MAX_RECV_FRAME_SIZE, &payload_len) != 0) {
             ESP_LOGE(TAG, "Failed to receive SetupConnectionSuccess");
             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool not responding");
             goto cleanup;
@@ -654,11 +688,11 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
 
         if (channel_type == SV2_CHANNEL_EXTENDED) {
             ESP_LOGI(TAG, "Opening extended mining channel (user=%s)", user[0] ? user : "(empty)");
-            frame_len = sv2_build_open_extended_mining_channel(frame_buf, SV2_MAX_FRAME_SIZE,
-                                                                1, user, hash_rate, SV2_MIN_EXTRANONCE_SIZE);
+            frame_len = sv2_build_open_extended_mining_channel(frame_buf, SV2_MAX_SEND_FRAME_SIZE,
+                                                               1, user, hash_rate, SV2_MIN_EXTRANONCE_SIZE);
         } else {
             ESP_LOGI(TAG, "Opening standard mining channel (user=%s)", user[0] ? user : "(empty)");
-            frame_len = sv2_build_open_standard_mining_channel(frame_buf, SV2_MAX_FRAME_SIZE,
+            frame_len = sv2_build_open_standard_mining_channel(frame_buf, SV2_MAX_SEND_FRAME_SIZE,
                                                                 1, user, hash_rate);
         }
 
@@ -672,7 +706,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
     // 4. Receive OpenMiningChannelSuccess
     {
         if (sv2_noise_recv(noise_ctx, transport, hdr_buf, recv_buf,
-                           SV2_MAX_FRAME_SIZE, &payload_len) != 0) {
+                           SV2_MAX_RECV_FRAME_SIZE, &payload_len) != 0) {
             ESP_LOGE(TAG, "Failed to receive OpenChannelSuccess");
             stratum_set_pool_error(GLOBAL_STATE, pool_idx, "Pool not responding");
             goto cleanup;
@@ -765,7 +799,7 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
         }
 
         if (sv2_noise_recv(noise_ctx, transport, hdr_buf, recv_buf,
-                           SV2_MAX_FRAME_SIZE, &payload_len) != 0) {
+                           SV2_MAX_RECV_FRAME_SIZE, &payload_len) != 0) {
             if (stratum_reconnect_requested()) {
                 ESP_LOGI(TAG, "Reconnect requested during recv");
                 run_result = ESP_OK;
@@ -857,6 +891,10 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
                         ESP_LOGW(TAG, "Dropping SubmitSharesError for unsent sequence %lu (sent %lu)",
                                  (unsigned long)seq_num, (unsigned long)conn->sequence_number);
                         break;
+                    }
+                    float response_time_ms = POOL_timing_calculate_ms(GLOBAL_STATE, pool_idx, seq_num, esp_timer_get_time());
+                    if (response_time_ms >= 0) {
+                        POOL_record_response_time(GLOBAL_STATE, pool_idx, response_time_ms, 1);
                     }
                     ESP_LOGW(TAG, "Share rejected: %s", error_code);
                     POOL_notify_rejected_share(GLOBAL_STATE, pool_idx, error_code);

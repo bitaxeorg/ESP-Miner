@@ -52,6 +52,6 @@ esptool --chip esp32s3 merge-bin --pad-to-size 16MB -o flash_image.bin @flash_ar
 
 echo "Running tests in QEMU emulator..."
 rm -f output.log
-timeout 5m qemu-system-xtensa -machine esp32s3 -nographic -no-reboot -watchdog-action shutdown -drive file=flash_image.bin,if=mtd,format=raw -m 4 -serial file:output.log
+timeout 5m qemu-system-xtensa -machine esp32s3 -nographic -no-reboot -watchdog-action shutdown -drive file=flash_image.bin,if=mtd,format=raw -m 4 -serial file:output.log < /dev/null
 cat output.log
 grep -q -E '[[:digit:]]+ Tests [[:digit:]]+ Failures [[:digit:]]+ Ignored' output.log
