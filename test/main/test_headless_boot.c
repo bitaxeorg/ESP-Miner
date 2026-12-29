@@ -50,6 +50,11 @@ static void headless_set_bool(NvsConfigKey key, bool value)
     (void)value;
 }
 
+static esp_err_t headless_nvs_flush(void)
+{
+    return ESP_OK;
+}
+
 static esp_reset_reason_t headless_reset_reason(void)
 {
     return ESP_RST_POWERON;
@@ -199,6 +204,7 @@ const lv_font_t ui_font_OpenSansBold14 = {0};
 const lv_font_t ui_font_AngelWish40 = {0};
 
 #define ota_security_init headless_ota_init
+#define ota_security_check_expiry headless_check_expiry
 #define ota_security_unlock_from_button headless_unlock_from_button
 #define ota_security_lock headless_lock
 #define ota_security_remaining_seconds headless_remaining_seconds
@@ -213,12 +219,14 @@ const lv_font_t ui_font_AngelWish40 = {0};
 #define esp_timer_get_time headless_get_time
 #define nvs_config_get_bool headless_get_bool
 #define nvs_config_set_bool headless_set_bool
+#define nvs_config_flush headless_nvs_flush
 #define esp_reset_reason headless_reset_reason
 #define esp_random headless_random
 #include "../../main/ota_security.c"
 #undef esp_timer_get_time
 #undef nvs_config_get_bool
 #undef nvs_config_set_bool
+#undef nvs_config_flush
 #undef esp_reset_reason
 #undef esp_random
 

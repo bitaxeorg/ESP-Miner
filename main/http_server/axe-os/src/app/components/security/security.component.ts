@@ -34,7 +34,7 @@ export class SecurityComponent implements OnInit, OnDestroy {
   public pinInput = '';
   public requestingPin = false;
   public submittingPin = false;
-  public displayActive = true;
+  public displayActive = false;
   public physicalUnlockRemaining = 0;
 
   private destroy$ = new Subject<void>();
@@ -63,9 +63,6 @@ export class SecurityComponent implements OnInit, OnDestroy {
         if (!this.formInitialized) {
           this.initPasswordForm(info);
           this.formInitialized = true;
-        }
-        if (info.display !== undefined) {
-          this.displayActive = info.display !== 'NONE';
         }
 
         const buttonRequired = info.otaButtonRequired !== 0;
@@ -254,6 +251,8 @@ export class SecurityComponent implements OnInit, OnDestroy {
         }
         if (status.pending) {
           this.schedulePinPendingRefresh(status.pendingRemaining);
+        } else if (status.active) {
+          this.schedulePinPendingRefresh(status.activeRemaining);
         } else {
           this.clearPinPendingTimer();
         }

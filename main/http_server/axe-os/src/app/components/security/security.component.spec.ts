@@ -210,5 +210,63 @@ describe('SecurityComponent', () => {
         jasmine.clock().uninstall();
       }
     });
+
+    it('preserves runtime displayActive=false even when system info reports a configured display', () => {
+      const statusSpy = systemService.getSecurityPinStatus as jasmine.Spy;
+      statusSpy.and.returnValue(of({
+        pending: false,
+        pendingRemaining: 0,
+        active: false,
+        activeRemaining: 0,
+        attemptsLeft: 0,
+        unlocked: false,
+        unlockRemaining: 0,
+        displayActive: false
+      }));
+
+      component.refreshPinStatus();
+      info$.next({ ...info$.value, display: 'SSD1306 (128x32)' });
+      fixture.detectChanges();
+
+      expect(component.displayActive).toBeFalse();
+    });
+
+    it('refreshes active recovery PIN status after expiry', () => {
+      jasmine.clock().install();
+      try {
+        const statusSpy = systemService.getSecurityPinStatus as jasmine.Spy;
+        statusSpy.and.returnValues(
+          of({
+            pending: false,
+            pendingRemaining: 0,
+            active: true,
+            activeRemaining: 30,
+            attemptsLeft: 3,
+            unlocked: false,
+            unlockRemaining: 0,
+            displayActive: true
+          }),
+          of({
+            pending: false,
+            pendingRemaining: 0,
+            active: false,
+            activeRemaining: 0,
+            attemptsLeft: 0,
+            unlocked: false,
+            unlockRemaining: 0,
+            displayActive: true
+          })
+        );
+        statusSpy.calls.reset();
+
+        component.refreshPinStatus();
+        expect(component.pinActive).toBeTrue();
+        jasmine.clock().tick(30 * 1000);
+        expect(statusSpy).toHaveBeenCalledTimes(2);
+        expect(component.pinActive).toBeFalse();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
   });
 });

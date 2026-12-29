@@ -1638,6 +1638,8 @@ static esp_err_t POST_security_pin(httpd_req_t *req)
             return HTTP_send_json_error(req, "409 Conflict", "Device is already physically unlocked");
         case OTA_PIN_REQ_ALREADY_ACTIVE:
             return HTTP_send_json_error(req, "409 Conflict", "A recovery PIN is already active");
+        case OTA_PIN_REQ_STORAGE_ERROR:
+            return HTTP_send_json_error(req, "500 Internal Server Error", "Failed to persist recovery PIN request");
         case OTA_PIN_REQ_OK:
         case OTA_PIN_REQ_ALREADY_PENDING:
             break;

@@ -749,6 +749,8 @@ static void screen_update_cb(lv_timer_t * timer)
         lv_obj_set_style_text_color(notification_label, is_identify_mode ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
     }
 
+    ota_security_check_expiry();
+
     if (module->is_firmware_update) {
         if (strcmp(module->firmware_update_filename, lv_label_get_text(firmware_update_scr_filename_label)) != 0) {
             lv_label_set_text(firmware_update_scr_filename_label, module->firmware_update_filename);

@@ -8,6 +8,7 @@ static int64_t test_time_us;
 static bool button_required;
 static bool pin_pending_nvs;
 static int pin_pending_writes;
+static esp_err_t test_flush_err;
 static esp_reset_reason_t test_reset_reason;
 static uint32_t test_random_value;
 
@@ -32,6 +33,11 @@ static void test_set_bool(NvsConfigKey key, bool value)
     pin_pending_writes++;
 }
 
+static esp_err_t test_nvs_flush(void)
+{
+    return test_flush_err;
+}
+
 static esp_reset_reason_t test_get_reset_reason(void)
 {
     return test_reset_reason;
@@ -45,12 +51,14 @@ static uint32_t test_esp_random(void)
 #define esp_timer_get_time test_get_time
 #define nvs_config_get_bool test_get_bool
 #define nvs_config_set_bool test_set_bool
+#define nvs_config_flush test_nvs_flush
 #define esp_reset_reason test_get_reset_reason
 #define esp_random test_esp_random
 #include "../../main/ota_security.c"
 #undef esp_timer_get_time
 #undef nvs_config_get_bool
 #undef nvs_config_set_bool
+#undef nvs_config_flush
 #undef esp_reset_reason
 #undef esp_random
 
@@ -60,6 +68,7 @@ static void reset_security(void)
     button_required = true;
     pin_pending_nvs = false;
     pin_pending_writes = 0;
+    test_flush_err = ESP_OK;
     test_reset_reason = ESP_RST_POWERON;
     test_random_value = 42069;
     ota_security_init(true);
@@ -236,4 +245,18 @@ TEST_CASE("Button unlock clears pending request and active recovery PIN", "[ota_
     TEST_ASSERT_TRUE(ota_security_get_active_pin(NULL, 0, NULL));
     ota_security_unlock_from_button();
     TEST_ASSERT_FALSE(ota_security_get_active_pin(NULL, 0, NULL));
+}
+
+TEST_CASE("Recovery PIN request propagates NVS storage errors", "[ota_security]")
+{
+    reset_security();
+    test_flush_err = ESP_FAIL;
+    uint32_t remaining = 99;
+    TEST_ASSERT_EQUAL(OTA_PIN_REQ_STORAGE_ERROR, ota_security_request_pin(true, &remaining));
+    TEST_ASSERT_EQUAL_UINT32(0, remaining);
+    TEST_ASSERT_FALSE(pin_pending_nvs);
+
+    pin_pending_nvs = true;
+    ota_security_init(true);
+    TEST_ASSERT_EQUAL_UINT32(0, ota_security_pin_active_remaining_seconds());
 }

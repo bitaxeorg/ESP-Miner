@@ -44,6 +44,8 @@ typedef struct {
     ConfigType type;
     ConfigValue value;
     int index;
+    SemaphoreHandle_t done_sem;
+    esp_err_t *result_out;
 } ConfigUpdate;
 
 static const char * TAG = "nvs_config";
@@ -417,9 +419,19 @@ static void nvs_config_apply_fallback(const ConfigUpdate *update)
 
 static void nvs_task(void *pvParameters)
 {
+    esp_err_t last_err = ESP_OK;
     while (1) {
         ConfigUpdate update;
         if (xQueueReceive(nvs_save_queue, &update, portMAX_DELAY) == pdTRUE) {
+            if (update.done_sem) {
+                if (update.result_out) {
+                    *update.result_out = last_err;
+                }
+                last_err = ESP_OK;
+                xSemaphoreGive(update.done_sem);
+                continue;
+            }
+
             Settings *setting = nvs_config_get_settings(update.key);
             if (setting && setting->type == update.type) {
                 esp_err_t ret = ESP_OK;
@@ -458,6 +470,9 @@ static void nvs_task(void *pvParameters)
                     if (ret != ESP_OK) {
                         ESP_LOGE(TAG, "Failed to commit data to NVS");
                     }
+                }
+                if (ret != ESP_OK) {
+                    last_err = ret;
                 }
                 if (update.type == TYPE_STR) {
                     free(update.value.str);
@@ -969,6 +984,28 @@ void nvs_config_set_bool(NvsConfigKey key, bool value)
     xQueueSend(nvs_save_queue, &update, portMAX_DELAY);
 
     xSemaphoreGive(nvs_update_mutex);
+}
+
+esp_err_t nvs_config_flush(void)
+{
+    if (!nvs_save_queue) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    SemaphoreHandle_t done_sem = xSemaphoreCreateBinary();
+    if (!done_sem) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t result = ESP_FAIL;
+    ConfigUpdate flush = {
+        .done_sem = done_sem,
+        .result_out = &result,
+    };
+    xQueueSend(nvs_save_queue, &flush, portMAX_DELAY);
+    xSemaphoreTake(done_sem, portMAX_DELAY);
+    vSemaphoreDelete(done_sem);
+    return result;
 }
 
 bool nvs_config_has_key(NvsConfigKey key)

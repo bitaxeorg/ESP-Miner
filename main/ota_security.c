@@ -35,12 +35,21 @@ static void clear_active_pin_locked(void)
 static void expire_state_locked(int64_t now_us)
 {
     if (pending_deadline_us != 0 && now_us >= pending_deadline_us) {
-        pending_deadline_us = 0;
         nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, false);
+        if (nvs_config_flush() == ESP_OK) {
+            pending_deadline_us = 0;
+        }
     }
     if (pin_deadline_us != 0 && now_us >= pin_deadline_us) {
         clear_active_pin_locked();
     }
+}
+
+void ota_security_check_expiry(void)
+{
+    pthread_mutex_lock(&ota_mutex);
+    expire_state_locked(esp_timer_get_time());
+    pthread_mutex_unlock(&ota_mutex);
 }
 
 void ota_security_init(bool has_display)
@@ -52,7 +61,8 @@ void ota_security_init(bool has_display)
     bool pending = nvs_config_get_bool(NVS_CONFIG_OTA_PIN_PENDING);
     if (pending) {
         nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, false);
-        if (has_display && esp_reset_reason() == ESP_RST_POWERON) {
+        if (nvs_config_flush() == ESP_OK &&
+            has_display && esp_reset_reason() == ESP_RST_POWERON) {
             uint32_t code = esp_random() % 1000000;
             snprintf(active_pin, sizeof(active_pin), "%06" PRIu32, code);
             pin_deadline_us = esp_timer_get_time() + OTA_PIN_VALID_DURATION_US;
@@ -68,8 +78,10 @@ void ota_security_unlock_from_button(void)
     unlock_deadline_us = esp_timer_get_time() + OTA_UNLOCK_DURATION_US;
     clear_active_pin_locked();
     if (pending_deadline_us != 0) {
-        pending_deadline_us = 0;
         nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, false);
+        if (nvs_config_flush() == ESP_OK) {
+            pending_deadline_us = 0;
+        }
     }
     pthread_mutex_unlock(&ota_mutex);
 }
@@ -133,10 +145,15 @@ ota_pin_request_result_t ota_security_request_pin(bool has_display, uint32_t *pe
             *pending_remaining_s = remaining_seconds_from_deadline(pending_deadline_us, now_us);
         }
     } else {
-        pending_deadline_us = now_us + OTA_PIN_PENDING_DURATION_US;
         nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, true);
-        if (pending_remaining_s) {
-            *pending_remaining_s = OTA_PIN_PENDING_DURATION_S;
+        if (nvs_config_flush() != ESP_OK) {
+            nvs_config_set_bool(NVS_CONFIG_OTA_PIN_PENDING, false);
+            result = OTA_PIN_REQ_STORAGE_ERROR;
+        } else {
+            pending_deadline_us = now_us + OTA_PIN_PENDING_DURATION_US;
+            if (pending_remaining_s) {
+                *pending_remaining_s = OTA_PIN_PENDING_DURATION_S;
+            }
         }
     }
     pthread_mutex_unlock(&ota_mutex);

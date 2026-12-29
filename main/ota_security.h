@@ -17,6 +17,7 @@ typedef enum {
     OTA_PIN_REQ_ALREADY_ACTIVE,
     OTA_PIN_REQ_ALREADY_UNLOCKED,
     OTA_PIN_REQ_NO_DISPLAY,
+    OTA_PIN_REQ_STORAGE_ERROR,
 } ota_pin_request_result_t;
 
 typedef enum {
@@ -34,6 +35,7 @@ typedef struct {
 } ota_security_status_t;
 
 void ota_security_init(bool has_display);
+void ota_security_check_expiry(void);
 void ota_security_unlock_from_button(void);
 void ota_security_lock(void);
 uint32_t ota_security_remaining_seconds(void);
