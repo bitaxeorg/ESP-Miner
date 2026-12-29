@@ -9,6 +9,7 @@
 #include "websocket_log.h"
 #include "websocket_api.h"
 #include "http_server.h"
+#include "http_auth.h"
 #include "log_buffer.h"
 
 #define WS_LOG_SCRATCH_SIZE 2048
@@ -160,6 +161,41 @@ void websocket_close_fn(httpd_handle_t hd, int fd)
     close(fd);
 }
 
+void websocket_close_all_clients(void)
+{
+    if (server_handle == NULL || clients_mutex == NULL) return;
+
+    int fds[MAX_WEBSOCKET_CLIENTS];
+    int n = 0;
+
+    if (xSemaphoreTake(clients_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        ESP_LOGE(TAG, "Failed to acquire mutex for closing all clients");
+        return;
+    }
+
+    for (int i = 0; i < MAX_WEBSOCKET_CLIENTS; i++) {
+        if (clients[i].fd != -1) {
+            fds[n++] = clients[i].fd;
+            WebSocketClientType type = (WebSocketClientType)clients[i].type;
+            clients[i].fd = -1;
+            clients[i].type = 0;
+            if (type >= 0 && type < WS_TYPE_MAX && type_counts[type] > 0) {
+                type_counts[type]--;
+            }
+        }
+    }
+
+    xSemaphoreGive(clients_mutex);
+
+    for (int i = 0; i < n; i++) {
+        ESP_LOGI(TAG, "Closing WebSocket client fd=%d due to auth config change", fds[i]);
+        esp_err_t close_err = httpd_sess_trigger_close(server_handle, fds[i]);
+        if (close_err != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to trigger close for fd=%d: %s (%d)", fds[i], esp_err_to_name(close_err), close_err);
+        }
+    }
+}
+
 void websocket_init(httpd_handle_t server)
 {
     server_handle = server;
@@ -177,6 +213,10 @@ esp_err_t websocket_pre_handshake(httpd_req_t *req)
 {
     if (is_network_allowed(req) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+        return ESP_FAIL;
+    }
+
+    if (http_auth_websocket_validate(req) != ESP_OK) {
         return ESP_FAIL;
     }
 

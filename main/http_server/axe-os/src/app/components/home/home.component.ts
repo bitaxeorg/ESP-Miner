@@ -44,7 +44,9 @@ type MessageType =
   | 'FALLBACK_STRATUM'
   | 'NOT_SOLO_MINING'
   | 'NO_MINING_REWARD'
-  | 'HARDWARE_FAULT';
+  | 'HARDWARE_FAULT'
+  | 'MINING_FAULT'
+  | 'POOL_DIFFICULTY_LOW';
 
 interface ISystemMessage {
   type: MessageType;
@@ -778,6 +780,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         x: {
           type: 'time',
           time: {
+            tooltipFormat: 'yyyy-MM-dd HH:mm:ss',
             displayFormats: {
               millisecond: 'HH:mm:ss',
               second: 'HH:mm:ss',
@@ -1344,6 +1347,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     updateMessage(!!info.overheat_mode, 'DEVICE_OVERHEAT', 'error', 'Device has overheated - See settings');
     updateMessage(!!info.power_fault, 'POWER_FAULT', 'error', `${info.power_fault} Check your Power Supply.`);
     updateMessage(!!info.hardware_fault, 'HARDWARE_FAULT', 'error', `${info.hardware_fault}`);
+    updateMessage(!!info.mining_fault, 'MINING_FAULT', 'error', `${info.mining_fault}`);
     updateMessage(isFrequencyLow(info.frequency, frequencyOptions), 'FREQUENCY_LOW', 'warn', 'Device frequency is set low - See settings');
     if (info.useFallbackStratum === 0) {
       if (info.isUsingFallbackStratum === 0) {
@@ -1362,6 +1366,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         updateMessage(true, 'FALLBACK_STRATUM', 'info', 'Mining on fallback pool by user preference.');
       }
     }
+    updateMessage(!!(info.poolDifficulty > 0 && info.asicDifficulty && info.poolDifficulty < info.asicDifficulty), 'POOL_DIFFICULTY_LOW', 'warn', `Pool difficulty (${info.poolDifficulty}) is below ASIC difficulty (${info.asicDifficulty}).`);
     if (info.coinbaseOutputs && info.coinbaseOutputs.length > 0) {
       let percentage = this.getPayoutPercentage(info);
       const warn = this.activePoolShareWarning;

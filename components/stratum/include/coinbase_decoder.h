@@ -18,6 +18,7 @@
 #define OP_PUSHDATA_20  0x14  // Push next 20 bytes
 #define OP_PUSHDATA_32  0x20  // Push next 32 bytes
 #define OP_1            0x51
+#define OP_16           0x60
 #define OP_RETURN       0x6a
 #define OP_DUP          0x76
 #define OP_EQUAL        0x87
@@ -111,6 +112,7 @@ typedef struct {
     char scriptsig[MAX_SCRIPTSIG_STRING_LEN];
     coinbase_output_t outputs[MAX_COINBASE_TX_OUTPUTS];
     int output_count;
+    int total_output_count;         // total number of outputs in the coinbase transaction
     int others_count;               // outputs that did not fit in `outputs[]`
     uint64_t others_value_satoshis; // summed value of those outputs
     uint64_t total_value_satoshis;
