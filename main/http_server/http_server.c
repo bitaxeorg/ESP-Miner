@@ -352,12 +352,16 @@ esp_err_t is_network_allowed(httpd_req_t * req)
     // Attempt to get the Origin header.
     char origin[128];
     uint32_t origin_ip_addr;
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) == ESP_OK) {
+    esp_err_t origin_err = httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin));
+    if (origin_err == ESP_OK) {
         ESP_LOGD(CORS_TAG, "Origin header: %s", origin);
         origin_ip_addr = extract_origin_ip_addr(origin);
-    } else {
+    } else if (origin_err == ESP_ERR_NOT_FOUND) {
         ESP_LOGD(CORS_TAG, "No origin header found.");
         origin_ip_addr = request_ip_addr;
+    } else {
+        ESP_LOGW(CORS_TAG, "Unreadable Origin header");
+        return ESP_FAIL;
     }
 
     if (origin_ip_addr != 0 && ip_in_private_range(origin_ip_addr) == ESP_OK && ip_in_private_range(request_ip_addr) == ESP_OK) {
