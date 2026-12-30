@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideToastr } from 'ngx-toastr';
 import { BehaviorSubject, of } from 'rxjs';
 import { NetworkEditComponent } from './network.edit.component';
@@ -10,6 +11,8 @@ import { SystemApiService } from 'src/app/services/system.service';
 describe('NetworkEditComponent', () => {
   let component: NetworkEditComponent;
   let fixture: ComponentFixture<NetworkEditComponent>;
+  let http: HttpTestingController;
+  let openDialog: jasmine.Spy;
   let info$: BehaviorSubject<any>;
   let systemService: SystemApiService;
 
@@ -26,20 +29,48 @@ describe('NetworkEditComponent', () => {
       imports: [NetworkEditComponent],
       providers: [
         provideHttpClient(),
+        provideHttpClientTesting(),
         provideToastr(),
         DialogService,
         { provide: LiveDataService, useValue: { info$: info$.asObservable() } }
       ]
     });
     systemService = TestBed.inject(SystemApiService);
+    http = TestBed.inject(HttpTestingController);
+    openDialog = spyOn(TestBed.inject(DialogService), 'open').and.returnValue(of(''));
     fixture = TestBed.createComponent(NetworkEditComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
   });
 
+  afterEach(() => {
+    http.verify();
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  for (const ssid of ['constructor', 'toString', '__proto__']) {
+    it(`should offer the strongest access point for SSID "${ssid}"`, () => {
+      component.scanWifi();
+      expect(component.scanning).toBeTrue();
+      const request = http.expectOne('/api/system/wifi/scan');
+      expect(request.request.method).toBe('GET');
+      request.flush({ networks: [
+        { ssid, rssi: -70, authmode: 3 },
+        { ssid: 'ordinary-network', rssi: -50, authmode: 3 },
+        { ssid, rssi: -40, authmode: 3 },
+        { ssid: 'weak-network', rssi: -81, authmode: 3 }
+      ] });
+
+      expect(openDialog).toHaveBeenCalledOnceWith('Select Wi-Fi Network', [
+        { label: ssid, rssi: -40, value: ssid },
+        { label: 'ordinary-network', rssi: -50, value: 'ordinary-network' }
+      ]);
+      expect(component.scanning).toBeFalse();
+    });
+  }
 
   it('disables authReadRequired when password is empty and preserves selection when replacing password', () => {
     const readControl = component.form.get('authReadRequired')!;
