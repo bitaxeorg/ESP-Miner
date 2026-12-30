@@ -3,7 +3,7 @@ import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { PoolComponent } from './pool.component';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { provideHttpClient } from '@angular/common/http';
-import { provideToastr } from 'ngx-toastr';
+import { ToastrService } from 'ngx-toastr';
 import { provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
 import { SystemApiService } from 'src/app/services/system.service';
@@ -72,6 +72,7 @@ describe('PoolComponent', () => {
     systemServiceSpy = jasmine.createSpyObj('SystemApiService', ['updateSystem', 'deletePool', 'getInfo']);
     systemServiceSpy.getInfo.and.returnValue(mockInfo$);
     systemServiceSpy.updateSystem.and.returnValue(of({ status: 'success' }));
+    systemServiceSpy.deletePool.and.returnValue(of({ message: 'Pool cleared successfully' }));
 
     TestBed.configureTestingModule({
       imports: [
@@ -86,7 +87,7 @@ describe('PoolComponent', () => {
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         provideHttpClient(),
-        provideToastr(),
+        { provide: ToastrService, useValue: jasmine.createSpyObj('ToastrService', ['success', 'error']) },
         provideRouter([]),
         { provide: LiveDataService, useValue: liveDataMock },
         { provide: SystemApiService, useValue: systemServiceSpy }
@@ -197,6 +198,41 @@ describe('PoolComponent', () => {
     // Trying to delete the only pool should be rejected
     component.deletePool(0);
     expect(component.poolsArray.length).toBe(1);
+  });
+
+  function addSpare(url: string) {
+    component.addPool();
+    component.poolsArray.at(-1).patchValue({ stratumURL: url, stratumUser: 'worker' });
+  }
+
+  it('should keep a replacement spare pool when saving a reused slot', () => {
+    addSpare('spare.com');
+    component.updateSystem();
+
+    component.deletePool(2);
+    addSpare('replacement.com');
+    component.updateSystem();
+
+    const saved = systemServiceSpy.updateSystem.calls.mostRecent().args[1].pools;
+    expect(saved[2].id).toBe(2);
+    expect(saved[2].stratumURL).toBe('replacement.com');
+    expect(systemServiceSpy.deletePool).not.toHaveBeenCalled();
+  });
+
+  it('should clear only the unused slot after removing two spares and adding one', (done) => {
+    addSpare('pool2.com');
+    addSpare('pool3.com');
+    component.updateSystem();
+
+    component.deletePool(2);
+    component.deletePool(2);
+    addSpare('replacement.com');
+    systemServiceSpy.getInfo.and.callFake(() => {
+      expect(systemServiceSpy.deletePool).toHaveBeenCalledOnceWith('', 3);
+      done();
+      return mockInfo$;
+    });
+    component.updateSystem();
   });
 
   it('should warn when stratumSuggestedDifficulty is positive and below asicDifficulty', () => {
