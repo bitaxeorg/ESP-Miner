@@ -1,4 +1,4 @@
-import { HttpClient, HttpEvent } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpEvent } from '@angular/common/http';
 import { Injectable, Optional } from '@angular/core';
 import { delay, Observable, of, timeout, from } from 'rxjs';
 import {
@@ -8,6 +8,8 @@ import {
   SystemScoreboardEntry as ISystemScoreboardEntry,
   Settings,
   GenericResponse,
+  WebhookAlertSettings,
+  WebhookAlertUpdate,
   FirmwareChecksum
 } from '../generated/models';
 import { Api } from '../generated/api';
@@ -15,9 +17,12 @@ import * as functions from '../generated/functions';
 import { ISystemUpdateResponse } from 'src/models/ISystemUpdateResponse';
 
 import { environment } from '../../environments/environment';
+import { REQUEST_TIMEOUT_MS } from './auth.interceptor';
 import { useAnimation } from '@angular/animations';
 
 const API_TIMEOUT = 15000;
+// Per attempt, so waiting for the password prompt doesn't count
+const withTimeout = () => new HttpContext().set(REQUEST_TIMEOUT_MS, API_TIMEOUT);
 
 @Injectable({
   providedIn: 'root'
@@ -423,6 +428,46 @@ export class SystemApiService {
       } as ISystemUpdateResponse);
     }
     return of(undefined);
+  }
+
+  public getWebhookAlertSettings(uri: string = ''): Observable<WebhookAlertSettings> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.getWebhookAlertSettings, {})).pipe(timeout(API_TIMEOUT));
+    }
+    if (!environment.mock && uri) {
+      return this.httpClient.get<WebhookAlertSettings>(`${uri}/api/system/alerts`).pipe(timeout(API_TIMEOUT));
+    }
+    return of({
+      hasWebhook: false,
+      watchdogEnabled: true,
+      blockFoundEnabled: true,
+      bestDiffEnabled: true,
+    });
+  }
+
+  public updateWebhookAlertSettings(uri: string = '', update: WebhookAlertUpdate): Observable<WebhookAlertSettings> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.updateWebhookAlertSettings, { body: update }, withTimeout()));
+    }
+    if (!environment.mock && uri) {
+      return this.httpClient.patch<WebhookAlertSettings>(`${uri}/api/system/alerts`, update, { context: withTimeout() });
+    }
+    return of({
+      hasWebhook: !!update.webhookUrl,
+      watchdogEnabled: update.watchdogEnabled ?? true,
+      blockFoundEnabled: update.blockFoundEnabled ?? true,
+      bestDiffEnabled: update.bestDiffEnabled ?? true,
+    });
+  }
+
+  public testWebhookAlert(uri: string = ''): Observable<GenericResponse> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.testWebhookAlert, {}, withTimeout()) as Promise<GenericResponse>);
+    }
+    if (!environment.mock && uri) {
+      return this.httpClient.post<GenericResponse>(`${uri}/api/system/alerts/test`, {}, { context: withTimeout() });
+    }
+    return of({ message: 'Webhook test delivered (mock)' });
   }
 
   public deletePool(uri: string = '', id: number): Observable<any> {

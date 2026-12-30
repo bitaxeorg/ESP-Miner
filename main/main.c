@@ -30,6 +30,7 @@
 #include "log_buffer.h"
 #include "setup_ble.h"
 #include "esp_ota_ops.h"
+#include "webhook_alerts.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_sntp.h"
@@ -179,6 +180,10 @@ void app_main(void)
         return;
     }
 
+    if (WEBHOOK_ALERTS_init(&GLOBAL_STATE) != ESP_OK) {
+        ESP_LOGW(TAG, "Webhook alerts are unavailable");
+    }
+
     // Init I2C
     if (GLOBAL_STATE.DEVICE_CONFIG.pins.i2c != NULL) {
         ESP_ERROR_CHECK(i2c_bitaxe_init(GLOBAL_STATE.DEVICE_CONFIG.pins.i2c->sda, GLOBAL_STATE.DEVICE_CONFIG.pins.i2c->scl));
@@ -279,6 +284,8 @@ void app_main(void)
         ESP_LOGI(TAG, "Starting SNTP");
         ESP_ERROR_CHECK(esp_netif_sntp_start());
     }
+
+    WEBHOOK_ALERTS_notify_startup();
 
     if (system_init_ret == ESP_OK) {
         if (asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0) == 0) {
