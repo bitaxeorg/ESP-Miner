@@ -39,6 +39,7 @@ export class QuicklinkService {
       { regex: /^(.{0,2}solo|stratum)\.ckpool\.org$/, url: `https://stats.ckpool.org/users/${user}` },
       { search: 'atlaspool.io', url: `https://atlaspool.io/dashboard.html?wallet=${user}` },
       { regex: /^(eu\.|tinyminer\.)?m45core\.com$/, url: `https://$1m45core.com/user/${user}` },
+      { search: 'pool.mekkalabs.io', url: `https://mekkalabs.io/pool?address=${user}` },
     ];
 
     const normalizedStratumURL = stratumURL.toLowerCase();
