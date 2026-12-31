@@ -24,6 +24,57 @@ components:
       properties:
         message:
           type: string
+    SecurityPinStatus:
+      type: object
+      required:
+        - pending
+        - pendingRemaining
+        - active
+        - activeRemaining
+        - attemptsLeft
+        - unlocked
+        - unlockRemaining
+        - displayActive
+      properties:
+        pending:
+          type: boolean
+        pendingRemaining:
+          type: integer
+        active:
+          type: boolean
+        activeRemaining:
+          type: integer
+        attemptsLeft:
+          type: integer
+        unlocked:
+          type: boolean
+        unlockRemaining:
+          type: integer
+        displayActive:
+          type: boolean
+    SecurityPinRequestResponse:
+      type: object
+      required:
+        - pending
+        - pendingRemaining
+        - message
+      properties:
+        pending:
+          type: boolean
+        pendingRemaining:
+          type: integer
+        message:
+          type: string
+    SecurityUnlockResponse:
+      type: object
+      required:
+        - message
+        - otaUnlockRemaining
+      properties:
+        message:
+          type: string
+        otaUnlockRemaining:
+          type: integer
     UpdateSettingsResponse:
       type: object
       properties:
@@ -1375,6 +1426,76 @@ paths:
           description: OTA is locked; briefly press the BOOT button to unlock for 120 seconds
         '500':
           description: Internal server error
+
+  /api/security/pin:
+    get:
+      summary: Get cold-boot recovery PIN and physical unlock status
+      description: Returns whether a cold-boot recovery PIN request is pending or active, whether physical unlock is active, and whether a display is available (never returns the PIN itself; exempt from HTTP Basic Auth unless authReadRequired is enabled)
+      operationId: getSecurityPinStatus
+      tags:
+        - security
+      responses:
+        '200':
+          description: Current recovery PIN and physical unlock status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPinStatus'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+    post:
+      summary: Request a cold-boot recovery PIN
+      description: Sets a pending flag in NVS (auto-cleared after 120 seconds) so the next cold boot (ESP_RST_POWERON) displays a random 6-digit recovery PIN on the screen (exempt from HTTP Basic Auth unless authReadRequired is enabled)
+      operationId: requestSecurityPin
+      tags:
+        - security
+      responses:
+        '200':
+          description: Recovery PIN request recorded (or already pending)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPinRequestResponse'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '409':
+          description: No active display, device already physically unlocked, or recovery PIN already active
+
+  /api/security/unlock:
+    post:
+      summary: Unlock physical presence using the active recovery PIN
+      description: Verifies the 6-digit recovery PIN shown on the device screen after a cold boot and opens the 120-second physical unlock window for OTA updates and password recovery (exempt from HTTP Basic Auth unless authReadRequired is enabled)
+      operationId: unlockWithSecurityPin
+      tags:
+        - security
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - pin
+              properties:
+                pin:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+                  description: 6-digit recovery PIN displayed on the device screen
+      responses:
+        '200':
+          description: Physical unlock window opened
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityUnlockResponse'
+        '400':
+          description: Invalid PIN format or JSON payload
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '403':
+          description: Invalid PIN or attempts exhausted
+        '409':
+          description: No active recovery PIN
 
   /api/system/firmware/checksum:
     get:

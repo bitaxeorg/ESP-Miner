@@ -12,6 +12,7 @@
 static const char *s_stored_hash = "";
 static bool s_nvs_fail = false;
 static bool s_read_auth_required = false;
+static uint32_t s_physical_unlock_remaining = 0;
 static bool s_sha256_fail = false;
 static GlobalState s_global_state;
 
@@ -30,6 +31,7 @@ static void reset_auth_test_state(void)
     s_stored_hash = "";
     s_nvs_fail = false;
     s_read_auth_required = false;
+    s_physical_unlock_remaining = 0;
     s_sha256_fail = false;
     memset(&s_global_state, 0, sizeof(s_global_state));
 
@@ -152,6 +154,11 @@ static bool test_sha256_bin(const uint8_t *data, const size_t data_len, uint8_t 
     return sha256_bin(data, data_len, dest);
 }
 
+static uint32_t test_ota_security_remaining_seconds(void)
+{
+    return s_physical_unlock_remaining;
+}
+
 static void set_test_password(const char *plain, char hash_hex_out[65])
 {
     uint8_t digest[32];
@@ -160,9 +167,10 @@ static void set_test_password(const char *plain, char hash_hex_out[65])
     s_stored_hash = hash_hex_out;
 }
 
-#define nvs_config_get_string        test_nvs_get_string
-#define nvs_config_get_bool          test_nvs_get_bool
-#define httpd_get_global_user_ctx    test_httpd_get_global_user_ctx
+#define nvs_config_get_string           test_nvs_get_string
+#define nvs_config_get_bool             test_nvs_get_bool
+#define ota_security_remaining_seconds  test_ota_security_remaining_seconds
+#define httpd_get_global_user_ctx       test_httpd_get_global_user_ctx
 #define httpd_req_get_hdr_value_str  test_httpd_req_get_hdr_value_str
 #define httpd_req_get_url_query_len  test_httpd_req_get_url_query_len
 #define httpd_req_get_url_query_str  test_httpd_req_get_url_query_str
@@ -175,6 +183,7 @@ static void set_test_password(const char *plain, char hash_hex_out[65])
 #include "../../main/http_server/http_auth.c"
 #undef nvs_config_get_string
 #undef nvs_config_get_bool
+#undef ota_security_remaining_seconds
 #undef httpd_get_global_user_ctx
 #undef httpd_req_get_hdr_value_str
 #undef httpd_req_get_url_query_len
@@ -275,6 +284,22 @@ TEST_CASE("AP bypass applies only when enabled by physical button", "[http_auth]
     /* Physical button AP bypasses auth */
     s_global_state.SYSTEM_MODULE.ap_enabled_by_button = true;
     TEST_ASSERT_EQUAL(ESP_OK, http_auth_validate(&req));
+}
+
+TEST_CASE("Physical unlock window bypasses HTTP auth for recovery", "[http_auth]")
+{
+    reset_auth_test_state();
+    char hash_hex[65];
+    set_test_password("secret", hash_hex);
+    httpd_req_t req = { .method = HTTP_PATCH };
+
+    TEST_ASSERT_EQUAL(ESP_FAIL, http_auth_validate(&req));
+
+    s_physical_unlock_remaining = 120;
+    TEST_ASSERT_EQUAL(ESP_OK, http_auth_validate(&req));
+
+    s_physical_unlock_remaining = 0;
+    TEST_ASSERT_EQUAL(ESP_FAIL, http_auth_validate(&req));
 }
 
 TEST_CASE("Read-only GET auth follows NVS_CONFIG_AUTH_READ_REQUIRED", "[http_auth]")

@@ -18,6 +18,7 @@
 #include "i2c_bitaxe.h"
 #include "adc.h"
 #include "nvs_config.h"
+#include "ota_security.h"
 #include "self_test.h"
 #include "asic.h"
 #include "bap/bap.h"
@@ -244,6 +245,7 @@ void app_main(void)
     SYSTEM_init_versions(&GLOBAL_STATE);
 
     if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
+        ota_security_init(GLOBAL_STATE.SYSTEM_MODULE.is_screen_active);
         // start the API for AxeOS
         start_rest_server(&GLOBAL_STATE);
     }
