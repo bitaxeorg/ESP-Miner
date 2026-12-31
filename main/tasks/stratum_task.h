@@ -13,6 +13,9 @@ void stratum_task(void *pvParameters);
 // Returns true if a reconnect request is pending.
 bool stratum_reconnect_requested(void);
 
+// Reports whether the selected pool has delivered work on its current connection.
+bool stratum_active_pool_has_work(const GlobalState *gs);
+
 // Notify stratum task that a specific pool configuration was modified in NVS.
 void stratum_notify_pool_modified(GlobalState *gs, uint16_t pool_idx);
 

@@ -35,6 +35,7 @@ SRCS
     "task_monitor.c"
     "./http_server/http_server.c"
     "./http_server/http_auth.c"
+    "./http_server/prometheus_metrics.c"
     "./http_server/websocket.c"
     "./http_server/websocket_log.c"
     "./http_server/websocket_api.c"
@@ -110,6 +111,7 @@ PRIV_REQUIRES
     "tcp_transport"
     "esp_mm"
     "bt"
+    "prometheus_format"
 
 EMBED_FILES "http_server/recovery_page.html"
 )
