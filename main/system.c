@@ -33,6 +33,7 @@
 #include "thermal.h"
 #include "utils.h"
 #include "self_test.h"
+#include "self_test/cooling.h"
 #include "filesystem.h"
 #include "hashrate_monitor_task.h"
 #include "coinbase_decoder.h"
@@ -315,6 +316,18 @@ void SYSTEM_init_versions(GlobalState * GLOBAL_STATE)
     ESP_LOGI(TAG, "AxeOS Version: %s", GLOBAL_STATE->SYSTEM_MODULE.axeOSVersion);
 }
 
+static esp_err_t init_thermal(GlobalState * GLOBAL_STATE)
+{
+    esp_err_t ret = Thermal_init(&GLOBAL_STATE->DEVICE_CONFIG);
+    if (ret != ESP_OK) {
+        self_test_show_message(GLOBAL_STATE, "THERMAL:FAIL");
+        ESP_LOGE(TAG, "Thermal init failed");
+        return ret;
+    }
+
+    return ESP_OK;
+}
+
 esp_err_t SYSTEM_init_peripherals(GlobalState * GLOBAL_STATE) {
     esp_err_t ret = gpio_install_isr_service(0);
     if (ret != ESP_OK) {
@@ -369,6 +382,20 @@ esp_err_t SYSTEM_init_peripherals(GlobalState * GLOBAL_STATE) {
         ESP_LOGI(TAG, "Custom WWW disabled; skipping SPIFFS filesystem initialization");
     }
 
+    // Factory tests do not run the normal fan controller. Start cooling before the ASIC ramp.
+    bool self_test = GLOBAL_STATE->SELF_TEST_MODULE.is_active;
+    if (self_test) {
+        ret = init_thermal(GLOBAL_STATE);
+        if (ret != ESP_OK) return ret;
+        ret = Thermal_set_fan_percent(&GLOBAL_STATE->DEVICE_CONFIG, SELF_TEST_FAN_START / 100.0f);
+        if (ret != ESP_OK) {
+            self_test_show_message(GLOBAL_STATE, "FAN:FAIL");
+            return ret;
+        }
+        GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = SELF_TEST_FAN_START;
+        ESP_LOGI(TAG, "Self-test fan %.0f%% before ASIC power", SELF_TEST_FAN_START);
+    }
+
     // Initialize the core voltage regulator
     ret = VCORE_init(GLOBAL_STATE);
     if (ret != ESP_OK) {
@@ -378,7 +405,7 @@ esp_err_t SYSTEM_init_peripherals(GlobalState * GLOBAL_STATE) {
     }
 
     // For self-test, we set a stable known voltage before ASIC initialization
-    if (GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
+    if (self_test) {
         vTaskDelay(500 / portTICK_PERIOD_MS);
 
         ret = VCORE_set_voltage(GLOBAL_STATE, (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_voltage_mv / 1000.0f);
@@ -389,14 +416,7 @@ esp_err_t SYSTEM_init_peripherals(GlobalState * GLOBAL_STATE) {
         }
     }
 
-    ret = Thermal_init(&GLOBAL_STATE->DEVICE_CONFIG);
-    if (ret != ESP_OK) {
-        self_test_show_message(GLOBAL_STATE, "THERMAL:FAIL");
-        ESP_LOGE(TAG, "Thermal init failed");
-        return ret;
-    }
-
-    return ESP_OK;
+    return self_test ? ESP_OK : init_thermal(GLOBAL_STATE);
 }
 
 void SYSTEM_clean_jobs_queue(GlobalState * GLOBAL_STATE)

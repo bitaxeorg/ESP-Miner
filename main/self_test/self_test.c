@@ -20,6 +20,7 @@
 #include "device_config.h"
 #include "PID.h"
 #include "self_test.h"
+#include "cooling.h"
 #include "stratum_api.h"
 #include "miner_job.h"
 #include "utils.h"
@@ -28,9 +29,6 @@
 
 /////Test Constants/////
 // Test Fan Speed
-#define SELF_TEST_MIN_FAN_PERCENT 10.0f
-#define SELF_TEST_MAX_FAN_PERCENT 100.0f
-#define SELF_TEST_PID_SAMPLE_TIME_MS 100
 #define SELF_TEST_PID_P 5.0f
 #define SELF_TEST_PID_I 0.1f
 #define SELF_TEST_PID_D 2.0f
@@ -179,7 +177,7 @@ static float self_test_domain_average_hashrate(const SelfTestDomainAverage * ave
 
 static void self_test_set_fan_percent(GlobalState * GLOBAL_STATE, float fan_percent)
 {
-    if (fan_percent > SELF_TEST_MAX_FAN_PERCENT) fan_percent = SELF_TEST_MAX_FAN_PERCENT;
+    if (fan_percent > SELF_TEST_FAN_MAX) fan_percent = SELF_TEST_FAN_MAX;
     if (fan_percent < 0.0f) fan_percent = 0.0f;
 
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = fan_percent;
@@ -190,33 +188,22 @@ static void self_test_set_fan_percent(GlobalState * GLOBAL_STATE, float fan_perc
     }
 }
 
-static bool self_test_temp_invalid(float temp)
+static float self_test_get_valid_control_temp(GlobalState * GLOBAL_STATE, float max_temp)
 {
-    return !isfinite(temp) || temp == -1.0f || temp == 127.0f;
-}
-
-static float self_test_get_control_temp(GlobalState * GLOBAL_STATE)
-{
-    float temp = Thermal_get_chip_temp(GLOBAL_STATE);
-    float temp2 = Thermal_get_chip_temp2(GLOBAL_STATE);
-
-    if (self_test_temp_invalid(temp)) {
-        return temp2;
-    }
-
-    if (!self_test_temp_invalid(temp2) && temp2 > temp) {
-        return temp2;
-    }
-
-    return temp;
-}
-
-static float self_test_get_valid_control_temp(GlobalState * GLOBAL_STATE)
-{
-    float temp = self_test_get_control_temp(GLOBAL_STATE);
-    if (self_test_temp_invalid(temp)) {
-        ESP_LOGE(TAG, "Open circuit or no result on temperature sensor: %.1f°C", temp);
+    bool dual = GLOBAL_STATE->DEVICE_CONFIG.EMC2103 || GLOBAL_STATE->DEVICE_CONFIG.TMP1075;
+    float first = Thermal_get_chip_temp(GLOBAL_STATE);
+    float second = dual ? Thermal_get_chip_temp2(GLOBAL_STATE) : NAN;
+    float temp = self_test_control_temp(first, second, dual);
+    if (!isfinite(temp)) {
+        ESP_LOGE(TAG, "Invalid temperature reading: %.1f°C, %.1f°C", first, second);
         self_test_show_message(GLOBAL_STATE, "TEMP:FAIL");
+        tests_done(GLOBAL_STATE, false);
+    }
+    if (temp >= max_temp) {
+        char message[32];
+        ESP_LOGE(TAG, "Overheat: %.1f°C", temp);
+        snprintf(message, sizeof(message), "TEMP:FAIL: %.1f°C", temp);
+        self_test_show_message(GLOBAL_STATE, message);
         tests_done(GLOBAL_STATE, false);
     }
     return temp;
@@ -343,7 +330,7 @@ void self_test_show_message(GlobalState * GLOBAL_STATE, const char * msg)
     vTaskDelay(10 / portTICK_PERIOD_MS);
 }
 
-static esp_err_t test_fan_sense(GlobalState * GLOBAL_STATE)
+static esp_err_t test_fan_sense(GlobalState * GLOBAL_STATE, float max_temp)
 {
     uint16_t fan_speed = Thermal_get_fan_speed(&GLOBAL_STATE->DEVICE_CONFIG);
     uint16_t target_speed = GLOBAL_STATE->DEVICE_CONFIG.self_test_fan_target_rpm != 0
@@ -355,7 +342,18 @@ static esp_err_t test_fan_sense(GlobalState * GLOBAL_STATE)
         return ESP_OK;
     }
 
-    // fan test failed
+    // Low warmup duty can keep a working fan below its tachometer threshold.
+    self_test_set_fan_percent(GLOBAL_STATE, SELF_TEST_FAN_MAX);
+    for (int i = 0; i < SELF_TEST_FAN_RESPONSE_MS / SELF_TEST_FAN_INTERVAL_MS; i++) {
+        vTaskDelay(pdMS_TO_TICKS(SELF_TEST_FAN_INTERVAL_MS));
+        self_test_get_valid_control_temp(GLOBAL_STATE, max_temp);
+        fan_speed = Thermal_get_fan_speed(&GLOBAL_STATE->DEVICE_CONFIG);
+        if (fan_speed > target_speed) {
+            ESP_LOGI(TAG, "Fan at full duty: %d RPM", fan_speed);
+            return ESP_OK;
+        }
+    }
+
     ESP_LOGE(TAG, "FAN test failed!");
     self_test_show_message(GLOBAL_STATE, "FAN:WARN");
     return ESP_FAIL;
@@ -568,33 +566,42 @@ void self_test_task(void * pvParameters)
         tests_done(GLOBAL_STATE, false);
     }
 
-    self_test_set_fan_percent(GLOBAL_STATE, SELF_TEST_MAX_FAN_PERCENT);
-
     float target_temp = (float)nvs_config_get_u16(NVS_CONFIG_SELF_TEST_TEMP_TARGET);
     float warmup_temp = (float)nvs_config_get_u16(NVS_CONFIG_SELF_TEST_TEMP_WARMUP);
     float max_temp    = (float)nvs_config_get_u16(NVS_CONFIG_SELF_TEST_TEMP_MAX);
 
-    float asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE);
+    float asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE, max_temp);
     ESP_LOGI(TAG, "ASIC Temp %.1f°C", asic_temp);
 
-    self_test_set_fan_percent(GLOBAL_STATE, SELF_TEST_MIN_FAN_PERCENT);
-    while (asic_temp < warmup_temp)
-    {
-        vTaskDelay(500 / portTICK_PERIOD_MS);
-        asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE);
-        ESP_LOGI(TAG, "Warming up to %.1f°C: %.1f°C", warmup_temp, asic_temp);
+    if (asic_temp >= fminf(target_temp, max_temp - 5.0f)) {
+        self_test_set_fan_percent(GLOBAL_STATE, SELF_TEST_FAN_MAX);
+    }
+    uint64_t warmup_start = esp_timer_get_time();
+    while (asic_temp < warmup_temp) {
+        vTaskDelay(pdMS_TO_TICKS(SELF_TEST_FAN_INTERVAL_MS));
+        float previous = asic_temp;
+        asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE, max_temp);
+        float duty = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc;
+        float next = self_test_fan_step(duty, SELF_TEST_FAN_MIN, asic_temp, previous, target_temp, max_temp);
+        if (next != duty) self_test_set_fan_percent(GLOBAL_STATE, next);
+        if (esp_timer_get_time() - warmup_start >= SELF_TEST_WARMUP_LIMIT_US) {
+            ESP_LOGI(TAG, "Warmup timed out at %.1f°C, continuing with load test", asic_temp);
+            break;
+        }
+        ESP_LOGI(TAG, "Warming up to %.1f°C: %.1f°C, fan %.1f%%", warmup_temp, asic_temp,
+                 GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc);
         snprintf(logString, sizeof(logString), "ASIC Temp: %.1f°C", asic_temp);
         self_test_show_message(GLOBAL_STATE, logString);
     }
 
     PIDController pid = {0};
     float pid_input = asic_temp;
-    float pid_output = SELF_TEST_MIN_FAN_PERCENT;
+    float pid_output = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc;
     float pid_setpoint = target_temp;
     pid_init(&pid, &pid_input, &pid_output, &pid_setpoint,
              SELF_TEST_PID_P, SELF_TEST_PID_I, SELF_TEST_PID_D, PID_P_ON_E, PID_REVERSE);
-    pid_set_sample_time(&pid, SELF_TEST_PID_SAMPLE_TIME_MS);
-    pid_set_output_limits(&pid, SELF_TEST_MIN_FAN_PERCENT, SELF_TEST_MAX_FAN_PERCENT);
+    pid_set_sample_time(&pid, SELF_TEST_FAN_INTERVAL_MS);
+    pid_set_output_limits(&pid, SELF_TEST_FAN_MIN, SELF_TEST_FAN_MAX);
     pid_set_mode(&pid, AUTOMATIC);
 
     uint64_t start_us = esp_timer_get_time();
@@ -624,30 +631,29 @@ void self_test_task(void * pvParameters)
 
     self_test_start_nonce_measurement(GLOBAL_STATE);
     ESP_LOGI(TAG, "Starting 30s hashrate monitoring loop, target temp %.1f°C", target_temp);
+    uint64_t next_report_us = 0;
     while ((esp_timer_get_time() - start_us) < hashtest_us) {
         uint64_t elapsed_us = esp_timer_get_time() - start_us;
-        hashrate = self_test_get_nonce_hashrate(GLOBAL_STATE, elapsed_us);
-        asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE);
+        float previous = asic_temp;
+        asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE, max_temp);
         pid_input = asic_temp;
-        if (pid_compute(&pid)) {
-            self_test_set_fan_percent(GLOBAL_STATE, pid_output);
-        }
-        
-        if (asic_temp > max_temp) {
-            ESP_LOGE(TAG, "Overheat: %.1f°C", asic_temp);
-            snprintf(logString, sizeof(logString), "TEMP:FAIL: %.1f°C", asic_temp);
+        float duty = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc;
+        bool updated = elapsed_us >= SELF_TEST_FAN_INTERVAL_MS * 1000ULL && pid_compute(&pid);
+        float next = self_test_fan_step(duty, updated ? pid_output : duty, asic_temp, previous, target_temp, max_temp);
+        if (next != duty) self_test_set_fan_percent(GLOBAL_STATE, next);
+
+        if (elapsed_us >= next_report_us) {
+            next_report_us = elapsed_us + 1000000;
+            hashrate = self_test_get_nonce_hashrate(GLOBAL_STATE, elapsed_us);
+            uint32_t remaining = elapsed_us < hashtest_us ? (hashtest_us - elapsed_us) / 1000000 : 0;
+            snprintf(logString, sizeof(logString), "%.0f Gh/s %.1f°C %" PRIu32 "s", hashrate, asic_temp, remaining);
+            ESP_LOGI(TAG, "%s, fan %.1f%%", logString, GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc);
+
             self_test_show_message(GLOBAL_STATE, logString);
-            tests_done(GLOBAL_STATE, false);
+
+            self_test_domain_averages_sample(GLOBAL_STATE, &domain_averages, expected_domain_hashrate);
         }
-
-        uint32_t remaining = elapsed_us < hashtest_us ? (hashtest_us - elapsed_us) / 1000000 : 0;
-        snprintf(logString, sizeof(logString), "%.0f Gh/s %.1f°C %" PRIu32 "s", hashrate, asic_temp, remaining);
-        ESP_LOGI(TAG, "%s", logString);
-
-        self_test_show_message(GLOBAL_STATE, logString);
-
-        self_test_domain_averages_sample(GLOBAL_STATE, &domain_averages, expected_domain_hashrate);
-        vTaskDelay(1000 / portTICK_PERIOD_MS);
+        vTaskDelay(pdMS_TO_TICKS(SELF_TEST_FAN_INTERVAL_MS));
     }
     self_test_stop_nonce_measurement(GLOBAL_STATE);
     hashrate = self_test_get_nonce_hashrate(GLOBAL_STATE, esp_timer_get_time() - start_us);
@@ -766,7 +772,7 @@ void self_test_task(void * pvParameters)
         tests_done(GLOBAL_STATE, false);
     }
 
-    if (test_fan_sense(GLOBAL_STATE) != ESP_OK) {
+    if (test_fan_sense(GLOBAL_STATE, max_temp) != ESP_OK) {
         ESP_LOGE(TAG, "Fan test failed!");
         tests_done(GLOBAL_STATE, false);
     }
@@ -783,6 +789,9 @@ static void tests_done(GlobalState * GLOBAL_STATE, bool isTestPassed)
     self_test_stop_nonce_measurement(GLOBAL_STATE);
     asic_hold_reset_low();
     if (VCORE_is_initialized()) {
+        if (Thermal_set_fan_percent(&GLOBAL_STATE->DEVICE_CONFIG, 1.0f) != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to restore full cooling after self-test");
+        }
         // Let the power monitor observe is_finished and exit before VCORE is
         // intentionally disabled, otherwise it can report the OFF status as a
         // regulator fault during self-test cleanup.
