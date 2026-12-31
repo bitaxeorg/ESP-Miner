@@ -88,25 +88,26 @@
                 "value": 0
               }
             ]
-          }
+          },
+          "displayName": "${__field.displayName}"
         },
         "overrides": [
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Hashrate"
+              "id": "byFrameRefID",
+              "options": "C"
             },
             "properties": [
               {
                 "id": "unit",
-                "value": "GH/s"
+                "value": "GHs"
               }
             ]
           },
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Chip [12] Temp"
+              "id": "byFrameRefID",
+              "options": "A"
             },
             "properties": [
               {
@@ -117,8 +118,20 @@
           },
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Fan %"
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "celsius"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
             },
             "properties": [
               {
@@ -137,8 +150,8 @@
           },
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Session Best"
+              "id": "byFrameRefID",
+              "options": "E"
             },
             "properties": [
               {
@@ -178,20 +191,20 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
+          "expr": "(espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`} / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - Hashrate",
+          "legendFormat": "{{hostname}} - Hashrate",
           "range": true,
           "refId": "C"
         },
         {
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_chip_temp_celsius{instance=~\"${hostname}\",chip=\"1\"}",
+          "expr": "(espminer_chip_temp_celsius{instance=~`${hostname:regex}`,chip=\"1\"}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - Chip 1 Temp",
+          "legendFormat": "{{hostname}} - Chip 1 Temp",
           "range": true,
           "refId": "A",
           "datasource": {
@@ -204,12 +217,12 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_chip_temp_celsius{instance=~\"${hostname}\",chip=\"2\"}",
+          "expr": "(espminer_chip_temp_celsius{instance=~`${hostname:regex}`,chip=\"2\"}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "hide": true,
           "instant": true,
-          "legendFormat": "{{instance}} - Chip 2 Temp",
+          "legendFormat": "{{hostname}} - Chip 2 Temp",
           "range": false,
           "refId": "D"
         },
@@ -218,11 +231,11 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_fan_speed_percent{instance=~\"${hostname}\"}",
+          "expr": "(espminer_fan_speed_percent{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": true,
-          "legendFormat": "{{instance}} - Fan %",
+          "legendFormat": "{{hostname}} - Fan %",
           "range": false,
           "refId": "B"
         },
@@ -231,12 +244,12 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_best_session_share{instance=~\"${hostname}\"}",
+          "expr": "(espminer_best_session_share{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "hide": true,
           "instant": true,
-          "legendFormat": "{{instance}} - Session Best",
+          "legendFormat": "{{hostname}} - Session Best",
           "range": false,
           "refId": "E"
         }
@@ -264,13 +277,14 @@
                 "value": 0
               }
             ]
-          }
+          },
+          "displayName": "${__field.displayName}"
         },
         "overrides": [
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Power Draw"
+              "id": "byFrameRefID",
+              "options": "A"
             },
             "properties": [
               {
@@ -281,8 +295,8 @@
           },
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Current"
+              "id": "byFrameRefID",
+              "options": "B"
             },
             "properties": [
               {
@@ -293,8 +307,8 @@
           },
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "Actual Core Voltage"
+              "id": "byFrameRefID",
+              "options": "C"
             },
             "properties": [
               {
@@ -330,11 +344,11 @@
       "pluginVersion": "12.4.2",
       "targets": [
         {
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_power_watts{instance=~\"${hostname}\"}",
+          "expr": "(espminer_power_watts{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": true,
-          "legendFormat": "{{instance}} - Power Draw",
+          "legendFormat": "{{hostname}} - Power Draw",
           "range": false,
           "refId": "A",
           "datasource": {
@@ -347,11 +361,11 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_current_amps{instance=~\"${hostname}\"}",
+          "expr": "(espminer_current_amps{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": true,
-          "legendFormat": "{{instance}} - Current",
+          "legendFormat": "{{hostname}} - Current",
           "range": false,
           "refId": "B"
         },
@@ -360,11 +374,11 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
+          "editorMode": "code",
           "exemplar": false,
-          "expr": "espminer_core_voltage_actual_mv{instance=~\"${hostname}\"}",
+          "expr": "(espminer_core_voltage_actual_mv{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": true,
-          "legendFormat": "{{instance}} - Actual Core Voltage",
+          "legendFormat": "{{hostname}} - Actual Core Voltage",
           "range": false,
           "refId": "C"
         }
@@ -432,9 +446,9 @@
       "pluginVersion": "12.4.2",
       "targets": [
         {
-          "editorMode": "builder",
-          "expr": "espminer_asic_domain_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
-          "legendFormat": "{{instance}} - {{asic}}-{{domain}}",
+          "editorMode": "code",
+          "expr": "(espminer_asic_domain_hashrate_hashes_per_second{instance=~`${hostname:regex}`} / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - {{asic}}-{{domain}}",
           "range": true,
           "refId": "A",
           "datasource": {
@@ -498,10 +512,10 @@
       "pluginVersion": "12.4.2",
       "targets": [
         {
-          "editorMode": "builder",
-          "expr": "espminer_network_difficulty{instance=~\"${hostname}\"}",
+          "editorMode": "code",
+          "expr": "(espminer_network_difficulty{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": true,
-          "legendFormat": "{{instance}} - Network Diff",
+          "legendFormat": "{{hostname}} - Network Diff",
           "range": false,
           "refId": "A",
           "datasource": {
@@ -514,10 +528,10 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "espminer_pool_difficulty{instance=~\"${hostname}\"}",
+          "editorMode": "code",
+          "expr": "(espminer_pool_difficulty{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": true,
-          "legendFormat": "{{instance}} - Pool Diff",
+          "legendFormat": "{{hostname}} - Pool Diff",
           "range": false,
           "refId": "B"
         }
@@ -591,9 +605,9 @@
       "pluginVersion": "12.4.2",
       "targets": [
         {
-          "editorMode": "builder",
-          "expr": "rate(espminer_shares_accepted_total{instance=~\"${hostname}\"}[5m]) * 60",
-          "legendFormat": "{{instance}} - accepted/min",
+          "editorMode": "code",
+          "expr": "(rate(espminer_shares_accepted_total{instance=~`${hostname:regex}`}[5m]) * 60) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - accepted/min",
           "range": true,
           "refId": "A",
           "datasource": {
@@ -606,10 +620,10 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "rate(espminer_shares_rejected_total{instance=~\"${hostname}\"}[5m]) * 60",
+          "editorMode": "code",
+          "expr": "(rate(espminer_shares_rejected_total{instance=~`${hostname:regex}`}[5m]) * 60) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - rejected/min",
+          "legendFormat": "{{hostname}} - rejected/min",
           "range": true,
           "refId": "B"
         },
@@ -618,10 +632,10 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "espminer_best_session_share{instance=~\"${hostname}\"}",
+          "editorMode": "code",
+          "expr": "(espminer_best_session_share{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - Best Session Diff",
+          "legendFormat": "{{hostname}} - Best Session Diff",
           "range": true,
           "refId": "C"
         },
@@ -630,10 +644,10 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "espminer_best_share{instance=~\"${hostname}\"}",
+          "editorMode": "code",
+          "expr": "(espminer_best_share{instance=~`${hostname:regex}`}) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - All-Time Best Diff",
+          "legendFormat": "{{hostname}} - All-Time Best Diff",
           "range": true,
           "refId": "D"
         }
@@ -698,7 +712,7 @@
       "targets": [
         {
           "editorMode": "builder",
-          "expr": "sum by(reason) (increase(espminer_shares_rejected_by_reason_total{instance=~\"${hostname}\"}[$__range]))",
+          "expr": "sum by(reason) (increase(espminer_shares_rejected_by_reason_total{instance=~`${hostname:regex}`}[$__range]))",
           "legendFormat": "__auto",
           "range": true,
           "refId": "A",
@@ -802,8 +816,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
-          "legendFormat": "{{instance}} - instant",
+          "expr": "(espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`} / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - instant",
           "range": true,
           "refId": "hash_per_second"
         },
@@ -813,8 +827,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[1m]) / 1e9",
-          "legendFormat": "{{instance}} - 1m average",
+          "expr": "(avg_over_time(espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`}[1m]) / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - 1m average",
           "range": true,
           "refId": "hash_per_min"
         },
@@ -824,8 +838,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[10m]) / 1e9",
-          "legendFormat": "{{instance}} - 10m average",
+          "expr": "(avg_over_time(espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`}[10m]) / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - 10m average",
           "range": true,
           "refId": "hash_per_10min"
         },
@@ -835,8 +849,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "avg_over_time(espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"}[1h]) / 1e9",
-          "legendFormat": "{{instance}} - 1h average",
+          "expr": "(avg_over_time(espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`}[1h]) / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - 1h average",
           "range": true,
           "refId": "hash_per_1h"
         },
@@ -846,8 +860,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"} / 1e9",
-          "legendFormat": "{{instance}} - expected hashrate",
+          "expr": "(espminer_expected_hashrate_hashes_per_second{instance=~`${hostname:regex}`} / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - expected hashrate",
           "range": true,
           "refId": "A"
         },
@@ -856,9 +870,9 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "sum by(instance) (espminer_asic_hashrate_hashes_per_second{instance=~\"${hostname}\"}) / 1e9",
-          "legendFormat": "{{instance}} - {{asic}} hashrate",
+          "editorMode": "code",
+          "expr": "(sum by(instance) (espminer_asic_hashrate_hashes_per_second{instance=~`${hostname:regex}`}) / 1e9) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
+          "legendFormat": "{{hostname}} - ASIC total",
           "range": true,
           "refId": "B"
         }
@@ -956,10 +970,10 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "rate(espminer_shares_accepted_total{instance=~\"${hostname}\"}[5m]) * 60",
+          "editorMode": "code",
+          "expr": "(rate(espminer_shares_accepted_total{instance=~`${hostname:regex}`}[5m]) * 60) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - accepted",
+          "legendFormat": "{{hostname}} - accepted",
           "range": true,
           "refId": "A"
         },
@@ -968,10 +982,10 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "rate(espminer_shares_rejected_total{instance=~\"${hostname}\"}[5m]) * 60",
+          "editorMode": "code",
+          "expr": "(rate(espminer_shares_rejected_total{instance=~`${hostname:regex}`}[5m]) * 60) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "instant": false,
-          "legendFormat": "{{instance}} - rejected",
+          "legendFormat": "{{hostname}} - rejected",
           "range": true,
           "refId": "B"
         }
@@ -1067,9 +1081,9 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "100 * (espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"} / on(instance) espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"})",
+          "expr": "(100 * (espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`} / on(instance) espminer_expected_hashrate_hashes_per_second{instance=~`${hostname:regex}`})) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "hide": false,
-          "legendFormat": "{{instance}} - actual / expected",
+          "legendFormat": "{{hostname}} - actual / expected",
           "range": true,
           "refId": "A"
         },
@@ -1174,9 +1188,9 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "stddev_over_time((100 * (espminer_hashrate_hashes_per_second{instance=~\"${hostname}\"} / on(instance) espminer_expected_hashrate_hashes_per_second{instance=~\"${hostname}\"}))[10m:])",
+          "expr": "(stddev_over_time((100 * (espminer_hashrate_hashes_per_second{instance=~`${hostname:regex}`} / on(instance) espminer_expected_hashrate_hashes_per_second{instance=~`${hostname:regex}`}))[10m:])) * on (instance) group_left(hostname) group by (instance, hostname) (espminer_build_info{instance=~`${hostname:regex}`})",
           "hide": false,
-          "legendFormat": "{{instance}} - 10m std dev",
+          "legendFormat": "{{hostname}} - 10m std dev",
           "range": true,
           "refId": "A"
         }
@@ -1201,19 +1215,19 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(espminer_build_info,instance)",
+        "definition": "query_result(label_join(group by (hostname, instance) (espminer_build_info), \"display\", \" / \", \"hostname\", \"instance\"))",
         "description": "",
         "includeAll": true,
-        "label": "Prometheus instance",
+        "label": "Miner",
         "name": "hostname",
         "options": [],
         "query": {
-          "qryType": 1,
-          "query": "label_values(espminer_build_info,instance)",
+          "qryType": 3,
+          "query": "query_result(label_join(group by (hostname, instance) (espminer_build_info), \"display\", \" / \", \"hostname\", \"instance\"))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
-        "regex": "",
+        "regex": "/display=\"(?<text>[^\"]+)\".*instance=\"(?<value>[^\"]+)\"/",
         "regexApplyTo": "value",
         "sort": 1,
         "type": "query"

@@ -1360,6 +1360,7 @@ paths:
         Secondary series are emitted only when the active hardware configuration supports them.
         Pool difficulty, block height, network difficulty, and coinbase samples are omitted
         when the active pool has no live work or the corresponding value is unavailable.
+        Requires HTTP Basic Auth when authentication is enabled for read requests.
       operationId: getSystemMetrics
       tags:
         - system
@@ -1371,7 +1372,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PrometheusMetrics'
         '401':
-          description: Unauthorized - Client not in allowed network range
+          description: Unauthorized - Client not in allowed network range or authentication required
         '500':
           description: Internal server error
 

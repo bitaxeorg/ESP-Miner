@@ -12,6 +12,8 @@ A new endpoint `/api/system/metrics` is available for Prometheus-compatible moni
 curl http://<device_ip>/api/system/metrics
 ```
 
+If the miner requires authentication for read requests, configure `basic_auth` for the Prometheus scrape job.
+
 ### Example output
 
 ```
@@ -42,7 +44,7 @@ espminer_hashrate_hashes_per_second 123400000000
 
 The exporter omits job-derived samples such as block height and network difficulty while the active pool has no live work. Use Prometheus's built-in `up` metric to monitor scrape availability.
 
-See the endpoint for the full list and current values. Import the [Grafana dashboard examples](../../../contrib) using your Prometheus datasource.
+See the endpoint for the full list and current values. Import the [Grafana dashboard examples](../../../contrib) using your Prometheus datasource. The **Miner** selector shows each hostname and scrape address so miners with identical hostnames can be selected individually.
 
 Prometheus can calculate rolling averages from the sampled hashrate, for example `avg_over_time(espminer_hashrate_hashes_per_second[10m])` (the result remains in H/s).
 
