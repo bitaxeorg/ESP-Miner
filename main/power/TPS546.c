@@ -137,6 +137,7 @@ static float last_vin = 0.0f;
 static float last_iout = 0.0f;
 static float last_vout = 0.0f;
 static int last_temp = 0;
+static uint8_t last_vout_mode = 0x97; // data sheet default: relative, exponent -9
 
 
 static esp_err_t TPS546_parse_status(uint16_t);
@@ -385,6 +386,19 @@ static uint16_t float_2_slinear11(float value)
     return result;
 }
 
+// VOUT_MODE holds the exponent of every ULINEAR16 value and is never written here, so the last good value stays right
+static uint8_t read_vout_mode(void)
+{
+    uint8_t voutmode;
+
+    if (smb_read_byte(PMBUS_VOUT_MODE, &voutmode) == ESP_OK) {
+        last_vout_mode = voutmode;
+    } else {
+        ESP_LOGE(TAG, "Could not read VOUT_MODE, using %02x", last_vout_mode);
+    }
+    return last_vout_mode;
+}
+
 /**
  * @brief Convert a ULINEAR16 value into a float
  * the exponent comes from the VOUT_MODE bits[4..0]
@@ -398,7 +412,7 @@ static float ulinear16_2_float(uint16_t value)
     int exponent;
     float result;
 
-    smb_read_byte(PMBUS_VOUT_MODE, &voutmode);
+    voutmode = read_vout_mode();
 
     if (voutmode & 0x10) {
         // exponent is negative
@@ -423,7 +437,7 @@ static uint16_t float_2_ulinear16(float value)
     float exponent;
     uint16_t result;
 
-    smb_read_byte(PMBUS_VOUT_MODE, &voutmode);
+    voutmode = read_vout_mode();
     if (voutmode & 0x10) {
         // exponent is negative
         exponent = -1 * ((~voutmode & 0x1F) + 1);
