@@ -36,6 +36,12 @@ typedef struct {
     uint8_t          extranonce1_len;
     uint8_t          extranonce2_len;
     uint8_t          pool_id;
+    uint8_t          target_id;
+    uint8_t          miner_graffiti_len;
+    uint16_t         miner_graffiti_off;
+    uint16_t         miner_vouts_off;
+    uint16_t         miner_vouts_len;
+    uint16_t         miner_vout_count;
 
     // Merkle tree branches (32-byte binary hashes)
     uint8_t          merkle_path[MAX_MERKLE_BRANCHES][32];
@@ -49,6 +55,9 @@ typedef struct {
 
     // Pre-computed Merkle root (for SV2 Standard)
     uint8_t          merkle_root[32];
+
+    // Stratum Local unallocated block reward in satoshis
+    uint64_t         unallocated_reward_sats;
 
     // Timing diagnostics (microseconds)
     uint32_t         rx_time_us;
@@ -72,7 +81,10 @@ bool miner_job_resize_coinbase_suffix(miner_job_t *job, size_t length);
 
 static inline bool miner_job_is_rollable(const miner_job_t *job)
 {
-    return (job != NULL) && (job->extranonce2_len > 0) && (job->coinbase_prefix_len > 0);
+    if (job == NULL || job->extranonce2_len == 0 || job->coinbase_prefix_len == 0) {
+        return false;
+    }
+    return true;
 }
 
 #endif /* MINER_JOB_H_ */

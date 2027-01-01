@@ -128,21 +128,23 @@
               </div>
 
               <!-- Password -->
-              <div class="flex flex-col md:flex-row md:items-center gap-2">
-                <label [htmlFor]="'stratumPassword_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">Password</label>
-                <div class="w-full md:w-10/12">
-                  <div class="relative w-full">
-                    <input class="input-text pr-10" [id]="'stratumPassword_' + poolControl.get('id')?.value" formControlName="stratumPassword"
-                      [type]="showPassword[poolControl.get('id')?.value] ? 'text' : 'password'" autocomplete="off" />
-                    @if (poolControl.get('stratumPassword')?.dirty) {
-                      <span class="absolute inset-y-0 right-0 flex items-center pr-3 cursor-pointer text-secondary hover:text-main"
-                        (click)="showPassword[poolControl.get('id')?.value] = !showPassword[poolControl.get('id')?.value]">
-                        <i class="pi {{!showPassword[poolControl.get('id')?.value] ? 'pi-eye' : 'pi-eye-slash'}}"></i>
-                      </span>
-                    }
+              @if (!isPoolLocal(i)) {
+                <div class="flex flex-col md:flex-row md:items-center gap-2">
+                  <label [htmlFor]="'stratumPassword_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">Password</label>
+                  <div class="w-full md:w-10/12">
+                    <div class="relative w-full">
+                      <input class="input-text pr-10" [id]="'stratumPassword_' + poolControl.get('id')?.value" formControlName="stratumPassword"
+                        [type]="showPassword[poolControl.get('id')?.value] ? 'text' : 'password'" autocomplete="off" />
+                      @if (poolControl.get('stratumPassword')?.dirty) {
+                        <span class="absolute inset-y-0 right-0 flex items-center pr-3 cursor-pointer text-secondary hover:text-main"
+                          (click)="showPassword[poolControl.get('id')?.value] = !showPassword[poolControl.get('id')?.value]">
+                          <i class="pi {{!showPassword[poolControl.get('id')?.value] ? 'pi-eye' : 'pi-eye-slash'}}"></i>
+                        </span>
+                      }
+                    </div>
                   </div>
                 </div>
-              </div>
+              }
 
               <!-- SV2 Options -->
               @if (isPoolV2Enabled(i)) {
@@ -228,6 +230,35 @@
                 </div>
               }
 
+              <!-- Stratum Local Options -->
+              @if (isPoolLocal(i)) {
+                <!-- Payout Address -->
+                <div class="flex flex-col md:flex-row md:items-center gap-2">
+                  <label [htmlFor]="'payoutAddress_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
+                    <tooltip-text-icon
+                      text="Payout Address"
+                      tooltip="Optional Bitcoin address for mining rewards. Leave empty if the server manages payouts directly (delegated mode)."
+                    />
+                  </label>
+                  <div class="w-full md:w-10/12">
+                    <input class="input-text" [id]="'payoutAddress_' + poolControl.get('id')?.value" formControlName="payoutAddress" type="text" placeholder="bc1q... or 1..." />
+                  </div>
+                </div>
+
+                <!-- Coinbase Graffiti -->
+                <div class="flex flex-col md:flex-row md:items-center gap-2">
+                  <label [htmlFor]="'graffiti_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
+                    <tooltip-text-icon
+                      text="Coinbase Graffiti"
+                      tooltip="Custom text message (graffiti) embedded in candidate coinbase transaction."
+                    />
+                  </label>
+                  <div class="w-full md:w-10/12">
+                    <input class="input-text" [id]="'graffiti_' + poolControl.get('id')?.value" formControlName="graffiti" type="text" placeholder="e.g. /Bitaxe/" maxlength="100" />
+                  </div>
+                </div>
+              }
+
               <!-- Advanced Options Border/Legend -->
               @if (hasAdvancedOptions(i)) {
                 <fieldset class="m-0 p-0 mt-2 border-t border-b-0 border-l-0 border-r-0 border-surface">
@@ -241,37 +272,39 @@
                   <div [hidden]="!showAdvancedOptions[poolControl.get('id')?.value]" class="pt-3 flex flex-col gap-4">
                     <!-- SV1-only options (below the fold) -->
                     @if (!isPoolV2Enabled(i)) {
-                      <!-- Suggested Difficulty -->
-                      <div class="flex flex-col md:flex-row md:items-center gap-2">
-                        <label [htmlFor]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
-                          <tooltip-text-icon
-                            text="Suggested Difficulty"
-                            tooltip="Used to indicate a preference for share difficulty to the pool. Servers are not required to honour this request, even if they support the stratum method. (0 to disable)"
-                          />
-                        </label>
-                        <div class="w-full md:w-10/12">
-                          <input class="input-text" [id]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" formControlName="stratumSuggestedDifficulty" type="number" />
-                          @if (asicDifficulty > 0 && poolControl.get('stratumSuggestedDifficulty')?.value > 0 && poolControl.get('stratumSuggestedDifficulty')?.value < asicDifficulty) {
-                            <small class="block text-orange-600 mt-2">
-                              Below current ASIC difficulty ({{asicDifficulty}}). Shares below {{asicDifficulty}} are filtered by the ASIC, which may under-report pool hashrate if the pool honors this value.
-                            </small>
-                          }
+                      @if (!isPoolLocal(i)) {
+                        <!-- Suggested Difficulty -->
+                        <div class="flex flex-col md:flex-row md:items-center gap-2">
+                          <label [htmlFor]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium">
+                            <tooltip-text-icon
+                              text="Suggested Difficulty"
+                              tooltip="Used to indicate a preference for share difficulty to the pool. Servers are not required to honour this request, even if they support the stratum method. (0 to disable)"
+                            />
+                          </label>
+                          <div class="w-full md:w-10/12">
+                            <input class="input-text" [id]="'stratumSuggestedDifficulty_' + poolControl.get('id')?.value" formControlName="stratumSuggestedDifficulty" type="number" />
+                            @if (asicDifficulty > 0 && poolControl.get('stratumSuggestedDifficulty')?.value > 0 && poolControl.get('stratumSuggestedDifficulty')?.value < asicDifficulty) {
+                              <small class="block text-orange-600 mt-2">
+                                Below current ASIC difficulty ({{asicDifficulty}}). Shares below {{asicDifficulty}} are filtered by the ASIC, which may under-report pool hashrate if the pool honors this value.
+                              </small>
+                            }
+                          </div>
                         </div>
-                      </div>
 
-                      <!-- Extranonce Subscribe -->
-                      <div class="flex flex-col md:flex-row md:items-center gap-2">
-                        <label [htmlFor]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
-                          <tooltip-text-icon
-                            text="Enable Extranonce Subscribe"
-                            tooltip="Indicates to the server that the client supports the mining.set_extranonce method. Required by some pools, check the pool documentation."
-                          />
-                        </label>
-                        <div class="w-full md:w-10/12 flex items-center">
-                          <app-checkbox [name]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" [inputId]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" formControlName="stratumExtranonceSubscribe"
-                            [binary]="true"></app-checkbox>
+                        <!-- Extranonce Subscribe -->
+                        <div class="flex flex-col md:flex-row md:items-center gap-2">
+                          <label [htmlFor]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
+                            <tooltip-text-icon
+                              text="Enable Extranonce Subscribe"
+                              tooltip="Indicates to the server that the client supports the mining.set_extranonce method. Required by some pools, check the pool documentation."
+                            />
+                          </label>
+                          <div class="w-full md:w-10/12 flex items-center">
+                            <app-checkbox [name]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" [inputId]="'stratumExtranonceSubscribe_' + poolControl.get('id')?.value" formControlName="stratumExtranonceSubscribe"
+                              [binary]="true"></app-checkbox>
+                          </div>
                         </div>
-                      </div>
+                      }
 
                       <!-- Connection Security -->
                       <div class="flex flex-col md:flex-row md:items-center gap-2">
@@ -332,32 +365,34 @@
                     }
 
                     <!-- Decode Coinbase Tx -->
-                    <div class="flex flex-col md:flex-row md:items-center gap-2">
-                      <label [htmlFor]="'stratumDecodeCoinbase_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
-                        <tooltip-text-icon
-                          text="Decode Coinbase Tx"
-                          tooltip="Enable decoding of the coinbase transaction to show payout addresses. Disable when mining on non-Bitcoin chains."
-                        />
-                      </label>
-                      <div class="w-full md:w-10/12 flex items-center">
-                        <app-checkbox [name]="'stratumDecodeCoinbase_' + poolControl.get('id')?.value" [inputId]="'stratumDecodeCoinbase_' + poolControl.get('id')?.value" formControlName="stratumDecodeCoinbase"
-                          [binary]="true"></app-checkbox>
+                    @if (!isPoolV2Enabled(i) || isPoolV2Extended(i)) {
+                      <div class="flex flex-col md:flex-row md:items-center gap-2">
+                        <label [htmlFor]="'stratumDecodeCoinbase_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
+                          <tooltip-text-icon
+                            text="Decode Coinbase Tx"
+                            tooltip="Enable decoding of the coinbase transaction to show payout addresses. Disable when mining on non-Bitcoin chains."
+                          />
+                        </label>
+                        <div class="w-full md:w-10/12 flex items-center">
+                          <app-checkbox [name]="'stratumDecodeCoinbase_' + poolControl.get('id')?.value" [inputId]="'stratumDecodeCoinbase_' + poolControl.get('id')?.value" formControlName="stratumDecodeCoinbase"
+                            [binary]="true"></app-checkbox>
+                        </div>
                       </div>
-                    </div>
 
-                    <!-- Share Warning -->
-                    <div class="flex flex-col md:flex-row md:items-center gap-2">
-                      <label [htmlFor]="'stratumShareWarning_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
-                        <tooltip-text-icon
-                          text="Share Warning"
-                          tooltip="Warn on the dashboard when your share of the coinbase reward is low. Disable for pools that pay miners directly through many coinbase outputs."
-                        />
-                      </label>
-                      <div class="w-full md:w-10/12 flex items-center">
-                        <app-checkbox [name]="'stratumShareWarning_' + poolControl.get('id')?.value" [inputId]="'stratumShareWarning_' + poolControl.get('id')?.value" formControlName="stratumShareWarning"
-                          [binary]="true"></app-checkbox>
+                      <!-- Share Warning -->
+                      <div class="flex flex-col md:flex-row md:items-center gap-2">
+                        <label [htmlFor]="'stratumShareWarning_' + poolControl.get('id')?.value" class="w-full md:w-2/12 font-medium cursor-pointer select-none">
+                          <tooltip-text-icon
+                            text="Share Warning"
+                            tooltip="Warn on the dashboard when your share of the coinbase reward is low. Disable for pools that pay miners directly through many coinbase outputs."
+                          />
+                        </label>
+                        <div class="w-full md:w-10/12 flex items-center">
+                          <app-checkbox [name]="'stratumShareWarning_' + poolControl.get('id')?.value" [inputId]="'stratumShareWarning_' + poolControl.get('id')?.value" formControlName="stratumShareWarning"
+                            [binary]="true"></app-checkbox>
+                        </div>
                       </div>
-                    </div>
+                    }
                   </div>
                 </fieldset>
               }

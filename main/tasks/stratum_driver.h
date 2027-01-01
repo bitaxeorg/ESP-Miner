@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "asic_job.h"
 #include "device_config.h"
+#include "stratum_api.h"
 #include "stratum_socket.h"
 
 typedef struct GlobalState GlobalState;
@@ -21,6 +22,7 @@ typedef struct stratum_driver {
 
 extern const stratum_driver_t g_stratum_v1_driver;
 extern const stratum_driver_t g_stratum_v2_driver;
+extern const stratum_driver_t g_stratum_local_driver;
 
 static inline const stratum_driver_t *stratum_get_driver(stratum_protocol_t protocol)
 {
@@ -30,6 +32,9 @@ static inline const stratum_driver_t *stratum_get_driver(stratum_protocol_t prot
     if (protocol == STRATUM_PROTOCOL_V2) {
         return &g_stratum_v2_driver;
     }
+    if (protocol == STRATUM_PROTOCOL_LOCAL) {
+        return &g_stratum_local_driver;
+    }
     return NULL;
 }
 
@@ -37,6 +42,9 @@ static inline const stratum_driver_t *stratum_get_driver_for_job(const asic_job_
 {
     if (!job) {
         return NULL;
+    }
+    if (job->source_type == JOB_TYPE_LOCAL) {
+        return &g_stratum_local_driver;
     }
     if (job->source_type == JOB_TYPE_SV2_STANDARD || job->source_type == JOB_TYPE_SV2_EXTENDED) {
         return &g_stratum_v2_driver;

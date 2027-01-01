@@ -44,7 +44,9 @@ describe('PoolComponent', () => {
           stratumInsecure: 1,
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
-          stratumV2RequireAuth: false
+          stratumV2RequireAuth: false,
+          graffiti: '',
+          payoutAddress: ''
         },
         {
           id: 1,
@@ -60,7 +62,9 @@ describe('PoolComponent', () => {
           stratumDecodeCoinbase: true,
           stratumV2ChannelType: 'extended',
           stratumV2AuthorityPubkey: '',
-          stratumV2RequireAuth: false
+          stratumV2RequireAuth: false,
+          graffiti: '',
+          payoutAddress: ''
         }
       ]
     });
@@ -138,6 +142,10 @@ describe('PoolComponent', () => {
 
     // Switch pool 0 to SV2 Extended channel -> should have advanced options
     component.poolsArray.at(0).get('stratumV2ChannelType')?.setValue('extended');
+    expect(component.hasAdvancedOptions(0)).toBe(true);
+
+    // Switch pool 0 to SL -> should have advanced options
+    component.poolsArray.at(0).get('stratumProtocol')?.setValue('SL');
     expect(component.hasAdvancedOptions(0)).toBe(true);
   });
 
@@ -238,4 +246,5 @@ describe('PoolComponent', () => {
     expect(component.poolInsecure).toEqual([false]);
   });
 });
+
 

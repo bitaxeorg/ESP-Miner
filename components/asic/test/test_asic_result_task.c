@@ -198,7 +198,7 @@ static void run_result_case(result_case_t test_case)
 TEST_CASE("result task submits embedded job snapshots without a job store for every protocol",
           "[asic][result][ownership][characterization]")
 {
-    for (int type = JOB_TYPE_V1; type <= JOB_TYPE_SV2_EXTENDED; ++type) {
+    for (int type = JOB_TYPE_V1; type <= JOB_TYPE_LOCAL; ++type) {
         run_result_case((result_case_t) {
             .paused = true,
             .pool_diff = 1e-30,

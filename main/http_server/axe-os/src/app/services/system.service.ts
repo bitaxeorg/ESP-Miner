@@ -121,7 +121,9 @@ export class SystemApiService {
             stratumInsecure: 1,
             stratumV2ChannelType: "extended" as const,
             stratumV2AuthorityPubkey: "",
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            graffiti: "",
+            payoutAddress: ""
           },
           {
             id: 1,
@@ -139,7 +141,9 @@ export class SystemApiService {
             stratumInsecure: 1,
             stratumV2ChannelType: "extended" as const,
             stratumV2AuthorityPubkey: "",
-            stratumV2RequireAuth: false
+            stratumV2RequireAuth: false,
+            graffiti: "",
+            payoutAddress: ""
           }
         ],
         stratumProtocol: "SV1" as const,
@@ -152,6 +156,8 @@ export class SystemApiService {
         stratumCert: "",
         stratumV2AuthorityPubkey: "",
         stratumV2ChannelType: "extended" as const,
+        graffiti: "",
+        payoutAddress: "",
         stratumDecodeCoinbase: true,
         stratumShareWarning: true,
         fallbackStratumProtocol: "SV1" as const,
@@ -166,6 +172,8 @@ export class SystemApiService {
         fallbackStratumShareWarning: true,
         fallbackStratumV2AuthorityPubkey: "",
         fallbackStratumV2ChannelType: "extended" as const,
+        fallbackGraffiti: "",
+        fallbackPayoutAddress: "",
         poolDifficulty: 1000,
         asicDifficulty: 256,
         responseTime: 10,
@@ -177,6 +185,7 @@ export class SystemApiService {
         poolConnectionInfo: "IPv4 (TLS)",
         primaryPoolError: "",
         poolBanner: "",
+        poolNetwork: "",
         frequency: 485,
         actualFrequency: 485,
         version: "v2.12.0",

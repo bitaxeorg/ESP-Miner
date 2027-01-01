@@ -35,6 +35,7 @@ typedef struct PoolSession
     char pool_connection_info[64];
     char pool_error[64];
     char pool_banner[128];
+    uint32_t network_magic;
     stratum_timing_tracker_t timing;
     miner_job_pool_t job_pool;
     volatile uint8_t active_job_slot_idx;
@@ -60,6 +61,7 @@ void POOL_clear_status(GlobalState *gs, uint16_t pool_idx);
 void POOL_set_error(GlobalState *gs, uint16_t pool_idx, const char *err_msg);
 void POOL_set_connection_info(GlobalState *gs, uint16_t pool_idx, const char *info);
 void POOL_set_banner(GlobalState *gs, uint16_t pool_idx, const char *banner);
+void POOL_set_network_magic(GlobalState *gs, uint16_t pool_idx, uint32_t network_magic);
 void POOL_timing_record(GlobalState *gs, uint16_t pool_idx, uint32_t id, uint64_t submit_time_us);
 float POOL_timing_calculate_ms(GlobalState *gs, uint16_t pool_idx, uint32_t id, uint64_t now_us);
 void POOL_record_response_time(GlobalState *gs, uint16_t pool_idx, float response_time_ms, uint16_t batch_count);

@@ -722,7 +722,12 @@ esp_err_t coinbase_process_miner_job(const miner_job_t *job,
     }
 
     if (!decode_coinbase_tx) {
-        result->payout_status = COINBASE_PAYOUT_UNKNOWN;
+        if (job->type == JOB_TYPE_LOCAL && job->unallocated_reward_sats > 0) {
+            result->user_value_satoshis = job->unallocated_reward_sats;
+            result->payout_status = COINBASE_PAYOUT_VERIFIED;
+        } else {
+            result->payout_status = COINBASE_PAYOUT_UNKNOWN;
+        }
     } else if (user_script_count == 0) {
         result->payout_status = COINBASE_PAYOUT_NOT_APPLICABLE;
     } else if (result->user_value_satoshis > 0) {

@@ -226,13 +226,26 @@ void create_jobs_task(void *pvParameters)
                     job_scheduler_state.last_send_time_us = 0;
                 }
 
+                bool same_job = !new_work->clean_jobs &&
+                                job_scheduler_state.current_work != NULL &&
+                                job_scheduler_state.current_work->type == new_work->type &&
+                                job_scheduler_state.current_work->pool_id == new_work->pool_id &&
+                                strcmp(job_scheduler_state.current_work->job_id, new_work->job_id) == 0;
+
                 ESP_LOGI(TAG, "New Work Activated %s (type %d)", new_work->job_id, new_work->type);
                 job_scheduler_state.current_work = new_work;
                 GLOBAL_STATE->active_job_slot_idx = (uint8_t)(slot_notify % MINER_JOB_POOL_SIZE);
                 job_scheduler_state.current_work_sent = false;
-                job_scheduler_state.current_work_decoded = false;
-                job_scheduler_state.sw_versions_rolled = 0;
-                job_scheduler_state.extranonce_2 = 0;
+                job_scheduler_state.current_work_decoded = same_job && job_scheduler_state.current_work_decoded;
+                if (!same_job) {
+                    job_scheduler_state.sw_versions_rolled = 0;
+                    job_scheduler_state.extranonce_2 = 0;
+                } else if (job_scheduler_state.sw_versions_rolled != 0) {
+                    job_scheduler_state.sw_versions_rolled = 0;
+                    if (miner_job_is_rollable(new_work)) {
+                        job_scheduler_state.extranonce_2++;
+                    }
+                }
                 job_scheduler_state.need_build = true;
                 job_scheduler_state.exhausted = false;
 

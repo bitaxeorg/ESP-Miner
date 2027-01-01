@@ -1,0 +1,13 @@
+idf_component_register(
+    SRCS
+        "capnp_wire.c"
+        "stratum_local_protocol.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        "stratum"
+        "tcp_transport"
+        "esp_timer"
+    PRIV_REQUIRES
+        "esp_psram"
+)
