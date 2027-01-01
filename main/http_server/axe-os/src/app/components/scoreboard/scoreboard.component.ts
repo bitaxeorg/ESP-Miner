@@ -4,7 +4,8 @@ import { SystemApiService } from 'src/app/services/system.service';
 import { LoadingService } from 'src/app/services/loading.service';
 import { LocalStorageService } from 'src/app/local-storage.service';
 import { ISystemScoreboardEntry } from 'src/models/ISystemScoreboard';
-import { AsyncPipe, DatePipe } from '@angular/common';
+import { AsyncPipe } from '@angular/common';
+import { format } from 'date-fns';
 import { TooltipDirective } from '../../directives/tooltip.directive';
 import { DateAgoPipe } from '../../pipes/date-ago.pipe';
 import { DiffSuffixPipe } from '../../pipes/diff-suffix.pipe';
@@ -15,7 +16,7 @@ const SWARM_SORTING = 'SCOREBOARD_SORTING';
   selector: 'app-scoreboard',
   templateUrl: './scoreboard.component.html',
   styleUrls: ['./scoreboard.component.scss'],
-  imports: [TooltipDirective, AsyncPipe, DatePipe, DateAgoPipe, DiffSuffixPipe]
+  imports: [TooltipDirective, AsyncPipe, DateAgoPipe, DiffSuffixPipe]
 })
 export class ScoreboardComponent implements OnInit, OnDestroy {
   public scoreboard$: Observable<ISystemScoreboardEntry[]>;
@@ -50,6 +51,10 @@ export class ScoreboardComponent implements OnInit, OnDestroy {
       shareReplay({refCount: true, bufferSize: 1}),
       takeUntil(this.destroy$)
     );
+  }
+
+  formatTime(ntime: number): string {
+    return format(ntime * 1000, 'yyyy-MM-dd HH:mm:ss');
   }
 
   sortBy(field: string) {
