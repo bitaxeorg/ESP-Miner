@@ -30,6 +30,7 @@
 #define TPS546_MAX_TEMP 145.0
 
 #define ASIC_REDUCTION 100.0
+#define MIN_OVERHEAT_FREQUENCY 50.0f
 
 static const char * TAG = "power_management";
 
@@ -243,7 +244,14 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             ESP_LOGI(TAG, "Temperature normalized after %d cooling cycles. Reinitializing ASIC...", cooling_cycles);
             
             uint16_t reduced_voltage = last_known_asic_voltage > ASIC_REDUCTION ? last_known_asic_voltage - ASIC_REDUCTION : 1000;
-            float reduced_asic_frequency = last_known_asic_frequency > ASIC_REDUCTION ? last_known_asic_frequency - ASIC_REDUCTION : 400.0;
+            float reduced_asic_frequency;
+            if (last_known_asic_frequency > MIN_OVERHEAT_FREQUENCY + ASIC_REDUCTION) {
+                reduced_asic_frequency = last_known_asic_frequency - ASIC_REDUCTION;
+            } else if (last_known_asic_frequency > 0.0f && last_known_asic_frequency < MIN_OVERHEAT_FREQUENCY) {
+                reduced_asic_frequency = last_known_asic_frequency;
+            } else {
+                reduced_asic_frequency = MIN_OVERHEAT_FREQUENCY;
+            }
 
             // Never drop below the regulator's minimum core voltage. TPS546_set_vout()
             // rejects anything lower (out of range), which leaves the VR stuck in a
