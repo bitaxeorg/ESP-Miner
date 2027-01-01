@@ -192,9 +192,53 @@ describe('SwarmComponent', () => {
       expect(addressValidator(new FormControl('bitaxe_1.lan'))).toEqual({ invalidAddress: true });
     });
 
+    it('should allow routable IPv6 addresses, with or without brackets', () => {
+      expect(addressValidator(new FormControl('2001:db8::2'))).toBeNull();
+      expect(addressValidator(new FormControl('[2001:db8::2]'))).toBeNull();
+      expect(addressValidator(new FormControl('fd00::42'))).toBeNull();
+    });
+
+    it('should reject link-local, multicast, and malformed IPv6 addresses', () => {
+      expect(addressValidator(new FormControl('fe80::1'))).toEqual({ invalidAddress: true });
+      expect(addressValidator(new FormControl('ff02::1'))).toEqual({ invalidAddress: true });
+      expect(addressValidator(new FormControl('2001:db8::zz'))).toEqual({ invalidAddress: true });
+      expect(addressValidator(new FormControl('[2001:db8::2]:80'))).toEqual({ invalidAddress: true });
+    });
+
     it('should return null for empty input', () => {
       expect(addressValidator(new FormControl(''))).toBeNull();
       expect(addressValidator(new FormControl(null))).toBeNull();
+    });
+  });
+
+  describe('adding an IPv6 device', () => {
+    function add(address: string, info: any = {}) {
+      (httpClient.get as jasmine.Spy).and.callFake((url: string) => of(url.endsWith('/api/system/info')
+        ? { ASICModel: 'BM1370', hostname: 'miner', bestDiff: 0, bestSessionDiff: 0, ...info }
+        : url.endsWith('/api/system/asic') ? { ASICModel: 'BM1370', asicCount: 1 } : {}));
+      component.form.patchValue({ manualAddAddress: address });
+      component.add();
+    }
+
+    beforeEach(() => {
+      spyOn<any>(component, 'saveSwarmData');
+      component.swarm = [];
+    });
+
+    it('keeps using the IPv6 address that answered', () => {
+      add('fd00::42', { ipv4: '192.168.1.99' });
+      expect(component.swarm.length).toBe(1);
+      expect(component.swarm[0].connectionAddress).toBe('fd00::42');
+      expect(component.swarm[0]['ipv4']).toBe('192.168.1.99');
+      add('192.168.1.99', { ipv4: '192.168.1.99' });
+      expect(component.swarm.length).toBe(1);
+    });
+
+    it('recognizes other spellings of the same address', () => {
+      for (const address of ['fd00::42', '[fd00::42]', 'FD00:0:0:0:0:0:0:42']) {
+        add(address);
+      }
+      expect(component.swarm.map(item => item.connectionAddress)).toEqual(['fd00::42']);
     });
   });
 
