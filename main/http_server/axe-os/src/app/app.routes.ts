@@ -5,7 +5,9 @@ import { LogsComponent } from './components/logs/logs.component';
 import { SystemComponent } from './components/system/system.component';
 import { UpdateComponent } from './components/update/update.component';
 import { SettingsComponent } from './components/settings/settings.component';
+import { SecurityComponent } from './components/security/security.component';
 import { NetworkComponent } from './components/network/network.component';
+import { ApComponent } from './components/ap/ap.component';
 import { SwarmComponent } from './components/swarm/swarm.component';
 import { ScoreboardComponent } from './components/scoreboard/scoreboard.component';
 import { DesignComponent } from './components/design/design.component';
@@ -22,8 +24,8 @@ export const routes: Routes = [
       children: [
         {
           path: '',
-          component: NetworkComponent,
-          title: `${TITLE_PREFIX} Network`,
+          component: ApComponent,
+          title: `${TITLE_PREFIX} AP Setup`,
         }
       ]
   },
@@ -56,6 +58,11 @@ export const routes: Routes = [
         path: 'network',
         component: NetworkComponent,
         title: `${TITLE_PREFIX} Network`,
+      },
+      {
+        path: 'security',
+        component: SecurityComponent,
+        title: `${TITLE_PREFIX} Security`,
       },
       {
         path: 'settings',

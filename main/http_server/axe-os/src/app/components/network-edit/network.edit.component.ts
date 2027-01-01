@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { Component, Input, OnInit } from '@angular/core';
-import { AbstractControl, FormBuilder, FormGroup, ValidationErrors, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { FormBuilder, FormGroup, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ToastrService } from 'ngx-toastr';
 import { finalize } from 'rxjs/operators';
 import { BehaviorSubject, Observable } from 'rxjs';
@@ -30,7 +30,6 @@ export class NetworkEditComponent implements OnInit {
   public form!: FormGroup;
   public savedChanges: boolean = false;
   public scanning: boolean = false;
-  public authEnabled: boolean = false;
 
   @Input() uri = '';
 
@@ -50,26 +49,11 @@ export class NetworkEditComponent implements OnInit {
     this.liveDataService.info$
       .pipe(first(), this.loadingService.lockUIUntilComplete())
       .subscribe(info => {
-        this.authEnabled = info.authEnabled === 1;
         this.form = this.fb.group({
           hostname: [info.hostname, [Validators.required]],
           ssid: [info.ssid, [Validators.required]],
           wifiPass: ['*****'],
-          useNTP: [info.useNTP],
-          axeosPassword: [this.authEnabled ? '*****' : '', [this.axeosPasswordValidator]],
-          authReadRequired: [{ value: this.authEnabled && info.authReadRequired === 1, disabled: !this.authEnabled }]
-        });
-        this.form.get('axeosPassword')?.valueChanges.subscribe((value: string | null) => {
-          const readControl = this.form.get('authReadRequired');
-          if (!readControl) return;
-          const hasPassword = (value ?? '').length > 0;
-          if (hasPassword) {
-            if (readControl.disabled) {
-              readControl.enable({ emitEvent: false });
-            }
-          } else if (readControl.enabled) {
-            readControl.disable({ emitEvent: false });
-          }
+          useNTP: [info.useNTP]
         });
         this.formSubject.next(this.form);
       });
@@ -89,15 +73,6 @@ export class NetworkEditComponent implements OnInit {
       delete form.wifiPass;
     }
 
-    form.axeosPassword = form.axeosPassword == null ? '' : form.axeosPassword;
-    if (!this.form.controls['axeosPassword']?.dirty || form.axeosPassword === '*****') {
-      delete form.axeosPassword;
-    }
-    const submittedPassword: string | undefined = form.axeosPassword;
-    if (submittedPassword === '') {
-      form.authReadRequired = false;
-    }
-
     // Trim SSID to remove any leading/trailing whitespace
     if (form.ssid) {
       form.ssid = form.ssid.trim();
@@ -108,21 +83,6 @@ export class NetworkEditComponent implements OnInit {
       .subscribe({
         next: (response: any) => {
            const targetHost = this.authService.getHostFromUrl(this.uri);
-           if (submittedPassword !== undefined) {
-             if (submittedPassword.length > 0) {
-               this.authEnabled = true;
-               this.authService.setCredentials(targetHost, this.authService.encodeBasicToken(submittedPassword));
-               const passControl = this.form.get('axeosPassword');
-               passControl?.markAsPristine();
-               passControl?.setValue('*****', { emitEvent: false });
-               passControl?.updateValueAndValidity({ emitEvent: false });
-             } else {
-               this.authEnabled = false;
-               this.authService.clearCredentials(targetHost);
-               this.form.get('authReadRequired')?.setValue(false, { emitEvent: false });
-             }
-             this.showAxeosPassword = false;
-           }
 
            // Check if response contains redirect information (hostname change)
            if (response && response.redirect) {
@@ -174,11 +134,6 @@ export class NetworkEditComponent implements OnInit {
   showWifiPassword: boolean = false;
   toggleWifiPasswordVisibility() {
     this.showWifiPassword = !this.showWifiPassword;
-  }
-
-  showAxeosPassword: boolean = false;
-  toggleAxeosPasswordVisibility() {
-    this.showAxeosPassword = !this.showAxeosPassword;
   }
 
   public scanWifi() {
@@ -242,26 +197,9 @@ export class NetworkEditComponent implements OnInit {
       });
   }
 
-  private axeosPasswordValidator = (control: AbstractControl): ValidationErrors | null => {
-    const value = control.value ?? '';
-    if (typeof value !== 'string' || value.length === 0) {
-      return null;
-    }
-    if (control.dirty && value === '*****') {
-      return { reservedPlaceholder: true };
-    }
-    const byteLength = new TextEncoder().encode(value).length;
-    if (byteLength > 64) {
-      return { maxBytes: { max: 64, actual: byteLength } };
-    }
-    return null;
-  };
-
   get noRestartFields(): string[] {
     return [
-      'hostname',
-      'axeosPassword',
-      'authReadRequired'
+      'hostname'
     ];
   }
 
