@@ -664,6 +664,7 @@ void SYSTEM_init_partitions(GlobalState * GLOBAL_STATE) {
             cached_partition_t *cp = &module->cached_partitions[module->cached_partitions_count];
             cp->part = p;
             cp->isCurrent = (p == running);
+            cp->projectName[0] = '\0';
             cp->version[0] = '\0';
             cp->compileDate[0] = '\0';
             cp->compileTime[0] = '\0';
@@ -671,6 +672,7 @@ void SYSTEM_init_partitions(GlobalState * GLOBAL_STATE) {
 
             esp_app_desc_t app_desc;
             if (esp_ota_get_partition_description(p, &app_desc) == ESP_OK) {
+                snprintf(cp->projectName, sizeof(cp->projectName), "%s", app_desc.project_name);
                 snprintf(cp->version, sizeof(cp->version), "%s", app_desc.version);
                 snprintf(cp->compileDate, sizeof(cp->compileDate), "%s", app_desc.date);
                 snprintf(cp->compileTime, sizeof(cp->compileTime), "%s", app_desc.time);

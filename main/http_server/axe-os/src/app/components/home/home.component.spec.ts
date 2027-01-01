@@ -64,6 +64,7 @@ const mockSystemInfo: ISystemInfo = {
   partitions: [],
   pools: [],
   primaryPoolIndex: 0,
+  projectName: 'esp-miner',
   resetReason: 'Power on',
   rotation: 0,
   runningPartition: 'ota_0',
