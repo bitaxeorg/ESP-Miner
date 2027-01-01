@@ -163,10 +163,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   private lastSharesRejectedCount: number = -1;
   private lastWorkReceived: number = -1;
 
-  public systemInfoError$ = new BehaviorSubject<ISystemInfoError>({
-    duration: 0,
-    startTime: null
-  });
+  public systemInfoError$!: Observable<ISystemInfoError>;
 
   public hashrateAverages: { label: string, key: 'hashRate_1m' | 'hashRate_10m' | 'hashRate_1h' }[] = [
     { label: '1m', key: 'hashRate_1m' },
@@ -250,8 +247,6 @@ export class HomeComponent implements OnInit, OnDestroy {
   private resizeTimer: any;
   public form!: FormGroup;
 
-  private staleCheckInterval: any;
-  private lastMessageTime: number = 0;
   private isStatsLoaded: boolean = false;
   private lastStatsFrequency: number = 30;
   private lastHiddenTime: number = 0;
@@ -349,10 +344,6 @@ export class HomeComponent implements OnInit, OnDestroy {
       this.loadPreviousData();
     });
 
-    this.ngZone.runOutsideAngular(() => {
-      this.staleCheckInterval = setInterval(() => this.checkStaleData(), 1000);
-    });
-
     this.loadPreviousData();
   }
 
@@ -367,21 +358,12 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
 
     if (document.visibilityState === 'visible') {
-      // Reset lastMessageTime to prevent stale data warning immediately after wake up
-      if (this.lastMessageTime > 0) {
-        this.lastMessageTime = Date.now();
-      }
-      // Also clear any existing stale connection error
-      const systemInfoError = this.systemInfoError$.value;
-      if (!!systemInfoError.duration) {
-        this.systemInfoError$.next({ duration: 0, startTime: null });
-      }
-
+      const now = Date.now();
       const lastPoint = this.dataLabel[this.dataLabel.length - 1];
       const threshold = Math.max(15000, this.lastStatsFrequency * 1000 * 1.5);
-      const awayTime = this.lastHiddenTime ? (Date.now() - this.lastHiddenTime) : 0;
+      const awayTime = this.lastHiddenTime ? (now - this.lastHiddenTime) : 0;
 
-      if (awayTime > threshold || !lastPoint || (Date.now() - lastPoint > threshold)) {
+      if (awayTime > threshold || !lastPoint || (now - lastPoint > threshold)) {
         this.loadPreviousData(false);
       } else {
         this.updateChart(undefined, true);
@@ -404,7 +386,6 @@ export class HomeComponent implements OnInit, OnDestroy {
     clearTimeout(this.shareAcceptedTimeout);
     clearTimeout(this.shareRejectedTimeout);
     clearTimeout(this.workReceivedTimeout);
-    clearInterval(this.staleCheckInterval);
     this.dashboardEditService.isActive$.next(false);
     this.dashboardEditService.editMode$.next(false);
     this.destroy$.next();
@@ -535,26 +516,6 @@ export class HomeComponent implements OnInit, OnDestroy {
   private saveHiddenWidgets(): void {
     this.storageService.setObject(HIDDEN_WIDGETS_KEY, [...this.hiddenWidgets]);
     this.dashboardEditService.hiddenWidgets = new Set(this.hiddenWidgets);
-  }
-
-  private checkStaleData() {
-    if (document.visibilityState === 'hidden') {
-      return;
-    }
-    if (this.lastMessageTime > 0) {
-      const now = new Date().getTime();
-      const elapsedMs = now - this.lastMessageTime;
-      // 5 seconds without a message means connection is stale
-      if (elapsedMs > 5000) {
-        const durationSeconds = Math.floor(elapsedMs / 1000);
-        const current = this.systemInfoError$.value;
-        if (current.duration !== durationSeconds) {
-          this.ngZone.run(() => {
-            this.systemInfoError$.next({ duration: durationSeconds, startTime: this.lastMessageTime });
-          });
-        }
-      }
-    }
   }
 
   private isSensorSupported(labelKey: string, info?: ISystemInfo): boolean {
@@ -1003,6 +964,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   private startGetLiveData() {
+    this.systemInfoError$ = this.liveDataService.connectionError$ ?? of({ duration: 0, startTime: null });
     this.info$ = this.liveDataService.info$.pipe(
       map(info => {
         // Apply component-specific mapping
@@ -1015,12 +977,6 @@ export class HomeComponent implements OnInit, OnDestroy {
       }),
       tap(info => {
         this.latestInfo = info;
-        this.lastMessageTime = new Date().getTime();
-        // Clear error indicators if data is flowing
-        const systemInfoError = this.systemInfoError$.value;
-        if (!!systemInfoError.duration) {
-          this.systemInfoError$.next({ duration: 0, startTime: null });
-        }
 
         this.maxPower = Math.max(info.maxPower || 0, info.power || 0);
         this.nominalVoltage = info.nominalVoltage || 5;
@@ -1342,7 +1298,6 @@ export class HomeComponent implements OnInit, OnDestroy {
       }
     };
 
-    updateMessage(!!systemInfoError.duration, 'SYSTEM_INFO_ERROR', 'error', `Unable to reach the device for ${DateAgoPipe.transform(systemInfoError.duration, { strict: true })}`);
     updateMessage(!!(info as any).miningPaused, 'MINING_PAUSED', 'warn', 'Mining is paused');
     updateMessage(!!info.overheat_mode, 'DEVICE_OVERHEAT', 'error', 'Device has overheated - See settings');
     updateMessage(!!info.power_fault, 'POWER_FAULT', 'error', `${info.power_fault} Check your Power Supply.`);
