@@ -391,10 +391,24 @@ private isIpAddress(value: string): boolean {
     return this.fallbackDeviceModel(result);
   }
 
+  private hasAsicModel(data: any): boolean {
+    return typeof data?.ASICModel === 'string' && data.ASICModel.trim().length > 0;
+  }
+
+  private isMinerInfo(data: any): boolean {
+    return this.hasAsicModel(data)
+      && Number.isFinite(data.hashRate) && data.hashRate >= 0
+      && Number.isFinite(data.sharesAccepted) && data.sharesAccepted >= 0;
+  }
+
+  private getAsicEnrichment(data: any): any {
+    return this.hasAsicModel(data) ? data : {};
+  }
+
   private fetchDevice(address: string, fetchAsic: boolean = true): Observable<SwarmDevice | null> {
     return this.httpClient.get<any>(`http://${address}/api/system/info`).pipe(
       mergeMap(info => {
-        if (!info) {
+        if (!this.isMinerInfo(info)) {
           return of(null);
         }
         const asic$ = fetchAsic
@@ -405,7 +419,7 @@ private isIpAddress(value: string): boolean {
           asic: asic$,
           ipv4: this.fetchDeviceIpv4(address, info)
         }).pipe(
-          map(({ asic, ipv4 }) => this.buildSwarmDevice(address, info, asic, ipv4))
+          map(({ asic, ipv4 }) => this.buildSwarmDevice(address, info, this.getAsicEnrichment(asic), ipv4))
         );
       })
     );
@@ -415,6 +429,8 @@ private isIpAddress(value: string): boolean {
     return from(addresses).pipe(
       mergeMap(address => this.fetchDevice(address, fetchAsic).pipe(
         timeout(5000),
+        // Not a miner (anymore): skipped while scanning, marked unavailable on refresh
+        mergeMap(device => device ? of(device) : errorHandler(new Error('Not a miner'), address)),
         catchError(error => errorHandler(error, address))
       ), 128)
     );
@@ -439,16 +455,14 @@ private isIpAddress(value: string): boolean {
         if (!info || (info as any)._corsError === 401) {
           return of(null); // Already showed warning or timed out
         }
+        if (!this.isMinerInfo(info)) {
+          return of(null);
+        }
         return forkJoin({
           asic: this.httpClient.get<any>(`http://${address}/api/system/asic`).pipe(timeout(1000), catchError(() => of({}))),
           ipv4: this.fetchDeviceIpv4(address, info)
         }).pipe(
-          map(({ asic, ipv4 }) => {
-            if (!info.ASICModel || !asic.ASICModel) {
-              return null;
-            }
-            return { info, asic, ipv4 };
-          })
+          map(({ asic, ipv4 }) => ({ info, asic: this.getAsicEnrichment(asic), ipv4 }))
         );
       })
     ).subscribe(result => {
@@ -462,7 +476,7 @@ private isIpAddress(value: string): boolean {
         return;
       }
 
-      const device = {
+      const device = this.fallbackDeviceModel({
         address: info['fullHostname'] || info['hostname'] || address,
         displayName: info['hostname'] ? info['hostname'].replace(/\.local$/i, '') : address,
         connectionAddress: ipv4 || address,
@@ -470,7 +484,7 @@ private isIpAddress(value: string): boolean {
         ...info,
         ...this.numerizeDeviceBestDiffs(info),
         ipv4
-      };
+      });
       this.swarm.push(device);
       this.sortSwarm();
       this.saveSwarmData();
@@ -666,7 +680,7 @@ private isIpAddress(value: string): boolean {
     const deviceModel = data.deviceModel || this.deriveDeviceModel(data);
     const swarmColor = data.swarmColor || this.deriveSwarmColor(deviceModel);
     const poolDifficulty = data.poolDifficulty || data.stratumDiff;
-    const hashRate = data.hashRate || data.hashRate_10m;
+    const hashRate = data.hashRate ?? data.hashRate_10m;
     return { ...data, deviceModel, swarmColor, poolDifficulty, hashRate };
   }
 
