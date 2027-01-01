@@ -207,6 +207,7 @@ export class PoolComponent implements OnInit {
       });
 
       this.poolsArray.push(poolGroup);
+      this.pendingDeletePoolIds = this.pendingDeletePoolIds.filter(id => id !== nextId);
       this.showPassword[nextId] = false;
       this.showAdvancedOptions[nextId] = false;
       this.poolInsecure[nextId] = false;
