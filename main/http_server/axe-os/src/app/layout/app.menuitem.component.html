@@ -28,7 +28,7 @@
   }
 
   @if (item.items && item.visible !== false) {
-    <ul [@children]="submenuAnimation">
+    <ul class="layout-submenu" [class.layout-submenu-collapsed]="!submenuExpanded">
       @for (child of item.items; track child; let i = $index) {
         <li app-menuitem [item]="child" [index]="i" [parentKey]="key" [class]="child.badgeClass"></li>
       }
