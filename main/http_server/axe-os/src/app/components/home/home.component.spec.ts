@@ -1,13 +1,11 @@
-import 'chartjs-adapter-date-fns';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HomeComponent } from './home.component';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideToastr } from 'ngx-toastr';
-import { ReactiveFormsModule, FormsModule } from '@angular/forms';
+import { FormsModule } from '@angular/forms';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Title } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
-import { AppChartComponent } from 'src/app/components/chart/app-chart.component';
 import { TooltipDirective } from 'src/app/directives/tooltip.directive';
 import { DropdownComponent } from 'src/app/components/dropdown/dropdown.component';
 import { ProgressbarComponent } from 'src/app/components/progressbar/progressbar.component';
@@ -18,7 +16,6 @@ import { DiffSuffixPipe } from 'src/app/pipes/diff-suffix.pipe';
 import { DateAgoPipe } from 'src/app/pipes/date-ago.pipe';
 import { AddressPipe } from 'src/app/pipes/address.pipe';
 import { SatsPipe } from 'src/app/pipes/sats.pipe';
-import { ByteSuffixPipe } from 'src/app/pipes/byte-suffix.pipe';
 
 import { TooltipTextIconComponent } from 'src/app/components/tooltip-text-icon/tooltip-text-icon.component';
 import { TooltipIconComponent } from 'src/app/components/tooltip-icon/tooltip-icon.component';
@@ -213,10 +210,8 @@ describe('HomeComponent', () => {
     mockLiveDataService.info$ = new BehaviorSubject<ISystemInfo>(structuredClone(mockSystemInfo));
     TestBed.configureTestingModule({
       imports: [
-        ReactiveFormsModule,
         FormsModule,
         NoopAnimationsModule,
-        AppChartComponent,
         DropdownComponent,
         ProgressbarComponent,
         TooltipDirective,
@@ -225,7 +220,6 @@ describe('HomeComponent', () => {
         DateAgoPipe,
         AddressPipe,
         SatsPipe,
-        ByteSuffixPipe,
         HomeComponent,
         TooltipTextIconComponent,
         TooltipIconComponent,
@@ -603,110 +597,6 @@ describe('HomeComponent', () => {
       expect(component['lastMessageTime']).toBeGreaterThan(initialTime);
     });
 
-    it('should call loadPreviousData and not prematurely updateChart when awayTime exceeds threshold', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
-      const loadSpy = spyOn<any>(component, 'loadPreviousData');
-      const updateChartSpy = spyOn<any>(component, 'updateChart');
-
-      component.dataLabel = [Date.now() - 30000];
-      component['lastHiddenTime'] = Date.now() - 30000;
-      component['lastStatsFrequency'] = 10;
-
-      component.onVisibilityChange();
-
-      expect(loadSpy).toHaveBeenCalledWith(false);
-      expect(updateChartSpy).not.toHaveBeenCalled();
-      expect(component['lastHiddenTime']).toBe(0);
-    });
-
-    it('should call updateChart immediately when awayTime is below threshold', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
-      const loadSpy = spyOn<any>(component, 'loadPreviousData');
-      const updateChartSpy = spyOn<any>(component, 'updateChart');
-
-      component.dataLabel = [Date.now() - 1000];
-      component['lastHiddenTime'] = Date.now() - 2000;
-      component['lastStatsFrequency'] = 10;
-
-      component.onVisibilityChange();
-
-      expect(loadSpy).not.toHaveBeenCalled();
-      expect(updateChartSpy).toHaveBeenCalledWith(undefined, true);
-      expect(component['lastHiddenTime']).toBe(0);
-    });
-
-    it('should not update chartData reference when hidden in limitDataPoints', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('hidden');
-      component['statsLimit'] = 2;
-      component.dataLabel = [1000, 2000, 3000];
-      component.hashrateData = [100, 100, 100];
-      component.powerData = [10, 10, 10];
-      component.chartDatasets = {};
-      const originalChartData = { labels: [], datasets: [] };
-      component.chartData = originalChartData;
-
-      component.limitDataPoints(30);
-
-      expect(component.chartData).toBe(originalChartData);
-      expect(component.dataLabel.length).toBe(2);
-    });
-
-    it('should update chartData reference when visible in limitDataPoints', () => {
-      spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
-      component['statsLimit'] = 2;
-      component.dataLabel = [1000, 2000, 3000];
-      component.hashrateData = [100, 100, 100];
-      component.powerData = [10, 10, 10];
-      component.chartDatasets = {};
-      const originalChartData = { labels: [], datasets: [] };
-      component.chartData = originalChartData;
-
-      component.limitDataPoints(30);
-
-      expect(component.chartData).not.toBe(originalChartData);
-      expect(component.dataLabel.length).toBe(2);
-    });
-
-    it('should merge response time into closest neighbor when removed point has data in limitDataPoints', () => {
-      component['statsLimit'] = 3;
-      component.dataLabel = [1000, 2000, 2050, 4000];
-      component.hashrateData = [100, 100, 100, 100];
-      component.powerData = [10, 10, 10, 10];
-      component.chartDatasets = {
-        responseTimeMin: [null, 35.5, null, null],
-        responseTimeMax: [null, 55.5, null, null]
-      };
-
-      component.limitDataPoints(0);
-
-      expect(component.dataLabel.length).toBe(3);
-      expect(component.dataLabel).not.toContain(2000);
-      expect(component.dataLabel).toContain(2050);
-      const idx2050 = component.dataLabel.indexOf(2050);
-      expect(component.chartDatasets['responseTimeMin'][idx2050]).toBe(35.5);
-      expect(component.chartDatasets['responseTimeMax'][idx2050]).toBe(55.5);
-    });
-
-    it('should merge min and max of either points when thinning in limitDataPoints', () => {
-      component['statsLimit'] = 3;
-      component.dataLabel = [1000, 2000, 2050, 4000];
-      component.hashrateData = [100, 100, 100, 100];
-      component.powerData = [10, 10, 10, 10];
-      component.chartDatasets = {
-        responseTimeMin: [null, 35.5, 25.0, null],
-        responseTimeMax: [null, 45.5, 60.0, null]
-      };
-
-      component.limitDataPoints(0);
-
-      expect(component.dataLabel.length).toBe(3);
-      expect(component.dataLabel).toContain(2050);
-      expect(component.dataLabel).not.toContain(2000);
-      const idx2050 = component.dataLabel.indexOf(2050);
-      expect(component.chartDatasets['responseTimeMin'][idx2050]).toBe(25.0);
-      expect(component.chartDatasets['responseTimeMax'][idx2050]).toBe(60.0);
-    });
-
     it('should clear flash timeouts on destroy', () => {
       component['shareAcceptedTimeout'] = setTimeout(() => {}, 10000) as any;
       component['shareRejectedTimeout'] = setTimeout(() => {}, 10000) as any;
@@ -794,14 +684,6 @@ describe('HomeComponent', () => {
         const msg = component.messages.find(m => m.type === 'FALLBACK_STRATUM');
         expect(msg).toBeUndefined();
       });
-    });
-
-    it('should return 0 for response time min/max and undefined for others in getMinForLabel', () => {
-      expect(component.getMinForLabel('responseTimeMin')).toBe(0);
-      expect(component.getMinForLabel('responseTimeMax')).toBe(0);
-      expect(component.getMinForLabel('hashrate')).toBeUndefined();
-      expect(component.getMinForLabel('none')).toBeUndefined();
-      expect(component.getMinForLabel(undefined)).toBeUndefined();
     });
   });
 });

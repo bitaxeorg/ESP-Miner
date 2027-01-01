@@ -1,3 +1,4 @@
+import 'chartjs-adapter-date-fns';
 import { Component, ElementRef, HostListener, Input, NgZone, OnChanges, OnDestroy, SimpleChanges, ViewChild } from '@angular/core';
 import { Chart, registerables } from 'chart.js';
 
