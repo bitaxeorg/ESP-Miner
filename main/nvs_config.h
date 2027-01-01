@@ -97,6 +97,7 @@ typedef enum {
     TYPE_I32,
     TYPE_U64,
     TYPE_FLOAT,
+    TYPE_DOUBLE,
     TYPE_BOOL
 } ConfigType;
 
@@ -106,6 +107,7 @@ typedef union {
     int32_t i32;
     uint64_t u64;
     float f;
+    double d;
     bool b;
 } ConfigValue;
 
@@ -135,6 +137,8 @@ uint64_t nvs_config_get_u64(NvsConfigKey key);
 void nvs_config_set_u64(NvsConfigKey key, uint64_t value);
 float nvs_config_get_float(NvsConfigKey key);
 void nvs_config_set_float(NvsConfigKey key, float value);
+double nvs_config_get_double(NvsConfigKey key);
+void nvs_config_set_double(NvsConfigKey key, double value);
 bool nvs_config_get_bool(NvsConfigKey key);
 void nvs_config_set_bool(NvsConfigKey key, bool value);
 esp_err_t nvs_config_flush(void);

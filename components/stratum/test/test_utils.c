@@ -301,3 +301,38 @@ TEST_CASE("uint256_lte boundary conditions", "[utils]")
     hash[0] = 0x01;
     TEST_ASSERT_TRUE(uint256_lte(hash, target));
 }
+
+TEST_CASE("suffixString formats standard and above-uint64 difficulties", "[utils]")
+{
+    char buf[16];
+
+    suffixString(0.0, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("0", buf);
+
+    suffixString(999.0, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("999", buf);
+
+    suffixString(1000.0, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("1.00k", buf);
+
+    suffixString(1.5e6, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("1.50M", buf);
+
+    suffixString(50.54e18, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("50.54E", buf);
+
+    suffixString(1.23e21, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("1.23Z", buf);
+
+    suffixString(4.56e24, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("4.56Y", buf);
+
+    suffixString(7.89e27, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("7.89R", buf);
+
+    suffixString(2.5e30, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("2.50Q", buf);
+
+    suffixString(-10.0, buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("0", buf);
+}

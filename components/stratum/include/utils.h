@@ -58,7 +58,7 @@ void reverse_endianness_per_word(uint8_t data[32]);
 
 void prettyHex(unsigned char *buf, int len);
 
-void suffixString(uint64_t val, char * buf, size_t bufsiz, int sigdigits);
+void suffixString(double val, char * buf, size_t bufsiz, int sigdigits);
 
 void url_decode(char *dst, const char *src);
 

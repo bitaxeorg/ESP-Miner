@@ -71,8 +71,8 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     yyjson_mut_obj_add_uint(doc, root, "sharesAccepted", session ? session->shares_accepted : 0);
     yyjson_mut_obj_add_uint(doc, root, "sharesRejected", session ? session->shares_rejected : 0);
     yyjson_mut_obj_add_uint(doc, root, "sharesPending", session ? session->shares_pending : 0);
-    yyjson_mut_obj_add_uint(doc, root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
-    yyjson_mut_obj_add_uint(doc, root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);
+    yyjson_mut_obj_add_double(doc, root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
+    yyjson_mut_obj_add_double(doc, root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);
     yyjson_mut_obj_add_double(doc, root, "poolDifficulty", session ? session->pool_difficulty : 0.0);
     yyjson_mut_obj_add_uint(doc, root, "asicDifficulty", (uint32_t)(1U << g->SYSTEM_MODULE.current_difficulty_power));
     yyjson_mut_obj_add_float(doc, root, "responseTime", session ? session->response_time : 0.0f);
