@@ -24,6 +24,57 @@ components:
       properties:
         message:
           type: string
+    SecurityPinStatus:
+      type: object
+      required:
+        - pending
+        - pendingRemaining
+        - active
+        - activeRemaining
+        - attemptsLeft
+        - unlocked
+        - unlockRemaining
+        - displayActive
+      properties:
+        pending:
+          type: boolean
+        pendingRemaining:
+          type: integer
+        active:
+          type: boolean
+        activeRemaining:
+          type: integer
+        attemptsLeft:
+          type: integer
+        unlocked:
+          type: boolean
+        unlockRemaining:
+          type: integer
+        displayActive:
+          type: boolean
+    SecurityPinRequestResponse:
+      type: object
+      required:
+        - pending
+        - pendingRemaining
+        - message
+      properties:
+        pending:
+          type: boolean
+        pendingRemaining:
+          type: integer
+        message:
+          type: string
+    SecurityUnlockResponse:
+      type: object
+      required:
+        - message
+        - otaUnlockRemaining
+      properties:
+        message:
+          type: string
+        otaUnlockRemaining:
+          type: integer
     UpdateSettingsResponse:
       type: object
       properties:
@@ -959,94 +1010,15 @@ components:
           description: Index of the secondary pool (fallback)
         pools:
           type: array
-          description: Configured stratum pools
+          description: >-
+            Stratum pools to update. Each item requires `id` (0 to 7). Omitted
+            fields merge with the existing saved pool for that slot (including
+            `stratumPassword`, which is preserved when omitted or set to
+            `*****`), and fall back to defaults for an empty slot. `stratumURL`,
+            `stratumPort`, and `stratumUser` are required when not already
+            stored in the target slot.
           items:
             $ref: '#/components/schemas/Pool'
-        stratumURL:
-          type: string
-          description: Primary stratum server URL
-          examples:
-            - "stratum+tcp://pool.example.com"
-        fallbackStratumURL:
-          type: string
-          description: Fallback stratum server URL used when primary is unavailable
-          examples:
-            - "stratum+tcp://backup.example.com"
-        stratumUser:
-          type: string
-          description: Username for primary stratum server
-          examples:
-            - "worker1"
-        stratumPassword:
-          type: string
-          description: Password for primary stratum server
-          writeOnly: true
-          examples:
-            - "x"
-        fallbackStratumUser:
-          type: string
-          description: Username for fallback stratum server
-          examples:
-            - "worker1"
-        fallbackStratumPassword:
-          type: string
-          description: Password for fallback stratum server
-          writeOnly: true
-          examples:
-            - "x"
-        stratumPort:
-          type: integer
-          description: Port number for primary stratum server
-          minimum: 1
-          maximum: 65535
-          examples:
-            - 3333
-        stratumProtocol:
-          type: string
-          description: Stratum protocol
-          enum: [SV1, SV2]
-          examples:
-            - "SV1"
-        stratumV2ChannelType:
-          type: string
-          description: SV2 channel type
-          enum: [standard, extended]
-          examples:
-            - "standard"
-        stratumV2AuthorityPubkey:
-          type: string
-          description: Optional SV2 authority public key for certificate verification (base58-encoded)
-          pattern: "^[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]*$"
-          maxLength: 52
-          examples:
-            - ""
-            - "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72"
-        fallbackStratumPort:
-          type: integer
-          description: Port number for fallback stratum server
-          minimum: 1
-          maximum: 65535
-          examples:
-            - 3333
-        fallbackStratumProtocol:
-          type: string
-          description: Fallback stratum protocol
-          enum: [SV1, SV2]
-          examples:
-            - "SV1"
-        fallbackStratumV2ChannelType:
-          type: string
-          description: Fallback SV2 channel type
-          enum: [standard, extended]
-          examples:
-            - "standard"
-        fallbackStratumV2AuthorityPubkey:
-          type: string
-          description: Optional fallback SV2 authority public key for certificate verification (base58-encoded)
-          pattern: "^[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]*$"
-          maxLength: 52
-          examples:
-            - ""
         ssid:
           type: string
           description: WiFi network SSID
@@ -1376,6 +1348,76 @@ paths:
         '500':
           description: Internal server error
 
+  /api/security/pin:
+    get:
+      summary: Get cold-boot recovery PIN and physical unlock status
+      description: Returns whether a cold-boot recovery PIN request is pending or active, whether physical unlock is active, and whether a display is available (never returns the PIN itself; exempt from HTTP Basic Auth unless authReadRequired is enabled)
+      operationId: getSecurityPinStatus
+      tags:
+        - security
+      responses:
+        '200':
+          description: Current recovery PIN and physical unlock status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPinStatus'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+    post:
+      summary: Request a cold-boot recovery PIN
+      description: Sets a pending flag in NVS (auto-cleared after 120 seconds) so the next cold boot (ESP_RST_POWERON) displays a random 6-digit recovery PIN on the screen (exempt from HTTP Basic Auth unless authReadRequired is enabled)
+      operationId: requestSecurityPin
+      tags:
+        - security
+      responses:
+        '200':
+          description: Recovery PIN request recorded (or already pending)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPinRequestResponse'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '409':
+          description: No active display, device already physically unlocked, or recovery PIN already active
+
+  /api/security/unlock:
+    post:
+      summary: Unlock physical presence using the active recovery PIN
+      description: Verifies the 6-digit recovery PIN shown on the device screen after a cold boot and opens the 120-second physical unlock window for OTA updates and password recovery (exempt from HTTP Basic Auth unless authReadRequired is enabled)
+      operationId: unlockWithSecurityPin
+      tags:
+        - security
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - pin
+              properties:
+                pin:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+                  description: 6-digit recovery PIN displayed on the device screen
+      responses:
+        '200':
+          description: Physical unlock window opened
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityUnlockResponse'
+        '400':
+          description: Invalid PIN format or JSON payload
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '403':
+          description: Invalid PIN or attempts exhausted
+        '409':
+          description: No active recovery PIN
+
   /api/system/firmware/checksum:
     get:
       summary: Get running firmware checksum
@@ -1464,7 +1506,11 @@ paths:
   /api/system:
     patch:
       summary: Update system settings
-      description: Updates system configuration settings
+      description: >-
+        Updates system configuration settings. Legacy top-level `stratum*` and
+        `fallbackStratum*` fields are rejected with HTTP 400; use `pools`
+        instead. Each entry in `pools` requires `id` and merges omitted fields
+        with the existing saved pool for that slot.
       operationId: updateSystemSettings
       tags:
         - system

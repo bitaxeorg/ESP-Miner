@@ -34,6 +34,7 @@ typedef enum {
 
     NVS_CONFIG_USE_CUSTOM_WWW,    
     NVS_CONFIG_OTA_BUTTON_REQUIRED,
+    NVS_CONFIG_OTA_PIN_PENDING,
     NVS_CONFIG_LAST_FW_FINGERPRINT,
     
     NVS_CONFIG_STATISTICS_FREQUENCY,
@@ -136,6 +137,7 @@ float nvs_config_get_float(NvsConfigKey key);
 void nvs_config_set_float(NvsConfigKey key, float value);
 bool nvs_config_get_bool(NvsConfigKey key);
 void nvs_config_set_bool(NvsConfigKey key, bool value);
+esp_err_t nvs_config_flush(void);
 bool nvs_config_has_key(NvsConfigKey key);
 Settings *nvs_config_get_settings(NvsConfigKey key);
 

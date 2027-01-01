@@ -8,7 +8,10 @@ import {
   SystemScoreboardEntry as ISystemScoreboardEntry,
   Settings,
   GenericResponse,
-  FirmwareChecksum
+  FirmwareChecksum,
+  SecurityPinStatus,
+  SecurityPinRequestResponse,
+  SecurityUnlockResponse
 } from '../generated/models';
 import { Api } from '../generated/api';
 import * as functions from '../generated/functions';
@@ -469,6 +472,55 @@ export class SystemApiService {
 
   public performWWWOTAUpdate(file: File | Blob): Observable<HttpEvent<string>> {
     return this.otaUpdate(file, '/api/system/OTAWWW');
+  }
+
+  public getSecurityPinStatus(uri: string = ''): Observable<SecurityPinStatus> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.getSecurityPinStatus, {})).pipe(timeout(API_TIMEOUT));
+    }
+
+    if (!environment.mock && uri) {
+      return this.httpClient.get<SecurityPinStatus>(`${uri}/api/security/pin`).pipe(timeout(API_TIMEOUT));
+    }
+
+    return of({
+      pending: false,
+      pendingRemaining: 0,
+      active: false,
+      activeRemaining: 0,
+      attemptsLeft: 0,
+      unlocked: false,
+      unlockRemaining: 0,
+      displayActive: true
+    });
+  }
+
+  public requestSecurityPin(uri: string = ''): Observable<SecurityPinRequestResponse> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.requestSecurityPin, {})).pipe(timeout(API_TIMEOUT));
+    }
+
+    if (!environment.mock && uri) {
+      return this.httpClient.post<SecurityPinRequestResponse>(`${uri}/api/security/pin`, {}).pipe(timeout(API_TIMEOUT));
+    }
+
+    return of({
+      pending: true,
+      pendingRemaining: 120,
+      message: 'Recovery PIN requested. Power-cycle the device to display the PIN. (mock)'
+    });
+  }
+
+  public unlockWithSecurityPin(pin: string, uri: string = ''): Observable<SecurityUnlockResponse> {
+    if (!environment.mock && this.api && !uri) {
+      return from(this.api.invoke(functions.unlockWithSecurityPin, { body: { pin } })).pipe(timeout(API_TIMEOUT));
+    }
+
+    if (!environment.mock && uri) {
+      return this.httpClient.post<SecurityUnlockResponse>(`${uri}/api/security/unlock`, { pin }).pipe(timeout(API_TIMEOUT));
+    }
+
+    return of({ message: 'Device unlocked (mock)', otaUnlockRemaining: 120 });
   }
 
   public switchBootPartition(partition: string, uri: string = ''): Observable<GenericResponse> {
