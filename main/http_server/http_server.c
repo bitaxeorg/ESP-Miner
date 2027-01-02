@@ -353,12 +353,16 @@ esp_err_t is_network_allowed(httpd_req_t * req)
     // Attempt to get the Origin header.
     char origin[128];
     uint32_t origin_ip_addr;
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) == ESP_OK) {
+    esp_err_t origin_err = httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin));
+    if (origin_err == ESP_OK) {
         ESP_LOGD(CORS_TAG, "Origin header: %s", origin);
         origin_ip_addr = extract_origin_ip_addr(origin);
-    } else {
+    } else if (origin_err == ESP_ERR_NOT_FOUND) {
         ESP_LOGD(CORS_TAG, "No origin header found.");
         origin_ip_addr = request_ip_addr;
+    } else {
+        ESP_LOGW(CORS_TAG, "Unreadable Origin header");
+        return ESP_FAIL;
     }
 
     if (origin_ip_addr != 0 && ip_in_private_range(origin_ip_addr) == ESP_OK && ip_in_private_range(request_ip_addr) == ESP_OK) {
@@ -753,6 +757,53 @@ static bool validate_bool_or_num(const cJSON *item, const char *field, int i) {
     return true;
 }
 
+static const char *find_legacy_stratum_field(const cJSON *root) {
+    if (!cJSON_IsObject(root)) {
+        return NULL;
+    }
+    const cJSON *child = NULL;
+    cJSON_ArrayForEach(child, root) {
+        if (!child->string) {
+            continue;
+        }
+        if (strncmp(child->string, "stratum", 7) == 0 ||
+            strncmp(child->string, "fallbackStratum", 15) == 0) {
+            return child->string;
+        }
+    }
+    return NULL;
+}
+
+static cJSON *merge_pool_with_nvs(const cJSON *pool_item, int idx) {
+    if (!cJSON_IsObject(pool_item)) {
+        return NULL;
+    }
+    char *old_json_str = nvs_config_get_string_indexed(NVS_CONFIG_POOL, idx);
+    cJSON *merged = (old_json_str && old_json_str[0] != '\0') ? cJSON_Parse(old_json_str) : NULL;
+    free(old_json_str);
+    if (!merged || !cJSON_IsObject(merged)) {
+        cJSON_Delete(merged);
+        merged = cJSON_CreateObject();
+        if (!merged) {
+            return NULL;
+        }
+    }
+    const cJSON *child = NULL;
+    cJSON_ArrayForEach(child, pool_item) {
+        if (!child->string) {
+            continue;
+        }
+        cJSON *dup = cJSON_Duplicate(child, true);
+        if (!dup) {
+            cJSON_Delete(merged);
+            return NULL;
+        }
+        cJSON_DeleteItemFromObjectCaseSensitive(merged, child->string);
+        cJSON_AddItemToObject(merged, child->string, dup);
+    }
+    return merged;
+}
+
 static void add_string_field_default(cJSON *obj, const cJSON *pool_item, const char *field, const char *default_val) {
     cJSON *item = cJSON_GetObjectItem(pool_item, field);
     cJSON_AddStringToObject(obj, field, item && cJSON_IsString(item) ? item->valuestring : default_val);
@@ -1011,7 +1062,10 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                     result = false;
                     break;
                 }
-                if (!validate_pool_json(pool_item, idx)) {
+                cJSON *merged = merge_pool_with_nvs(pool_item, idx);
+                bool valid = merged && validate_pool_json(merged, idx);
+                cJSON_Delete(merged);
+                if (!valid) {
                     result = false;
                     break;
                 }
@@ -1103,7 +1157,13 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url, Gl
                 if (id_item && cJSON_IsNumber(id_item)) {
                     int idx = id_item->valueint;
                     if (idx >= 0 && idx < MAX_POOLS) {
-                        update_pool_nvs(pool_item, idx, GLOBAL_STATE, &pool_reconnect_required[idx]);
+                        cJSON *merged = merge_pool_with_nvs(pool_item, idx);
+                        if (merged) {
+                            update_pool_nvs(merged, idx, GLOBAL_STATE, &pool_reconnect_required[idx]);
+                            cJSON_Delete(merged);
+                        } else {
+                            result = false;
+                        }
                     }
                 }
             }
@@ -1186,6 +1246,14 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
     free(buf);
     if (root == NULL) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+        return ESP_OK;
+    }
+
+    const char *legacy_field = find_legacy_stratum_field(root);
+    if (legacy_field) {
+        ESP_LOGW(TAG, "Rejected legacy top-level stratum field '%s' in PATCH /api/system", legacy_field);
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Legacy top-level stratum fields are not supported; use 'pools' instead");
         return ESP_OK;
     }
 

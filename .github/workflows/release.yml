@@ -105,9 +105,8 @@ jobs:
           path: ./build/esp-miner.bin
 
       - name: Generate SHA-256 checksum
-        working-directory: ./build
         run: |
-          sha256sum esp-miner.bin > esp-miner.bin.sha256
+          (cd build && sha256sum esp-miner.bin) > esp-miner.bin.sha256
           cat esp-miner.bin.sha256
           {
             echo "### esp-miner.bin SHA-256"
@@ -123,7 +122,7 @@ jobs:
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           files: |
             ./build/esp-miner.bin
-            ./build/esp-miner.bin.sha256
+            ./esp-miner.bin.sha256
           fail_on_unmatched_files: true
 
   factory:
