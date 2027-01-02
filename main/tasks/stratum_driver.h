@@ -2,20 +2,21 @@
 #define STRATUM_DRIVER_H_
 
 #include "esp_err.h"
+#include "esp_transport.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include "asic_job.h"
-#include "device_config.h"
-#include "stratum_socket.h"
+#include "stratum_api.h"
 
 typedef struct GlobalState GlobalState;
+typedef struct PoolConfig PoolConfig;
 
 typedef struct stratum_driver {
     stratum_protocol_t protocol;
     const char *name;
-    esp_err_t (*run)(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const stratum_connection_info_t *addr);
-    void (*close_connection)(GlobalState *GLOBAL_STATE, uint16_t pool_idx);
-    void (*abort_connection)(uint16_t pool_idx);
+    bool uses_tls;
+    esp_err_t (*run)(GlobalState *GLOBAL_STATE, uint16_t pool_idx, const PoolConfig *pool,
+                     esp_transport_handle_t transport, const char *conn_info);
     int (*submit_share)(GlobalState *GLOBAL_STATE, const asic_job_t *active_job, uint32_t nonce, uint32_t rolled_version, uint64_t *sent_time_us);
 } stratum_driver_t;
 

@@ -91,9 +91,6 @@ typedef struct sv1_conn {
     int active_job_ids_count;
 } sv1_conn_t;
 
-
-esp_transport_handle_t STRATUM_V1_transport_init(tls_mode tls, const char * cert);
-
 stratum_v1_rx_status_t STRATUM_V1_receive_message(esp_transport_handle_t transport,
                                                   stratum_rx_stream_t *stream,
                                                   StratumApiV1Message *message,

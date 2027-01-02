@@ -1,5 +1,6 @@
 #include <inttypes.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -735,6 +736,18 @@ static bool pool_config_needs_reconnect(const PoolConfig *old_cfg, const PoolCon
     }
 }
 
+static pthread_mutex_t s_pool_config_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+void SYSTEM_pool_config_lock(void)
+{
+    pthread_mutex_lock(&s_pool_config_mutex);
+}
+
+void SYSTEM_pool_config_unlock(void)
+{
+    pthread_mutex_unlock(&s_pool_config_mutex);
+}
+
 static void free_pool_config(PoolConfig *cfg) {
     if (!cfg) return;
     free(cfg->url);
@@ -759,12 +772,14 @@ void SYSTEM_load_pool_from_nvs(GlobalState * GLOBAL_STATE, int i, bool *reconnec
     parse_pool_config_json(json_str, &new_cfg, i);
     free(json_str);
 
+    SYSTEM_pool_config_lock();
     if (reconnect_required) {
         *reconnect_required = pool_config_needs_reconnect(cfg, &new_cfg);
     }
 
     free_pool_config(cfg);
     *cfg = new_cfg;
+    SYSTEM_pool_config_unlock();
 }
 
 void SYSTEM_reload_pool_config(GlobalState * GLOBAL_STATE)
